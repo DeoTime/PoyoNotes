@@ -43,12 +43,15 @@ final class LibraryStore {
     private(set) var searchVersion = 0
     /// The saved filters in `smart-shelves.json`, in the order they were made.
     private(set) var smartShelves: [SmartShelf] = []
+    /// The homework in `homework.json`, in the order it was added.
+    private(set) var homework: [Homework] = []
     @ObservationIgnored private let log = Logger(category: "library")
     @ObservationIgnored private var manifestWrites: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var lastUpdate: [UUID: UUID] = [:]
     @ObservationIgnored private var lastRefile: [UUID: UUID] = [:]
     @ObservationIgnored private var folderWrite: Task<Void, Never>?
     @ObservationIgnored private var smartShelfWrite: Task<Void, Never>?
+    @ObservationIgnored private var homeworkWrite: Task<Void, Never>?
     /// Backup files made while a notebook was locked: they hold it whatever has happened to it since.
     @ObservationIgnored private var backupsHoldingLocked: Set<URL> = []
     /// Called with the notebooks a permanent delete actually removed.
@@ -61,6 +64,8 @@ final class LibraryStore {
     @ObservationIgnored var onJournalSetAside: ((UUID) -> Void)?
     /// Called once a change to the smart shelves is on disk, so a sync can follow it.
     @ObservationIgnored var onShelvesSaved: (() -> Void)?
+    /// Called once a change to the homework is on disk, so a sync can follow it.
+    @ObservationIgnored var onHomeworkSaved: (() -> Void)?
     /// This device's settings, and which notebook it uses as the daily journal.
     @ObservationIgnored let defaults: UserDefaults
 
@@ -644,16 +649,19 @@ final class LibraryStore {
         let entry: FolderEntry
         let notebooks: [UUID]
         let folders: [UUID]
+        let homework: [UUID]
     }
 
-    /// Deleting a folder keeps what was in it: its notebooks and its folders move up to the folder it sat in.
+    /// Deleting a folder keeps what was in it: its notebooks, its folders and its homework move up to the folder it sat in.
     @discardableResult
     func deleteFolder(_ folder: FolderRecord) -> DeletedFolder {
         let folders = allFolders(), before = folderEntries()
         let parent = folders.first { $0.id == folder.parentID }
         let notebooks = folder.notebooks ?? [], children = folders.filter { $0.parentID == folder.id }
-        let deleted = DeletedFolder(entry: folder.entry, notebooks: notebooks.map(\.id), folders: children.map(\.id))
+        let deleted = DeletedFolder(entry: folder.entry, notebooks: notebooks.map(\.id), folders: children.map(\.id),
+                                    homework: homework.filter { $0.courseID == folder.id }.map(\.id))
         move(notebooks, to: parent)
+        moveHomework(deleted.homework, to: parent?.id)
         for child in children { child.parentID = parent?.id }
         context.delete(folder)
         saveFolders(since: before)
@@ -681,6 +689,7 @@ final class LibraryStore {
         // A notebook saved by a newer version was never moved out: its file still names this folder.
         for notebook in notebooks where notebook.isReadOnly { notebook.folder = restored }
         move(notebooks, to: restored)
+        moveHomework(deleted.homework, to: restored.id)
         return restored
     }
 
@@ -762,6 +771,78 @@ final class LibraryStore {
     /// Runs `work` in turn with the smart shelf writes, so neither reads the file while the other is changing it.
     func holdingShelves<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
         try await chain(work, on: &smartShelfWrite).value.get()
+    }
+
+    // MARK: Homework
+
+    /// Reads the homework. Called after a sync or a restore changed the library on disk.
+    func loadHomework() async {
+        await homeworkWrite?.value
+        let root = root
+        homework = await Task.detached(priority: .userInitiated) { HomeworkFile.read(root).homework }.value
+    }
+
+    /// Takes in the homework read at launch, before any change to it can have been made.
+    func takeHomework(_ homework: [Homework]) {
+        if homework != self.homework { self.homework = homework }
+    }
+
+    /// Replaces the homework. As with the smart shelves, writes land in order and each takes only what changed, stamped,
+    /// into the file as it is.
+    func saveHomework(_ homework: [Homework]) {
+        guard homework != self.homework else { return }
+        let before = self.homework, now = Date.now
+        self.homework = homework
+        let root = root, previous = homeworkWrite
+        homeworkWrite = Task { [weak self] in
+            await previous?.value
+            let failure = await Task.detached(priority: .utility) { () -> String? in
+                var file = HomeworkFile.read(root)
+                file.apply(from: before, to: homework, at: now)
+                do { try file.write(root) } catch { return error.localizedDescription }
+                return nil
+            }.value
+            if let failure { self?.lastError = String(localized: "Homework couldn't be saved: \(failure)") }
+            self?.onHomeworkSaved?()
+        }
+    }
+
+    /// Runs `work` in turn with the homework writes, so neither reads the file while the other is changing it.
+    func holdingHomework<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try await chain(work, on: &homeworkWrite).value.get()
+    }
+
+    /// Adds a piece of homework, or puts it in place of the one with its ID.
+    func putHomework(_ item: Homework) {
+        var homework = homework
+        if let index = homework.firstIndex(where: { $0.id == item.id }) { homework[index] = item } else { homework.append(item) }
+        saveHomework(homework)
+    }
+
+    func setHomework(_ id: UUID, done: Bool) {
+        guard var item = homework.first(where: { $0.id == id }), (item.doneAt != nil) != done else { return }
+        item.doneAt = done ? .now : nil
+        putHomework(item)
+    }
+
+    func deleteHomework(_ id: UUID) {
+        saveHomework(homework.filter { $0.id != id })
+    }
+
+    private func moveHomework(_ ids: [UUID], to folder: UUID?) {
+        let moving = Set(ids)
+        saveHomework(homework.map { item in
+            guard moving.contains(item.id) else { return item }
+            var item = item
+            item.courseID = folder
+            return item
+        })
+    }
+
+    /// The notebook a piece of homework is done in, while there is one to open.
+    func notebook(of item: Homework) -> NotebookRecord? {
+        guard let record = item.notebookID.flatMap(self.record), !record.isTrashed else { return nil }
+        return record
     }
 
     /// A tag was renamed or removed across the library: searches are redone now, and a tag shelf lists its pages
@@ -954,10 +1035,11 @@ final class LibraryStore {
 }
 
 extension LibraryStore {
-    /// Waits for folder and smart shelf changes still being written to disk.
+    /// Waits for folder, smart shelf and homework changes still being written to disk.
     func finishWritingShelves() async {
         await folderWrite?.value
         await smartShelfWrite?.value
+        await homeworkWrite?.value
     }
 
     /// Waits for changes to closed notebooks still being written to their manifests.
@@ -1002,10 +1084,11 @@ extension LibraryStore {
         await settleJournal()
     }
 
-    /// Brings the index and the smart shelves up to date with the library on disk, and has what shows them look again.
+    /// Brings the index, the smart shelves and the homework up to date with the library on disk, and has what shows them look again.
     private func readAgain(rescanning: Set<UUID> = []) async {
         await LibraryIndex.refresh(root: root, context: context, rescanning: rescanning)
         await loadSmartShelves()
+        await loadHomework()
         searchVersion &+= 1
         indexVersion &+= 1
     }
