@@ -24,7 +24,8 @@ struct CardDraft: Identifiable {
     /// What a tape card's clippings were cut from.
     var clip: CardClip?
 
-    var isComplete: Bool { !front.isEmpty && !back.isEmpty }
+    /// A wrong question may be kept before its answer is known.
+    var isComplete: Bool { !front.isEmpty && (!back.isEmpty || card?.wrong != nil) }
 
     init(pageID: UUID? = nil, answer: UIImage? = nil, answerText: String? = nil) {
         self.pageID = pageID

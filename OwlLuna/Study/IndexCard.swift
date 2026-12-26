@@ -77,7 +77,9 @@ struct CardFace<Clipping: View>: View {
                 ScrollView {
                     VStack(spacing: Space.x4) {
                         clipping
-                        if !side.text.isEmpty {
+                        if TextBox(string: side.text).hasFormulas {
+                            FormulaText(string: side.text, size: hasClipping ? 22 : 28)
+                        } else if !side.text.isEmpty {
                             Text(side.text)
                                 .displayTextFont(hasClipping ? 20 : 28, relativeTo: hasClipping ? .title3 : .title)
                                 .foregroundStyle(Color.labelInk)
@@ -103,6 +105,48 @@ extension CardFace where Clipping == CardClippingView? {
         self.init(side: side, isAnswer: isAnswer, source: source, hasClipping: image != nil) {
             if let image { CardClippingView(image: image, tape: isAnswer ? .sage : .mustard) }
         }
+    }
+}
+
+/// Words with formulas between dollar signs among them, set as a text box on the page sets them.
+struct FormulaText: View {
+    let string: String
+    var size: CGFloat = 20
+    var alignment = TextBox.Alignment.center
+    /// Light words, for a dark ground. Index cards are cream at night too.
+    var onDark = false
+    @ScaledMetric(relativeTo: .body) private var unit: CGFloat = 1
+
+    var body: some View {
+        let box = box, onDark = onDark
+        FormulaFit(box: box) {
+            Canvas { context, size in
+                context.withCGContext { box.draw(in: $0, rect: CGRect(origin: .zero, size: size), onDark: onDark) }
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(Text(verbatim: string))
+    }
+
+    private var box: TextBox {
+        var box = TextBox(string: string)
+        box.fontSize = min(size * unit, TextBox.fontSizes.upperBound)
+        box.alignment = alignment
+        return box
+    }
+}
+
+/// Gives a text box's drawing the room its words need at the width there is.
+private struct FormulaFit: Layout {
+    let box: TextBox
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = box.naturalWidth(limit: min(max(proposal.width ?? 600, 1), 1200))
+        return CGSize(width: width, height: box.height(width: width))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews { subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size)) }
     }
 }
 
@@ -229,6 +273,12 @@ extension CardSchedule {
 }
 
 extension Flashcard {
+    /// The answer as it is shown. A wrong question may be kept before its answer is known.
+    var answerSide: CardSide {
+        guard wrong != nil, back.image == nil, back.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return back }
+        return CardSide(text: String(localized: "No answer kept yet"))
+    }
+
     /// What a list calls the card: its question, or where its clipping came from.
     func summary(pageNumber: Int?) -> String {
         let question = front.text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -137,13 +137,13 @@ struct CardReview: View {
     private func face(_ current: DeckCard) -> some View {
         let source = titles[current.notebook]
         if LiftStrip.lifts(current.card), let front, let back {
-            CardFace(side: session.isRevealed ? current.card.back : current.card.front, isAnswer: session.isRevealed, source: source, hasClipping: true) {
+            CardFace(side: session.isRevealed ? current.card.answerSide : current.card.front, isAnswer: session.isRevealed, source: source, hasClipping: true) {
                 TapeLiftClipping(question: front, answer: back, strip: strip, lifted: session.isRevealed)
             }
         } else {
             ZStack {
                 if session.isRevealed {
-                    CardFace(side: current.card.back, image: back, isAnswer: true, source: source)
+                    CardFace(side: current.card.answerSide, image: back, isAnswer: true, source: source)
                         .transition(reduceMotion ? .opacity : .identity)
                 } else {
                     CardFace(side: current.card.front, image: front, isAnswer: false, source: source)
@@ -196,7 +196,7 @@ struct CardReview: View {
     }
 
     private func spoken(_ card: Flashcard) -> String {
-        let side = session.isRevealed ? card.back : card.front
+        let side = session.isRevealed ? card.answerSide : card.front
         let name = session.isRevealed ? String(localized: "Answer") : String(localized: "Question")
         return "\(name). \(side.spoken)"
     }
