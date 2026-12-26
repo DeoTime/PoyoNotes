@@ -27,7 +27,10 @@ struct SolveSheet: View {
                 case .reading: waiting("Reading your handwriting…")
                 case .confirming: confirming
                 case .solving: waiting("Solving and checking…")
-                case .solved: if let solved = model.solved { answer(solved) }
+                case .solved:
+                    if let solved = model.solved {
+                        if let shown = model.hintsShown { AnyView(SolveHints(model: model, solved: solved, shown: shown)) } else { answer(solved) }
+                    }
                 case .failed: failed
                 }
             }
@@ -95,9 +98,14 @@ struct SolveSheet: View {
             }
             HStack(spacing: Space.x3) {
                 if model.canGoBack {
-                    Button("Back to Answer") { editing = false; model.goBack() }
+                    Button(model.hintsShown == nil ? "Back to Answer" : "Back to Hints") { editing = false; model.goBack() }
                         .buttonStyle(.owlLuna)
                         .accessibilityIdentifier("solve.back")
+                } else {
+                    Button { editing = false; model.solve(hinting: true) } label: { Label("Hint First", systemImage: "lightbulb") }
+                        .buttonStyle(.owlLuna)
+                        .disabled(!model.canSolve)
+                        .accessibilityIdentifier("solve.hint")
                 }
                 Button { editing = false; model.solve() } label: { Label(model.canGoBack ? "Solve Again" : "Solve", systemImage: "x.squareroot") }
                     .buttonStyle(.owlLuna(.primary))
@@ -115,6 +123,7 @@ struct SolveSheet: View {
                     SolveFormula(latex: solved.problem, size: 18)
                     ForEach(Array(solved.answer.formulas.enumerated()), id: \.offset) { SolveFormula(latex: $0.element, size: 28) }
                     SolveVerdict(check: solved.check)
+                    if let units = solved.units { UnitVerdict(check: units) }
                     if !solved.steps.isEmpty {
                         DisclosureGroup("Working") {
                             VStack(alignment: .leading, spacing: Space.x3) {
@@ -177,24 +186,85 @@ struct SolveSheet: View {
     }
 }
 
-/// What the check made of an answer: a mark, a few words, and why.
-struct SolveVerdict: View {
-    let check: SolveCheck
+/// The hints that come with an answer, one at a time, with the answer kept back until it is asked for. None of it asks OpenAI again.
+private struct SolveHints: View {
+    let model: SolveModel
+    let solved: SolvedProblem
+    let shown: Int
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.x4) {
+                    SolveFormula(latex: solved.problem, size: 24)
+                    if solved.hints.isEmpty {
+                        Text("Every hint for this one would give the answer away.").foregroundStyle(Color.textSecondary)
+                    }
+                    ForEach(Array(solved.hints.prefix(shown).enumerated()), id: \.offset) { hint in
+                        VStack(alignment: .leading, spacing: Space.x1) {
+                            Text("Hint \(hint.offset + 1)").font(.headline).foregroundStyle(Color.ink)
+                            Text(verbatim: hint.element.text).foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
+                            SolveFormula(latex: SolveAnswer.clean(hint.element.latex), size: 20)
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("solve.hint.\(hint.offset + 1)")
+                    }
+                    if solved.check.status == .mismatch || solved.units?.status == .wrong {
+                        VerdictRow(symbol: "xmark.octagon.fill", color: .tomato, title: "These hints may be wrong",
+                                   reason: String(localized: "The answer they lead to didn't check out on this device."))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Space.x4)
+            }
+            (dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Space.x3)) : AnyLayout(HStackLayout(spacing: Space.x3))) {
+                Button("Edit Problem") { model.editProblem() }
+                    .buttonStyle(.owlLuna)
+                    .accessibilityIdentifier("solve.edit")
+                Button("Show Answer") { model.showAnswer() }
+                    .buttonStyle(.owlLuna)
+                    .accessibilityIdentifier("solve.show")
+                if shown < solved.hints.count {
+                    Button { model.nextHint() } label: { Label("Next Hint", systemImage: "lightbulb") }
+                        .buttonStyle(.owlLuna(.primary))
+                        .accessibilityIdentifier("solve.hint.next")
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(Space.x4)
+        }
+    }
+}
+
+/// A verdict from this device: a mark, a few words, and why.
+struct VerdictRow: View {
+    let symbol: String
+    let color: Color
+    let title: LocalizedStringKey
+    var reason = ""
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.x3) {
-            Image(systemName: symbol).foregroundStyle(check.status == .mismatch ? Color.tomato : check.status == .checked ? Color.accentColor : Color.textSecondary)
-                .accessibilityHidden(true)
+            Image(systemName: symbol).foregroundStyle(color).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Space.x1) {
                 Text(title).font(.headline).foregroundStyle(Color.ink)
-                if !check.reason.isEmpty {
-                    Text(verbatim: check.reason).font(.subheadline).foregroundStyle(Color.textSecondary)
-                }
+                if !reason.isEmpty { Text(verbatim: reason).font(.subheadline).foregroundStyle(Color.textSecondary) }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("solve.verdict")
+    }
+}
+
+/// What the check made of an answer.
+struct SolveVerdict: View {
+    let check: SolveCheck
+
+    var body: some View {
+        VerdictRow(symbol: symbol, color: check.status == .mismatch ? .tomato : check.status == .checked ? .accentColor : .textSecondary,
+                   title: title, reason: check.reason)
+            .accessibilityIdentifier("solve.verdict")
     }
 
     private var symbol: String {
@@ -211,6 +281,22 @@ struct SolveVerdict: View {
         case .unchecked: "Couldn't check this one"
         case .mismatch: "This answer is probably wrong"
         }
+    }
+}
+
+/// Whether an answer's units fit its problem.
+struct UnitVerdict: View {
+    let check: UnitCheck
+
+    var body: some View {
+        Group {
+            switch check.status {
+            case .ok: VerdictRow(symbol: "ruler", color: .accentColor, title: "The units match", reason: check.reason)
+            case .wrong: VerdictRow(symbol: "ruler.fill", color: .tomato, title: "The units don't match", reason: check.reason)
+            case .missing, .unread: VerdictRow(symbol: "ruler", color: .textSecondary, title: "Couldn't check the units", reason: check.reason)
+            }
+        }
+        .accessibilityIdentifier("solve.units")
     }
 }
 
@@ -281,7 +367,7 @@ struct SolveSettingsSection: View {
     @State private var isReplacing = false
 
     var body: some View {
-        SettingsSection("Solve", note: "Circle maths with the lasso and tap Solve. The ink you circled is sent to OpenAI with your own key, and each problem costs a little. Nothing else is sent. The key stays in this device's Keychain. Use a separate key with a monthly spending limit, set on OpenAI's website.") {
+        SettingsSection("Solve", note: "Circle maths with the lasso and tap Solve, or Check My Work and Table to Stats under Maths. The ink you circled is sent to OpenAI with your own key, and each use costs a little. Nothing else is sent. The key stays in this device's Keychain. Use a separate key with a monthly spending limit, set on OpenAI's website.") {
             if key.value != nil, !isReplacing {
                 HStack(spacing: Space.x3) {
                     VStack(alignment: .leading, spacing: Space.x1) {

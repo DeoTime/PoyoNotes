@@ -48,6 +48,79 @@ struct SolveAnswer: Codable, Equatable, Sendable {
         if line.reversed().prefix(while: { $0 == "\\" }).count % 2 == 1 { line.removeLast() }
         return line.trimmingCharacters(in: .whitespaces)
     }
+
+    /// Whether a hint already says what the answer is.
+    func isGiven(by hint: SolveStep) -> Bool {
+        func bare(_ text: String) -> String { Self.clean(text).filter { !$0.isWhitespace } }
+        let said = [Self.clean(hint.text).replacingOccurrences(of: "\\s*=\\s*", with: "=", options: .regularExpression), bare(hint.latex)]
+        switch kind {
+        case .solutions:
+            return solutions.contains { solution in
+                let value = bare(solution.variable) + "=" + bare(solution.latex)
+                // x=2 isn't given by x=20 or x=2y.
+                return said.contains { text in
+                    text.ranges(of: value).contains { found in
+                        guard let next = text[found.upperBound...].first else { return true }
+                        if next == "." { return !(text[found.upperBound...].dropFirst().first?.isNumber ?? false) }
+                        return !next.isNumber && !next.isLetter && !"+-*/^_(".contains(next)
+                    }
+                }
+            }
+        case .expression: return said.contains { $0.components(separatedBy: "=").contains(bare(latex)) }
+        case .other: return said.contains { $0.contains(bare(latex)) }
+        case .none, .allReals: return false
+        }
+    }
+
+    /// The problem with each value of the answer put into it, or after it, so that its units can be checked as one line.
+    func substituted(into problem: String) -> [String] {
+        let problem = problem.trimmingCharacters(in: CharacterSet(charactersIn: " =?"))
+        return switch kind {
+        case .solutions: solutions.map { Self.putting($0.latex, for: $0.variable, in: problem) }
+        case .expression: ["\(problem) = \(latex)"]
+        case .other, .none, .allReals: [problem]
+        }
+    }
+
+    /// LaTeX with a value in place of a letter. The same letter in a unit, a command or a longer name such as v_x is left alone.
+    static func putting(_ value: String, for letter: String, in latex: String) -> String {
+        let letter = clean(letter), all = Array(latex)
+        /// The end of the braces, command or character at `start`.
+        func end(of start: Int) -> Int {
+            var i = start
+            while i < all.count, all[i] == " " { i += 1 }
+            guard i < all.count else { return all.count }
+            if all[i] == "\\" {
+                i += 1
+                let name = i
+                while i < all.count, all[i].isLetter { i += 1 }
+                return min(i == name ? i + 1 : i, all.count)
+            }
+            guard all[i] == "{" else { return i + 1 }
+            var depth = 0
+            while i < all.count {
+                if all[i] == "\\" { i += 1 } else if all[i] == "{" { depth += 1 } else if all[i] == "}" { depth -= 1 }
+                i += 1
+                if depth == 0 { break }
+            }
+            return min(i, all.count)
+        }
+        var out = "", i = 0
+        while i < all.count {
+            var next = all[i] == "\\" ? end(of: i) : i + 1
+            let token = String(all[i..<next])
+            if ["\\mathrm", "\\text", "\\operatorname", "\\begin", "\\end", "_"].contains(token) {
+                next = end(of: next)
+                out += String(all[i..<next])
+            } else if token == letter, all[next...].first(where: { $0 != " " }) != "_" {
+                out += "\\left(\(value)\\right)"
+            } else {
+                out += token
+            }
+            i = next
+        }
+        return out
+    }
 }
 
 /// What the checker on this device made of an answer.
@@ -68,6 +141,43 @@ struct SolveCheck: Decodable, Equatable, Sendable {
     }
 }
 
+/// What the checker on this device made of one line of working.
+struct LineCheck: Decodable, Equatable, Sendable {
+    /// `start` is a line that is taken as written, as the first one is.
+    enum Status: String, Decodable, Sendable { case start, follows, wrong, unchecked }
+    var status: Status
+    var reason: String
+    /// The line it was compared with, counted from 0.
+    var from: Int?
+
+    static let failed = LineCheck(status: .unchecked, reason: "")
+
+    /// The same with what the units of the line showed: they can prove it wrong, never right.
+    func with(_ units: UnitCheck?) -> LineCheck {
+        guard status != .wrong, let units, units.status == .wrong else { return self }
+        return LineCheck(status: .wrong, reason: units.reason.isEmpty ? String(localized: "The units don't match.") : units.reason)
+    }
+
+    /// The line to explain: the first this device proved wrong, or one before it that a model doubts and this device couldn't check.
+    static func firstWrong(_ checks: [LineCheck], model: Int?) -> (line: Int, isCertain: Bool)? {
+        let own = checks.firstIndex { $0.status == .wrong }
+        if let model, checks.indices.contains(model), checks[model].status == .unchecked, model < own ?? checks.count { return (model, false) }
+        return own.map { ($0, true) }
+    }
+}
+
+/// Whether the units in a line agree with each other.
+struct UnitCheck: Decodable, Equatable, Sendable {
+    enum Status: String, Decodable, Sendable {
+        case ok, wrong, unread
+        case missing = "none"
+    }
+    var status: Status
+    var reason: String
+
+    static let failed = UnitCheck(status: .unread, reason: "")
+}
+
 struct SolveStep: Decodable, Equatable, Sendable {
     var text: String
     var latex: String
@@ -78,6 +188,13 @@ struct SolvedProblem: Equatable, Sendable {
     var answer: SolveAnswer
     var steps: [SolveStep]
     var check: SolveCheck
+    /// From a nudge to a push. None of them says what the answer is.
+    var hints: [SolveStep] = []
+    /// Nil when there are no units in it.
+    var units: UnitCheck?
+
+    /// The line under the answer on the page.
+    var label: String { units?.status == .wrong ? String(localized: "✗ Units don't match") : check.label }
 }
 
 extension PageItem {
@@ -101,7 +218,7 @@ extension PageItem {
 
     /// The answer in a text box with what the check made of it, set where `clearOrigin` finds room.
     static func solution(_ solved: SolvedProblem, near ink: CGRect, pageSize: CGSize, writing: [CGRect] = [], items: [CGRect] = []) -> PageItem {
-        let label = solved.check.label
+        let label = solved.label
         var box = TextBox(string: solved.answer.formulas.map { "$$\($0) $$" }.joined(separator: "\n") + "\n" + label)
         box.fontSize = 20
         let edge: CGFloat = 12
@@ -116,6 +233,8 @@ extension PageItem {
 
     /// Takes the check's words off an answer that was changed by hand, wherever in it they are now: they were never about the new one.
     mutating func dropCheckAfterEdit() {
+        // Marks that were rewritten are the user's own from then on.
+        workMark = nil
         guard let label = raw["solve"]?.stringValue else { return }
         raw["solve"] = nil
         guard var box = text else { return }

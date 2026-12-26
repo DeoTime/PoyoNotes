@@ -164,7 +164,7 @@ OwlLuna has no accounts and no analytics. Handwriting, speech and printed text a
 
 On a device that has never synced, iCloud sync copies nothing until you allow it in Settings › iCloud. With it on, your library goes to the app's private container in your own iCloud. The writing history (`Library/activity.json`) is never synced, though your backups include it; Settings › Writing History turns it off or clears it.
 
-This fork can solve maths you circle with the lasso. When you tap Solve, that ink is sent as a picture to OpenAI with the key you typed in Settings › Solve, and the problem you confirmed is sent to be solved; nothing is sent otherwise. The key is kept in the device's Keychain. Answers are checked on the device by the code in `math/`: after changing it, run `node --test` and `node build.ts` there.
+This fork can solve maths you circle with the lasso. When you tap Solve, that ink is sent as a picture to OpenAI with the key you typed in Settings › Solve, and the problem you confirmed is sent to be solved. Check My Work and Table to Stats send the circled ink the same way, and explaining a mistake sends the lines as they were read; nothing is sent otherwise. The key is kept in the device's Keychain. Answers are checked on the device by the code in `math/`: after changing it, run `node --test` and `node build.ts` there.
 
 The widgets read a small snapshot the app writes to its shared container on the device. A locked notebook's title and cover are never in it, nor in Spotlight, and its name isn't offered to Siri. A lock keeps a notebook closed in the app but doesn't encrypt it beyond what the system does for every app, so a backup or iCloud copy holds it like any other.
 

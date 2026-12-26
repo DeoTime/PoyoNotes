@@ -648,17 +648,25 @@ fileprivate struct EditorContent: View {
 
     private func circledPage(_ target: CircledInk) -> CircledPage {
         let size = document.pages.first { $0.id == target.pageID }?.size ?? .zero
-        return CircledPage(canAdd: !document.isReadOnly, size: size) { needed in
-            let taken = taken(on: target.pageID)
+        var page = CircledPage(canAdd: !document.isReadOnly, size: size) { needed in
+            let taken = taken(on: target.pageID, for: target)
             return PageItem.clearOrigin(for: needed, near: target.bounds, pageSize: size, writing: taken.writing, items: taken.items)
         } add: { items, action in
             addItems(items, onPage: target.pageID, actionName: action)
         }
+        page.keep = { try await document.package.writeAsset($0, ext: "png") }
+        if page.canAdd, document.pages.first(where: { $0.id == target.pageID })?.items.contains(where: { $0.marksWork(in: target.bounds) }) == true {
+            page.unmark = {
+                document.updateItems(onPage: target.pageID, actionName: String(localized: "Remove Marks")) { $0.removeAll { $0.marksWork(in: target.bounds) } }
+            }
+        }
+        return page
     }
 
-    /// Where a page's ink and the things on it are.
-    private func taken(on pageID: UUID) -> (writing: [CGRect], items: [CGRect]) {
-        let items = document.pages.first { $0.id == pageID }?.items ?? []
+    /// Where a page's ink and the things on it are. Old marks on working that is being checked again don't count, as new ones replace them.
+    private func taken(on pageID: UUID, for target: CircledInk? = nil) -> (writing: [CGRect], items: [CGRect]) {
+        var items = document.pages.first { $0.id == pageID }?.items ?? []
+        if let target, target.tool == .work { items.removeAll { $0.marksWork(in: target.bounds) } }
         return (document.loadedInk(pageID)?.strokes.map(\.renderBounds) ?? [],
                 items.map { CGRect(x: $0.center.x - $0.size.width / 2, y: $0.center.y - $0.size.height / 2, width: $0.size.width, height: $0.size.height) })
     }
@@ -666,7 +674,7 @@ fileprivate struct EditorContent: View {
     /// Adds items as one undo step and selects the last. False when the page is gone.
     private func addItems(_ items: [PageItem], onPage pageID: UUID, actionName: String) -> Bool {
         guard !document.isReadOnly, let last = items.last, document.pages.contains(where: { $0.id == pageID }) else { return false }
-        document.updateItems(onPage: pageID, actionName: actionName) { $0.append(contentsOf: items) }
+        document.updateItems(onPage: pageID, actionName: actionName) { $0.add(items) }
         session.canvas?.clearInkSelection()
         session.enter(.writing)
         session.canvas?.select(ItemSelection(pageID: pageID, itemID: last.id))

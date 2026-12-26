@@ -110,6 +110,7 @@ Each was picked from a set of mocks and replaces the system piece.
 - Page selection (`PageSelectionTopBar`, `PageSelectionFootBar` in `Editor/PageSelectionBar.swift`): selecting pages in the navigator borrows the library's bars. The count is the title, and the worded plates at the foot drop to symbols where they don't fit. Ticked tiles are stitched and ticked rows have a `SelectionBox`. Several dragged together are a stack of up to three sheets under a cloth count square (`PageStackPreview`).
 - Proof-strip export options (`ExportChoices`, `ProofStrip`, `PlatePair` in `Services/ExportChoices.swift`): page thumbnails with mustard ends dragged to choose the range, a pair of plates per either-or choice, a Slab for searchable handwriting, and a cloth "Export 9 Pages".
 - Settings parts (`Settings/SettingsParts.swift`): no `Form`. Each `SettingsSection` is a Fraunces heading over one ruled Surface plate with a note beneath. Choices (`SettingsChoiceRow`) show their value on a small square well.
+- Verdicts (`VerdictRow` in `Solve/SolveSheet.swift`): what this device's own check made of an answer, its units or a line of working. A symbol, a few words and the reason. Tomato only for what is proved wrong; what couldn't be checked is TextSecondary and says so.
 
 ## Covers
 
