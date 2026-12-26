@@ -81,18 +81,12 @@ struct SolvedProblem: Equatable, Sendable {
 }
 
 extension PageItem {
-    /// The answer in a text box with what the check made of it: under the ink it solves, beside it or over it, wherever it
-    /// covers nothing. Where that can't be, as on a photo of a worksheet, it at least keeps off the `writing`.
-    static func solution(_ solved: SolvedProblem, near ink: CGRect, pageSize: CGSize, writing: [CGRect] = [], items: [CGRect] = []) -> PageItem {
-        let label = solved.check.label
-        var box = TextBox(string: solved.answer.formulas.map { "$$\($0) $$" }.joined(separator: "\n") + "\n" + label)
-        box.fontSize = 20
+    /// Where something made from `ink` goes: under it, beside it or over it, wherever it covers nothing. Where that can't be, as
+    /// on a photo of a worksheet, it at least keeps off the `writing`.
+    static func clearOrigin(for size: CGSize, near ink: CGRect, pageSize: CGSize, writing: [CGRect] = [], items: [CGRect] = []) -> CGPoint {
         let edge: CGFloat = 12, gap: CGFloat = 14
-        let room = max(pageSize.width - edge * 2, 60)
-        let width = min(max(box.naturalWidth(limit: room), 60), room)
-        let size = CGSize(width: width, height: box.height(width: width))
         func onPage(_ origin: CGPoint) -> CGPoint {
-            CGPoint(x: min(max(origin.x, edge), max(pageSize.width - edge - width, edge)),
+            CGPoint(x: min(max(origin.x, edge), max(pageSize.width - edge - size.width, edge)),
                     y: min(max(origin.y, edge), max(pageSize.height - edge - size.height, edge)))
         }
         let places = [CGPoint(x: ink.minX, y: ink.maxY + gap), CGPoint(x: ink.maxX + gap, y: ink.midY - size.height / 2),
@@ -101,8 +95,20 @@ extension PageItem {
             let frame = CGRect(origin: origin, size: size)
             return !rects.contains { $0.intersects(frame) }
         }
-        let origin = places.first { isClear($0, of: [ink] + writing + items) } ?? places.first { isClear($0, of: [ink] + writing) }
+        return places.first { isClear($0, of: [ink] + writing + items) } ?? places.first { isClear($0, of: [ink] + writing) }
             ?? places.first { isClear($0, of: [ink]) } ?? places[0]
+    }
+
+    /// The answer in a text box with what the check made of it, set where `clearOrigin` finds room.
+    static func solution(_ solved: SolvedProblem, near ink: CGRect, pageSize: CGSize, writing: [CGRect] = [], items: [CGRect] = []) -> PageItem {
+        let label = solved.check.label
+        var box = TextBox(string: solved.answer.formulas.map { "$$\($0) $$" }.joined(separator: "\n") + "\n" + label)
+        box.fontSize = 20
+        let edge: CGFloat = 12
+        let room = max(pageSize.width - edge * 2, 60)
+        let width = min(max(box.naturalWidth(limit: room), 60), room)
+        let size = CGSize(width: width, height: box.height(width: width))
+        let origin = clearOrigin(for: size, near: ink, pageSize: pageSize, writing: writing, items: items)
         var item = PageItem(content: .text(box), center: CGPoint(x: origin.x + width / 2, y: origin.y + size.height / 2), size: size)
         item.raw["solve"] = .string(label)
         return item

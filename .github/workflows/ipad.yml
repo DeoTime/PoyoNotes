@@ -10,6 +10,8 @@ on:
       - 'website/**'
       - 'math/**'
       - 'desktop/**'
+      - 'server/**'
+      - '.github/workflows/tests.yml'
       - 'Scripts/**'
       - 'OwlLunaTests/**'
       - 'OwlLunaUITests/**'

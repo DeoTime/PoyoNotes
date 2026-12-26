@@ -1,0 +1,82 @@
+name: Tests
+
+# The tests this copy runs on a push. ci.yml, the original's full run, stays manual.
+on:
+  push:
+    branches: ['feature/**']
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'website/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The same Xcode as ipad.yml.
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+jobs:
+  node:
+    name: Maths and server
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Node 24 runs TypeScript as it is. One of the tests fails when MathCheck.txt wasn't rebuilt.
+      - name: Test
+        run: |
+          for folder in math server; do
+            if [ -d "$folder" ]; then (cd "$folder" && npx --yes node@24 --test); fi
+          done
+
+  swift:
+    name: App (${{ matrix.part }})
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      NSUnbufferedIO: 'YES'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['1/2', '2/2']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project OwlLuna.xcodeproj \
+            -scheme OwlLuna \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ARCHS="$(uname -m)" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            2>&1 | tee "$RUNNER_TEMP/build.log" \
+            | xcbeautify --renderer github-actions
+          echo "XCTESTRUN=$(ls "$RUNNER_TEMP"/DerivedData/Build/Products/*.xctestrun)" >> "$GITHUB_ENV"
+
+      - name: Boot the simulator
+        run: python3 .github/scripts/boot-simulator.py ipad
+
+      - name: Wait for the simulator
+        run: python3 .github/scripts/simctl.py bootstatus "$SIMULATOR_UDID"
+
+      - name: Unit tests
+        timeout-minutes: 35
+        run: |
+          python3 .github/scripts/run-tests.py Unit --shard ${{ matrix.part }} --select "-only-testing:OwlLunaTests" -- \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 600
+
+      - name: Report
+        if: always()
+        continue-on-error: true
+        run: python3 .github/scripts/test-report.py "$RUNNER_TEMP"

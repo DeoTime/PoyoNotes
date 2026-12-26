@@ -78,6 +78,11 @@ struct FolderTree: Sendable {
         return result
     }
 
+    /// The course something in this folder belongs to. A course is a folder at the top; the folders inside it are its units.
+    func course(of folder: UUID?) -> UUID? {
+        folder.map { ancestors(of: $0).last ?? $0 }
+    }
+
     func depth(of id: UUID) -> Int { ancestors(of: id).count }
 
     /// The folder and everything inside it.
