@@ -68,6 +68,14 @@ struct ItemSelection: Equatable {
     let itemID: UUID
 }
 
+/// A part of a page that the lasso went round, in the page's points.
+struct CaughtArea: Equatable {
+    /// A loop narrower or lower than this holds no question.
+    static let leastSide: CGFloat = 24
+    let pageID: UUID
+    let rect: CGRect
+}
+
 enum PageFit { case width, page }
 
 /// Focus hides the chrome and leaves the tool tray; presenting hides both and turns the Pencil into a laser pointer;
@@ -135,6 +143,9 @@ final class EditorSession {
     private(set) var mode = EditorMode.writing
     /// How many strokes the lasso has caught, with the tray's lasso in hand or while selecting ink.
     var inkSelectionCount = 0
+    /// The part of a page the lasso went round, whether or not it caught ink there: a printed question has none. The
+    /// canvas owns it; it's mirrored here for the chrome.
+    var caughtArea: CaughtArea?
     /// The colours and line widths of what the lasso has caught. The canvas keeps it; nil with nothing caught.
     var inkLook: InkLook?
     /// The card open on the page for ink, on what is caught or where bare paper was tapped. The canvas opens it.

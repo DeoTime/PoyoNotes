@@ -647,8 +647,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             UIKeyCommand(title: String(localized: "Delete"), action: #selector(deleteSelectedItem), input: UIKeyCommand.inputDelete),
             UIKeyCommand(action: #selector(deleteSelectedItem), input: "\u{8}"),
         ] + (hasInk && isSelectingInk ? [] : [UIKeyCommand(title: String(localized: "Done"), action: #selector(clearSelection), input: UIKeyCommand.inputEscape)])
-        for command in commands + nudges + presenting + selected { command.wantsPriorityOverSystemBehavior = true }
-        return commands + nudges + presenting + selected
+        let area: [UIKeyCommand] = selected.isEmpty && session.caughtArea != nil && !isSelectingInk
+            ? [UIKeyCommand(title: String(localized: "Done"), action: #selector(clearSelection), input: UIKeyCommand.inputEscape)] : []
+        for command in commands + nudges + presenting + selected + area { command.wantsPriorityOverSystemBehavior = true }
+        return commands + nudges + presenting + selected + area
     }
 
     /// Something the arrows can move: a selected item that isn't being cropped, or ink the lasso caught.
@@ -1653,7 +1655,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     func select(_ selection: ItemSelection?) {
         // A voice note being recorded isn't the document's yet, so there is nothing to arrange.
         if let selection, selection.itemID == session.recorder.pendingNote?.item.id { return }
-        if selection != nil, !inkSelection.isEmpty {
+        if selection != nil, !inkSelection.isEmpty || session.caughtArea != nil {
             settleInkTrial()
             setInkSelection([:])
         }
@@ -2346,7 +2348,11 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         }
         updateInsets()
         updateWindow(force: true)
-        if !inkSelection.isEmpty { setInkSelection(inkSelection.filter { index(of: $0.key) != nil }, turn: inkTurn) }
+        if !inkSelection.isEmpty || session.caughtArea != nil {
+            let area = session.caughtArea.flatMap { index(of: $0.pageID) == nil ? nil : $0 }
+            setInkSelection(inkSelection.filter { index(of: $0.key) != nil }, turn: inkTurn)
+            holdArea(area)
+        }
         if layout.single == nil, let target = successorID.flatMap(index(of:)) {
             // Not scrollToPage, which opens a whiteboard: one that takes a deleted page's place stays a card.
             pendingPage = nil
@@ -2758,6 +2764,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private func setInkSelection(_ selection: InkSelection, turn: CGFloat = 0, sameLook: Bool = false) {
         dropInkTrial()
         heldLoop = nil
+        holdArea(nil)
         inkSelection = selection.filter { !$0.value.isEmpty }
         inkTurn = inkSelection.isEmpty || abs(turn) < 1e-6 ? 0 : turn
         inkLasso?.showSelection(InkLasso.box(of: inkSelection, turn: inkTurn, drawings: liveInk, frames: stackFrames))
@@ -2766,6 +2773,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if session.inkSelectionCount != count { session.inkSelectionCount = count }
         noteCaughtInk(sameLook: sameLook && session.inkLook != nil && !inkSelection.isEmpty)
         pinInk()
+    }
+
+    /// Keeps the part of a page that was circled, or lets it go, and draws its outline where the page now is.
+    private func holdArea(_ area: CaughtArea?) {
+        if session.caughtArea != area { session.caughtArea = area }
+        guard let overlay = inkLasso else { return }
+        overlay.area = area.flatMap { area in stackFrames[area.pageID].map { area.rect.offsetBy(dx: $0.minX, dy: $0.minY) } }
     }
 
     /// Ink was replaced under what is caught, by an undo or a redo. One that only gave it another colour or line
@@ -2889,11 +2903,12 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     /// A tap on what is caught opens its card, and a tap away from it lets it go. With nothing caught, a tap of
-    /// whatever lassos offers to paste the clipboard's ink there.
+    /// whatever lassos offers to paste the clipboard's ink there, unless it lets go of a part of the page that was circled.
     @objc private func lassoTapped(_ gesture: UITapGestureRecognizer) {
         guard bakedScale > 0 else { return }
         let point = stackPoint(gesture), spot = CGRect(origin: gesture.location(in: view), size: .zero)
         if inkSelection.isEmpty {
+            if session.caughtArea != nil { return clearInkSelection() }
             guard lassoTapDraws, pasteTarget(at: point) != nil, InkClipboard.hasInk else { return }
             session.inkMenu = InkMenu(rect: spot, pastePoint: point)
         } else if isOnInkSelection(point), let box = inkMenuRect() {
@@ -3128,8 +3143,24 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             caught[id] = InkLasso.strokes(in: ink, inside: local)
         }
         setInkSelection(caught)
+        holdArea(circledArea(box))
         let count = session.inkSelectionCount
-        AccessibilityNotification.Announcement(count == 0 ? String(localized: "No ink selected") : String(localized: "\(count) strokes selected")).post()
+        let none = session.caughtArea == nil ? String(localized: "No ink selected") : String(localized: "Area circled")
+        AccessibilityNotification.Announcement(count == 0 ? none : String(localized: "\(count) strokes selected")).post()
+    }
+
+    /// The part of a page that a loop filling `box` went round, on the page it covers most of. A loop too small to hold
+    /// a question is none, and a whiteboard among the pages is only a card of one.
+    private func circledArea(_ box: CGRect) -> CaughtArea? {
+        var largest: CaughtArea?
+        for (id, frame) in stackFrames {
+            let part = frame.intersection(box)
+            guard !part.isNull, part.width >= CaughtArea.leastSide, part.height >= CaughtArea.leastSide,
+                  let page = pages.first(where: { $0.id == id }), !page.isBoard || id == soloID else { continue }
+            if let held = largest?.rect, held.width * held.height >= part.width * part.height { continue }
+            largest = CaughtArea(pageID: id, rect: part.offsetBy(dx: -frame.minX, dy: -frame.minY))
+        }
+        return largest
     }
 
     /// While it is dragged the selected ink is drawn by the overlay, and the canvases draw their pages without it.

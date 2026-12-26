@@ -165,6 +165,44 @@ final class InkLassoTests: XCTestCase {
         XCTAssertEqual(session.inkSelectionCount, 0, "taking a pen up lets it go")
     }
 
+    private func box(_ rect: CGRect) -> [CGPoint] {
+        [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)]
+    }
+
+    /// A printed question has no ink to catch, so the lasso holds the part of the page itself.
+    func testTheLassoHoldsThePartOfThePageItWentRound() async throws {
+        let toolbox = Toolbox(defaults: nil)
+        let (session, controller) = try await openEditor(pages: 2, ink: PKDrawing(strokes: [line(y: 100)]), toolbox: toolbox)
+        let pages = session.document.pages.map(\.id)
+        controller.catchInk(inside: box(CGRect(x: 116, y: 416, width: 200, height: 80)))
+        XCTAssertNil(session.caughtArea, "a pen in hand circles nothing")
+
+        toolbox.take(.lasso)
+        controller.catchInk(inside: box(CGRect(x: 116, y: 416, width: 200, height: 80)))
+        XCTAssertEqual(session.inkSelectionCount, 0)
+        XCTAssertEqual(session.caughtArea, CaughtArea(pageID: pages[0], rect: CGRect(x: 100, y: 400, width: 200, height: 80)))
+        controller.catchInk(inside: box(CGRect(x: 116, y: 416, width: 12, height: 12)))
+        XCTAssertNil(session.caughtArea, "a loop too small to hold a question lets it go")
+
+        controller.catchInk(inside: everything)
+        XCTAssertEqual(session.inkSelectionCount, 1)
+        XCTAssertNotNil(session.caughtArea, "ink and what is under it are both held")
+        controller.catchInk(inside: box(CGRect(x: 116, y: 768, width: 200, height: 200)))
+        XCTAssertEqual(session.caughtArea?.pageID, pages[1], "across two pages, the one with more of it")
+        XCTAssertEqual(session.caughtArea?.rect, CGRect(x: 100, y: 0, width: 200, height: 144))
+
+        controller.clearInkSelection()
+        XCTAssertNil(session.caughtArea)
+        controller.catchInk(inside: box(CGRect(x: 116, y: 416, width: 200, height: 80)))
+        session.enter(.presenting)
+        XCTAssertNil(session.caughtArea, "presenting lets it go")
+        session.enter(.writing)
+        controller.catchInk(inside: box(CGRect(x: 116, y: 416, width: 200, height: 80)))
+        XCTAssertNotNil(session.caughtArea)
+        toolbox.take(.pen(try XCTUnwrap(toolbox.shelf.usable.first).id))
+        XCTAssertNil(session.caughtArea, "and so does taking a pen up")
+    }
+
     /// Only the pages on show and the ones beside them have a canvas, so ink carried further has to outlast its page's.
     func testInkTheLassoCaughtOutlastsItsPagesCanvas() async throws {
         let toolbox = Toolbox(defaults: nil)
