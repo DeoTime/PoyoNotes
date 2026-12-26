@@ -3,7 +3,11 @@ import SwiftUI
 
 /// Reads circled maths, lets the reading be put right, solves it with OpenAI, and says what this device's own check made of it.
 struct SolveSheet: View {
+    /// The part of the page is sent as a picture, because it is printed and has no ink to send.
+    private let isPicture: Bool
     let canAdd: Bool
+    /// Keeps the problem in the book of wrong questions, once this has closed.
+    let keep: ((SolvedProblem) -> Void)?
     /// Puts the answer on the page. False when the page is gone.
     let add: (SolvedProblem) -> Bool
     @State private var model: SolveModel
@@ -13,10 +17,12 @@ struct SolveSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(ink: [PKDrawing], canAdd: Bool, add: @escaping (SolvedProblem) -> Bool) {
+    init(ink: [PKDrawing], picture: Data? = nil, canAdd: Bool, keep: ((SolvedProblem) -> Void)? = nil, add: @escaping (SolvedProblem) -> Bool) {
+        isPicture = picture != nil
         self.canAdd = canAdd
+        self.keep = keep
         self.add = add
-        _model = State(initialValue: SolveModel(ink: ink))
+        _model = State(initialValue: SolveModel(ink: ink, picture: picture))
     }
 
     var body: some View {
@@ -24,7 +30,7 @@ struct SolveSheet: View {
             Group {
                 switch model.phase {
                 case .needsKey: keyNeeded
-                case .reading: waiting("Reading your handwriting…")
+                case .reading: waiting(isPicture ? "Reading the question…" : "Reading your handwriting…")
                 case .confirming: confirming
                 case .solving: waiting("Solving and checking…")
                 case .solved: if let solved = model.solved { answer(solved) }
@@ -59,7 +65,8 @@ struct SolveSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.x4) {
                 Text("Add your OpenAI key").displayFont(22, relativeTo: .title2).foregroundStyle(Color.ink)
-                Text("Solving uses your own OpenAI account, and each problem costs a little. When you tap Solve, the ink you circled is sent to OpenAI.")
+                Text(isPicture ? "Solving uses your own OpenAI account, and each problem costs a little. When you tap Solve, a picture of the part of the page you circled is sent to OpenAI."
+                               : "Solving uses your own OpenAI account, and each problem costs a little. When you tap Solve, the ink you circled is sent to OpenAI.")
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 SolveKeyField { model.tryAgain() }
@@ -73,7 +80,7 @@ struct SolveSheet: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.x3) {
-                    Text("Is this what you wrote?").font(.headline).foregroundStyle(Color.ink)
+                    Text(isPicture ? "Is this the question?" : "Is this what you wrote?").font(.headline).foregroundStyle(Color.ink)
                     SolveFormula(latex: SolveAnswer.clean(model.problem), size: 24)
                     Text("Fix anything that's wrong:").font(.footnote).foregroundStyle(Color.textSecondary)
                     TextEditor(text: $model.problem)
@@ -115,6 +122,11 @@ struct SolveSheet: View {
                     SolveFormula(latex: solved.problem, size: 18)
                     ForEach(Array(solved.answer.formulas.enumerated()), id: \.offset) { SolveFormula(latex: $0.element, size: 28) }
                     SolveVerdict(check: solved.check)
+                    if let keep {
+                        Button { keep(solved); dismiss() } label: { Label("Wrong Question", systemImage: "book.closed") }
+                            .buttonStyle(.owlLuna(.secondary, compact: true))
+                            .accessibilityIdentifier("solve.wrong")
+                    }
                     if !solved.steps.isEmpty {
                         DisclosureGroup("Working") {
                             VStack(alignment: .leading, spacing: Space.x3) {
@@ -281,7 +293,7 @@ struct SolveSettingsSection: View {
     @State private var isReplacing = false
 
     var body: some View {
-        SettingsSection("Solve", note: "Circle maths with the lasso and tap Solve. The ink you circled is sent to OpenAI with your own key, and each problem costs a little. Nothing else is sent. The key stays in this device's Keychain. Use a separate key with a monthly spending limit, set on OpenAI's website.") {
+        SettingsSection("Solve", note: "Circle maths with the lasso and tap Solve. The ink you circled, or a picture of that part of the page where it is printed, is sent to OpenAI with your own key, and each problem costs a little. Nothing else is sent. The key stays in this device's Keychain. Use a separate key with a monthly spending limit, set on OpenAI's website.") {
             if key.value != nil, !isReplacing {
                 HStack(spacing: Space.x3) {
                     VStack(alignment: .leading, spacing: Space.x1) {

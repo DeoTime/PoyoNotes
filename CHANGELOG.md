@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- A book of wrong questions. Draw round a question with the lasso, printed or written, and tap Wrong Question to keep it with the reason it went wrong and the right answer. Look through them by course and by reason, retry them when they come due, and print them as a practice sheet with room to work. Solve can keep its problem there too.
+- Solve reads printed questions. Draw round one on a PDF or a photo with the lasso and tap Solve: that part of the page is sent as a picture.
 - Simplified and Traditional Chinese, in the app, its widgets, Siri phrases and permission messages. The translations have not yet been checked by native speakers.
 - Settings › About has Rate on the App Store, which opens OwlLuna's page there with the review form.
 - After a notebook has been closed on three different days, going back to the library asks once for a rating on the App Store. It asks at most once a version and not again within four months, and iOS shows it at most three times a year.

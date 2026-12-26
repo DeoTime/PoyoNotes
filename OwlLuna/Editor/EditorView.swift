@@ -168,6 +168,10 @@ fileprivate struct EditorContent: View {
     @State private var takingPhotos = false
     @State private var showingDeck = false
     @State private var cardDraft: CardDraft?
+    @State private var wrongDraft: WrongDraft?
+    /// What Solve found, for the wrong question that is kept from it once its sheet has gone.
+    @State private var solvedWrong: (target: CircledInk, solved: SolvedProblem)?
+    @State private var showingWrongBook = false
     @State private var studyGuide: StudyGuideRequest?
     @State private var showingBoardGuide = false
     @State private var tagging: TagTarget?
@@ -337,14 +341,14 @@ fileprivate struct EditorContent: View {
             .overlay(alignment: side.topCorner) {
                 switch session.mode {
                 // In a narrow pane the bar for caught ink takes the ribbons' place, as it does in Select Ink.
-                case .writing: if !inStrip, !(isCompact && session.inkSelectionCount > 0) { ribbons }
+                case .writing: if !inStrip, !(isCompact && hasCaught) { ribbons }
                 case .focus: focusExit
                 case .presenting, .replaying, .selecting, .finding, .selectingText: EmptyView()
                 }
             }
             .overlay(alignment: .top) { banners }
             .overlay(alignment: .top) {
-                if session.mode == .selecting || session.inkSelectionCount > 0 {
+                if session.mode == .selecting || hasCaught {
                     AnyView(inkBar)
                 } else if session.mode == .finding {
                     findBar
@@ -437,7 +441,7 @@ fileprivate struct EditorContent: View {
             .presentationCornerRadius(Radius.sheet)
             .appModels()
         }
-        .sheet(item: $circled) { target in
+        .sheet(item: $circled, onDismiss: keepSolvedQuestion) { target in
             AnyView(circledSheet(target))
                 .presentationCornerRadius(Radius.sheet)
                 .appModels()
@@ -605,6 +609,16 @@ fileprivate struct EditorContent: View {
                 .presentationDetents([.medium, .large])
                 .presentationBackground(Color.surface)
         }
+        .sheet(item: $wrongDraft) { draft in
+            AnyView(WrongQuestionSheet(draft: draft) { _ in
+                session.canvas?.clearInkSelection()
+                announce(String(localized: "Wrong question kept"))
+            })
+            .presentationCornerRadius(Radius.sheet)
+            .appModels()
+            .presentationBackground(Color.surface)
+        }
+        .wrongBook(isPresented: $showingWrongBook, open: document.id) { showPage($1, of: $0) }
         .sheet(item: $studyGuide) { request in
             StudyGuideSheet(session: session, request: request)
                 .presentationCornerRadius(Radius.sheet)
@@ -625,6 +639,52 @@ fileprivate struct EditorContent: View {
         document.perform {
             guard let clipping = await session.inkClipping() else { return }
             cardDraft = CardDraft(pageID: clipping.pageID, answer: clipping.image, answerText: clipping.text)
+        }
+    }
+
+    /// Whether the lasso holds anything: ink, or a part of the page that may only be printed on.
+    private var hasCaught: Bool { session.inkSelectionCount > 0 || session.caughtArea != nil }
+
+    private var canKeepWrong: Bool { !document.isReadOnly && flashcards.canChange(document.id) }
+
+    private func keepWrongQuestion() {
+        document.perform { wrongDraft = await session.wrongDraft() }
+    }
+
+    private func keepSolvedQuestion() {
+        guard let kept = solvedWrong else { return }
+        solvedWrong = nil
+        let target = kept.target, area = session.caughtArea?.pageID == target.pageID ? session.caughtArea?.rect : nil
+        document.perform {
+            guard var draft = await session.wrongDraft(on: target.pageID, area: area, ink: target.bounds) else { return }
+            draft.take(kept.solved)
+            wrongDraft = draft
+        }
+    }
+
+    /// Print has no ink to send, so that part of the page goes to Solve as a picture.
+    private func solveCircledArea() {
+        guard let area = session.caughtArea else { return }
+        document.perform {
+            guard let picture = await session.circledPicture(area) else { return }
+            circled = CircledInk(tool: .solve, ink: [], notebookID: document.id, pageID: area.pageID, bounds: area.rect, picture: picture)
+        }
+    }
+
+    /// Whether a page has anything on it that isn't ink: a PDF, a photo, or something placed on it.
+    private func hasPrint(_ pageID: UUID?) -> Bool {
+        guard let page = document.pages.first(where: { $0.id == pageID }) else { return false }
+        return page.background.assetFile != nil || page.hasItems
+    }
+
+    /// Shows the page a wrong question came from, here or in the notebook it belongs to.
+    private func showPage(_ page: UUID, of notebook: UUID) {
+        if notebook != document.id {
+            window?.openNotebook?(notebook, page)
+        } else if let index = document.index(of: page) {
+            session.go(to: index)
+        } else {
+            errorMessage = String(localized: "The page this question came from has been deleted.")
         }
     }
 
@@ -686,7 +746,9 @@ fileprivate struct EditorContent: View {
     @ViewBuilder
     private func circledSheet(_ target: CircledInk) -> some View {
         switch target.tool {
-        case .solve: SolveSheet(ink: target.ink, canAdd: !document.isReadOnly) { addSolution($0, to: target) }
+        case .solve:
+            SolveSheet(ink: target.ink, picture: target.picture, canAdd: !document.isReadOnly,
+                       keep: canKeepWrong ? { solvedWrong = (target: target, solved: $0) } : nil) { addSolution($0, to: target) }
         case .work: WorkSheet(circled: target, page: circledPage(target))
         case .graph: InkGraphSheet(circled: target, page: circledPage(target))
         case .table: StatsSheet(circled: target, page: circledPage(target))
@@ -696,7 +758,7 @@ fileprivate struct EditorContent: View {
     private var isPresentingModal: Bool {
         showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || importingPDF || showingPhotoPicker || renaming || goToPage || paperMode != nil
             || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || noteBusy || editingNotes != nil || readingInk != nil || circled != nil
-            || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil || (pane != .secondary && window?.pickingTab == true) || tagging != nil
+            || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || wrongDraft != nil || showingWrongBook || studyGuide != nil || (pane != .secondary && window?.pickingTab == true) || tagging != nil
     }
 
     private func enter(_ mode: EditorMode) {
@@ -1207,12 +1269,12 @@ fileprivate struct EditorContent: View {
 
     /// While ink is being selected, or the tray's lasso has caught some: what to do, then what can be done with it.
     private var inkBar: some View {
-        let count = session.inkSelectionCount
-        // With ink caught, the buttons need the room in a narrow pane and at the largest text sizes.
-        let says = count == 0 || !(isCompact || dynamicTypeSize.isAccessibilitySize)
+        let count = session.inkSelectionCount, area = session.caughtArea
+        // With something caught, the buttons need the room in a narrow pane and at the largest text sizes.
+        let says = !hasCaught || !(isCompact || dynamicTypeSize.isAccessibilitySize)
         return HStack(spacing: 0) {
             if says {
-                Text(count == 0 ? String(localized: "Draw round ink on any page")
+                Text(count == 0 ? area == nil ? String(localized: "Draw round ink on any page") : String(localized: "Part of the page circled")
                                 : String(localized: "\(count) strokes. Drag to move, tap for more."))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.ink)
@@ -1238,10 +1300,16 @@ fileprivate struct EditorContent: View {
                         Button { useSelectedInk(for: tool) } label: { Label(tool.title, systemImage: tool.symbol) }
                             .accessibilityIdentifier("editor.ink.\(tool.rawValue).row")
                     }
+                    if hasPrint(area?.pageID) {
+                        MenuBreak()
+                        Button(action: solveCircledArea) { Label("Solve Printed Question", systemImage: "doc.text.viewfinder") }
+                            .accessibilityIdentifier("editor.ink.printed.row")
+                    }
                 } label: {
                     Label("Maths", systemImage: "function")
                 }
                 .accessibilityIdentifier("editor.ink.maths")
+                wrongButton
                 arrangeButton("Turn into Text", "text.viewfinder") {
                     if let ink = session.canvas?.selectedInk(), !ink.isEmpty { readingInk = InkToRead(ink: ink) }
                 }
@@ -1250,6 +1318,12 @@ fileprivate struct EditorContent: View {
                     arrangeButton("Make Flashcard", "rectangle.on.rectangle.angled", action: makeCardFromInk)
                         .accessibilityIdentifier("editor.ink.card")
                 }
+            } else if let area {
+                if hasPrint(area.pageID) {
+                    arrangeButton("Solve", "x.squareroot", action: solveCircledArea)
+                        .accessibilityIdentifier("editor.ink.solve")
+                }
+                wrongButton
             }
             arrangeButton("Undo", "arrow.uturn.backward") { document.undoManager.undo() }
                 .disabled(!session.canUndo)
@@ -1273,6 +1347,14 @@ fileprivate struct EditorContent: View {
                 Button("Duplicate") { session.canvas?.duplicateInkSelection() }
                 Button("Delete") { session.canvas?.deleteInkSelection() }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var wrongButton: some View {
+        if canKeepWrong {
+            arrangeButton("Wrong Question", "book.closed", action: keepWrongQuestion)
+                .accessibilityIdentifier("editor.ink.wrong")
         }
     }
 
@@ -1701,6 +1783,8 @@ fileprivate struct EditorContent: View {
     @ViewBuilder
     private var studyRows: some View {
         Button { showingDeck = true } label: { Label("Flashcards…", systemImage: "rectangle.on.rectangle.angled") }
+        Button { showingWrongBook = true } label: { Label("Wrong Questions…", systemImage: "book.closed") }
+            .accessibilityIdentifier("editor.wrong")
         Button { studyGuide = StudyGuideRequest(scope: .notebook) } label: { Label("Study Guide…", systemImage: "text.badge.star") }
         if !session.liftedTapes.isEmpty {
             Button { session.coverAllTapes() } label: { Label("Put All Tape Back", systemImage: "eye.slash") }

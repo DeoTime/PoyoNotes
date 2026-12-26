@@ -20,13 +20,16 @@ final class SolveModel {
     var problem = ""
 
     @ObservationIgnored private let ink: [PKDrawing]
+    /// Sent instead of the ink where what was circled is printed.
+    @ObservationIgnored private let picture: Data?
     @ObservationIgnored private let client: @MainActor () -> SolveClient?
     @ObservationIgnored private var task: Task<Void, Never>?
     /// What to do again after it failed.
     @ObservationIgnored private var last = Phase.reading
 
-    init(ink: [PKDrawing], client: @escaping @MainActor () -> SolveClient? = { SolveKey.shared.value.map { SolveClient(key: $0) } }) {
+    init(ink: [PKDrawing], picture: Data? = nil, client: @escaping @MainActor () -> SolveClient? = { SolveKey.shared.value.map { SolveClient(key: $0) } }) {
         self.ink = ink
+        self.picture = picture
         self.client = client
     }
 
@@ -42,9 +45,9 @@ final class SolveModel {
     func read() {
         guard phase != .reading, phase != .solving else { return }
         guard let client = client() else { return phase = .needsKey }
-        let ink = ink
+        let ink = ink, picture = picture
         run(.reading) { model in
-            let pictures = await SolveInk.pictures(of: ink)
+            let pictures: [Data] = if let picture { [picture] } else { await SolveInk.pictures(of: ink) }
             let latex = try await client.read(pictures)
             try Task.checkCancellation()
             model.problem = latex
