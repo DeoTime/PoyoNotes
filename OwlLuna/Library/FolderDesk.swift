@@ -57,14 +57,14 @@ private struct FolderCards: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .notice("New Folder", isPresented: $desk.isCreating) {
+            .notice(desk.inside == nil ? Text("New Course") : Text("New Unit"), isPresented: $desk.isCreating) {
                 TextField("Name", text: $desk.name)
                 if !folders.isEmpty { FolderPlaceRow(inside: $desk.inside, folders: folders).noticeBare() }
             } actions: {
                 Button("Cancel", role: .cancel) {}
                 Button("Create", action: create)
             }
-            .notice("Rename Folder", isPresented: Binding(isPresent: $desk.renaming)) {
+            .notice("Rename", isPresented: Binding(isPresent: $desk.renaming)) {
                 TextField("Name", text: $desk.name)
             } actions: {
                 Button("Cancel", role: .cancel) {}
@@ -148,7 +148,7 @@ private struct FolderMenu: ViewModifier {
         Button { desk.adding = folder.id } label: { Label("Add Notebooks…", systemImage: "books.vertical") }
         Button { desk.rename(folder) } label: { Label("Rename", systemImage: "pencil") }
         if tree.canAddFolder(inside: folder.id) {
-            Button { desk.create(inside: folder.id) } label: { Label("New Folder Inside", systemImage: "folder.badge.plus") }
+            Button { desk.create(inside: folder.id) } label: { Label("New Unit", systemImage: "folder.badge.plus") }
         }
         let places = folders.filter { $0.id != folder.parentID && tree.canMove(folder.id, into: $0.id) }
         if folder.parentID != nil || !places.isEmpty {
@@ -172,7 +172,7 @@ private struct FolderMenu: ViewModifier {
         Button(role: .destructive) {
             deleting()
             changes.deleteFolder(folder, in: store, undoManager: undoManager)
-        } label: { Label("Delete Folder", systemImage: "trash") }
+        } label: { Label(tree.parent(of: folder.id) == nil ? "Delete Course" : "Delete Unit", systemImage: "trash") }
     }
 
     private func move(into parent: UUID?) {

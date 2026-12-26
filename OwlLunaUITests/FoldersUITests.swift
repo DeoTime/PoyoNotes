@@ -49,7 +49,7 @@ final class FoldersUITests: XCTestCase {
     func testNewFolderAsksWhatItGoesInside() {
         let app = launch("foldersnew")
         showFolders(app)
-        app.buttons["New Folder"].firstMatch.tap()
+        app.buttons["New Course"].firstMatch.tap()
         let place = app.buttons["folder.inside"], name = app.textFields["Name"]
         XCTAssertTrue(place.waitForExistence(timeout: 5))
         XCTAssertEqual(place.value as? String, "Top Level")
@@ -106,7 +106,7 @@ final class FoldersUITests: XCTestCase {
         wait(for: back, "label == 'Physics'", "a phone's Back goes the way it came")
         back.tap()
         XCTAssertTrue(labs.waitForExistence(timeout: 10))
-        wait(for: back, "label == 'Shelves'", "then to the list")
+        wait(for: back, "label == 'Courses'", "then to the list")
         back.tap()
         XCTAssertTrue(app.element("folder.Labs").waitForExistence(timeout: 10))
     }
@@ -143,7 +143,7 @@ final class FoldersUITests: XCTestCase {
         }
         showSidebar()
         physics.press(forDuration: 1)
-        let inside = app.buttons["New Folder Inside"]
+        let inside = app.buttons["New Unit"]
         XCTAssertTrue(inside.waitForExistence(timeout: 5))
         inside.tap()
         let name = app.textFields["Name"]
@@ -174,7 +174,7 @@ final class FoldersUITests: XCTestCase {
 
         showSidebar()
         labs.press(forDuration: 1)
-        app.buttons["Delete Folder"].tap()
+        app.buttons["Delete Unit"].tap()
         XCTAssertTrue(labs.waitForNonExistence(timeout: 5))
         physics.tap()
         XCTAssertTrue(notebook.waitForExistence(timeout: 5), "deleting the folder moves its notebook up, not out")
