@@ -274,6 +274,10 @@ Notebook tags are `library.tags` in the manifest and page tags are `tags` on the
 
 Smart shelves are saved filters (`TagRule`) in `Library/smart-shelves.json` (`SmartShelfFile`). Each shelf stamps `changedAt`, and a save applies only changed shelves to the file as it stands (`SmartShelfFile.apply`), so one a sync brought in meanwhile survives.
 
+## Homework
+
+`Library/homework.json` (`HomeworkFile`) is one list for the library: a title, a folder (`course`), the day it is due as a day key, when it was done, and a notebook and page. It isn't in `folders.json`, where it would go with a deleted folder, or in a notebook, which homework may not have. A folder shows the homework of every folder inside it, and a deleted folder's moves up to where the folder sat. Homework whose folder is gone keeps its ID and shows under no course. `LibraryStore` reads and writes it as it does the smart shelves. What is deleted is noted with its date in `removed`, so `HomeworkFile.merged(with:)` can settle two copies on their own, the later change winning. iCloud sync doesn't carry it.
+
 ## Two notebooks in one window
 
 `EditorPanes` shows the window's editor and, when `EditorWindow.beside` is set, a second `EditorScreen` with its own document and undo stack. The picker leaves out notebooks open anywhere, so the one-editor-per-notebook rule holds. Closing the first pane asks the second to save and close first (`EditorScreen.beforeClose`), so a failed save in either keeps both up.
@@ -319,7 +323,7 @@ cards.json                    flashcards, when each is next due, and which were 
 cards/                        clippings shown on flashcards (PNG)
 ```
 
-`Library/` also holds `folders.json`, `smart-shelves.json` and `activity.json`. Beside it in Application Support are the SwiftData index (`LibraryIndex.store`), `Stickers/`, `Papers/`, `Arriving/`, `Deleting/`, `sync-state.json` and `device-id`.
+`Library/` also holds `folders.json`, `smart-shelves.json`, `homework.json` and `activity.json`. Beside it in Application Support are the SwiftData index (`LibraryIndex.store`), `Stickers/`, `Papers/`, `Arriving/`, `Deleting/`, `sync-state.json` and `device-id`.
 
 ### Writing
 

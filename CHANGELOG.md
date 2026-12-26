@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Homework. A course's page lists what is due, soonest first, with the homework of the units inside it. Each piece can have a day it is due and the page it is done on, and a tap on its box ticks it off. What is overdue or due within a week also stands on All Notebooks, and All Homework lists everything. A notebook's title menu has Add to Homework, which links the page on show. Homework is in backups. iCloud sync doesn't carry it.
 - Simplified and Traditional Chinese, in the app, its widgets, Siri phrases and permission messages. The translations have not yet been checked by native speakers.
 - Settings › About has Rate on the App Store, which opens OwlLuna's page there with the review form.
 - After a notebook has been closed on three different days, going back to the library asks once for a rating on the App Store. It asks at most once a version and not again within four months, and iOS shows it at most three times a year.
@@ -20,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- The sidebar's Shelves are now Courses: a folder at the top level is a course and one inside it is a unit. New Course is also in the New menu and on an empty library.
 - A new logo: an owl in round glasses on a red pencil, in front of a full moon. The app icon has it in all six colours, each with its own pencil, and Settings › About shows it too.
 
 ### Fixed

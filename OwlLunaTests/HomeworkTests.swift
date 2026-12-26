@@ -248,6 +248,38 @@ final class HomeworkTests: XCTestCase {
         await store.finishWritingNotebooks()
     }
 
+    func testTickingHomeworkOffCanBeUndone() throws {
+        let store = try makeStore(), changes = LibraryChangeCenter()
+        let item = Homework(title: "p. 84")
+        store.putHomework(item)
+        changes.finish(item, in: store)
+        XCTAssertNotNil(store.homework.first?.doneAt)
+        XCTAssertEqual(changes.current?.message, "“p. 84” is done")
+        changes.current?.undo()
+        XCTAssertNil(try XCTUnwrap(store.homework.first).doneAt)
+    }
+
+    func testTheDeskHasOnlyWhatIsDueSoon() {
+        let days = HomeworkDays(today: "2026-12-30")
+        var done = Homework(title: "Done", due: "2026-12-30")
+        done.doneAt = start
+        let all = [Homework(title: "Next week", due: "2027-01-06"), Homework(title: "Late", due: "2026-12-01"), Homework(title: "Far off", due: "2027-02-01"),
+                   Homework(title: "Undated"), done]
+        XCTAssertEqual(HomeworkCard.due(in: all, days: days).map(\.title), ["Late", "Next week"])
+    }
+
+    func testHomeworkIsNamedAfterItsFolderExceptOnThatFoldersPage() throws {
+        let store = try makeStore()
+        let maths = try XCTUnwrap(store.createFolder(name: "Maths", cloth: .cobalt))
+        let unit = try XCTUnwrap(store.createFolder(name: "Unit 3", cloth: .moss, parent: maths))
+        let folders = [maths, unit], tree = store.folderTree()
+        let item = Homework(title: "p. 84", courseID: unit.id)
+        XCTAssertEqual(HomeworkPlace(item, folders: folders, tree: tree)?.name, "Maths › Unit 3")
+        XCTAssertEqual(HomeworkPlace(item, folders: folders, tree: tree, on: maths.id)?.name, "Unit 3")
+        XCTAssertNil(HomeworkPlace(item, folders: folders, tree: tree, on: unit.id))
+        XCTAssertNil(HomeworkPlace(Homework(title: "p. 84", courseID: UUID()), folders: folders, tree: tree))
+    }
+
     func testABackupBringsBackMissingHomeworkOnly() async throws {
         let store = try makeStore()
         let maths = try XCTUnwrap(store.createFolder(name: "Maths", cloth: .cobalt))

@@ -101,8 +101,10 @@ private struct PageCellButtonStyle: ButtonStyle {
     }
 }
 
-private struct LinkNotebookPicker: View {
-    let current: UUID
+/// The library's notebooks, and the pages of the one tapped. Also how homework is given the page it is done on.
+struct LinkNotebookPicker: View {
+    /// The notebook the link is made in, which it can't open. Nil outside one.
+    let current: UUID?
     let choose: (PageLink) -> Void
     @Query(filter: #Predicate<NotebookRecord> { $0.deletedAt == nil }, sort: \NotebookRecord.title) private var records: [NotebookRecord]
 
@@ -130,13 +132,14 @@ private struct LinkNotebookPicker: View {
                     .accessibilityIdentifier("link.notebook.\(record.title)")
                 }
             } footer: {
-                Text("Tapping the link saves this notebook, puts it away and opens the other one.")
+                if current != nil { Text("Tapping the link saves this notebook, puts it away and opens the other one.") }
             }
         }
         .overlay {
             if others.isEmpty {
-                EmptyPlate("No Other Notebooks", systemImage: "books.vertical",
-                           message: Text("Once you have another notebook, you can link to it from here."))
+                EmptyPlate(current == nil ? "No Notebooks" : "No Other Notebooks", systemImage: "books.vertical",
+                           message: current == nil ? Text("Once you have a notebook, you can choose it here.")
+                                                   : Text("Once you have another notebook, you can link to it from here."))
             }
         }
     }

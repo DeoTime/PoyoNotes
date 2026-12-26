@@ -204,7 +204,7 @@ struct ShelfView: View {
             }
         })
         .background(Color.paper)
-        .overlay { if visible.isEmpty, !showsTagPages, !searchPending, slipcases(visible).isEmpty { emptyState } }
+        .overlay { if isEmpty(visible), !emptyStandsInline { emptyState } }
         .overlay { if let dropping { dropHint(dropping) } }
         .onDrop(of: [.notebookReference, .pdf], delegate: ShelfDrop(takesPDFs: scope != .trash, dropping: $dropping,
                                                                      takesNotebook: takesNotebook, moveHere: moveHere) { providers in
@@ -281,7 +281,7 @@ struct ShelfView: View {
             Button("OK", role: .cancel) {}
         }
         .folderCards(folderDesk, folders: folders) { made in
-            if made.parentID == folder?.id { newCases += 1 } else { onShowFolder(made.id) }
+            if let folder, made.parentID == folder.id { newCases += 1 } else { onShowFolder(made.id) }
         }
         .onChange(of: scope) { _, _ in
             endSelection()
@@ -405,6 +405,7 @@ struct ShelfView: View {
         scroller {
             LazyVStack(alignment: .leading, spacing: Space.x6) {
                 LibraryHeader(title: title, summary: subtitle(visible), inside: inside, showsRhythm: showsRhythm, onOpenPage: onOpenPage)
+                courseSection
                 if let recent = continueCandidate {
                     OpenBookSpread(record: recent, zoomNamespace: zoomNamespace) { onOpenZoomed(recent, nil, $0) }
                         .id("spread-\(recent.id.uuidString)")
@@ -443,6 +444,7 @@ struct ShelfView: View {
                         }
                     }
                 }
+                inlineEmptyState(visible)
                 taggedPagesSection
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -457,6 +459,7 @@ struct ShelfView: View {
         return scroller {
             LazyVStack(alignment: .leading, spacing: Space.x5) {
                 LibraryHeader(title: title, summary: subtitle(visible), inside: inside, showsRhythm: showsRhythm, onOpenPage: onOpenPage)
+                courseSection
                 searchHits(visible)
                 let cases = slipcases(visible)
                 if !cases.isEmpty {
@@ -482,6 +485,7 @@ struct ShelfView: View {
                         }
                     }
                 }
+                inlineEmptyState(visible)
                 taggedPagesSection
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -506,6 +510,25 @@ struct ShelfView: View {
         .scrollDismissesKeyboard(.immediately)
         .accessibilityIdentifier("library.scroll")
         .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 56 } action: { showsBarTitle = $1 }
+    }
+
+    /// A course's homework and wrong questions, under its name. Not while searching or selecting, which are about notebooks.
+    private var courseSection: AnyView? {
+        guard let folder, searchText.isEmpty, !isSelecting else { return nil }
+        return AnyView(CourseSection(folder: folder, folders: folders, tree: tree, onOpen: onOpenZoomed).id(folder.id))
+    }
+
+    private func isEmpty(_ visible: [NotebookRecord]) -> Bool {
+        visible.isEmpty && !showsTagPages && !searchPending && slipcases(visible).isEmpty
+    }
+
+    /// Where there is homework on the page, the words for an empty shelf stand under it and not over it.
+    private var emptyStandsInline: Bool {
+        searchText.isEmpty && !isSelecting && (folder != nil || (scope == .all && !store.homework.isEmpty))
+    }
+
+    private func inlineEmptyState(_ visible: [NotebookRecord]) -> AnyView? {
+        isEmpty(visible) && emptyStandsInline ? AnyView(emptyState) : nil
     }
 
     /// The folders inside the open one. Not while searching or selecting, which are about notebooks.
@@ -603,6 +626,7 @@ struct ShelfView: View {
         scroller {
             LazyVStack(alignment: .leading, spacing: Space.x5) {
                 LibraryHeader(title: title, summary: subtitle(visible), inside: inside, showsRhythm: false, onOpenPage: onOpenPage)
+                courseSection
                 Group(subviews: desk) { rows in
                     if !rows.isEmpty {
                         ShelfListBoard {
@@ -636,6 +660,7 @@ struct ShelfView: View {
                         }
                     }
                 }
+                inlineEmptyState(visible)
                 if showsTagPages { pageBoard(taggedNotebooks, hits: tagPages, query: "") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1047,9 +1072,13 @@ struct ShelfView: View {
                         Button { addingFromNew = true } label: { Label("Add Notebooks…", systemImage: "books.vertical") }
                             .accessibilityIdentifier("library.new.addNotebooks")
                         if tree.canAddFolder(inside: folder.id) {
-                            Button { folderDesk.create(inside: folder.id) } label: { Label("New Folder Inside", systemImage: "folder.badge.plus") }
+                            Button { folderDesk.create(inside: folder.id) } label: { Label("New Unit", systemImage: "folder.badge.plus") }
                                 .accessibilityIdentifier("library.new.folderInside")
                         }
+                    } else {
+                        MenuBreak()
+                        Button { folderDesk.create() } label: { Label("New Course", systemImage: "folder.badge.plus") }
+                            .accessibilityIdentifier("library.new.course")
                     }
                 } label: {
                     Label("New", systemImage: "plus").symbolOnly(cut != .worded)
@@ -1244,7 +1273,7 @@ struct ShelfView: View {
                        illustration: { ShelfIllustration(cloth: nil) })
         } else if case .folder = scope, let folder {
             EmptyShelf(title: String(localized: "Nothing on \(folder.name) yet."),
-                       message: String(localized: "Start a notebook here, or add ones you already have.")) {
+                       message: String(localized: "Start a notebook here, or add ones you already have."), isInline: emptyStandsInline) {
                 Button("New Notebook", action: onCreate).buttonStyle(.owlLuna(.primary))
                 Button("Add Notebooks…") { addingFromEmpty = true }
                     .buttonStyle(.owlLuna(.secondary))
@@ -1255,8 +1284,11 @@ struct ShelfView: View {
             }
         } else {
             EmptyShelf(title: String(localized: "Your shelf is ready."),
-                       message: String(localized: "Create a notebook to start writing, or import a PDF to annotate.")) {
+                       message: String(localized: "Make a course for each class you take, or start with a notebook or a PDF."), isInline: emptyStandsInline) {
                 Button("New Notebook", action: onCreate).buttonStyle(.owlLuna(.primary))
+                Button("New Course") { folderDesk.create() }
+                    .buttonStyle(.owlLuna)
+                    .accessibilityIdentifier("shelf.newCourse")
                 Button("Import PDF") { importingPDF = true }.buttonStyle(.owlLuna)
             } illustration: {
                 ShelfIllustration()
