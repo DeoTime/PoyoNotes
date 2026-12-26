@@ -8,7 +8,7 @@ on:
       - '**.md'
       - 'docs/**'
       - 'website/**'
-      - 'server/**'
+      - 'math/**'
       - 'desktop/**'
       - 'Scripts/**'
       - 'OwlLunaTests/**'
@@ -40,6 +40,26 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The answer checker has to work in Apple's own JavaScript engine, not only in the one it is tested with.
+      - name: Check the answer checker
+        run: |
+          cat > /tmp/try.js <<'JS'
+          const tries = [
+            ['x^2-5x+6=0', { kind: 'solutions', solutions: [{ variable: 'x', latex: '2' }, { variable: 'x', latex: '3' }], latex: '' }, 'checked'],
+            ['x^2-5x+6=0', { kind: 'solutions', solutions: [{ variable: 'x', latex: '2' }], latex: '' }, 'mismatch'],
+            ['\\sin 2x', { kind: 'expression', solutions: [], latex: '2\\sin x\\cos x' }, 'checked'],
+            ['\\sqrt{x^2}', { kind: 'expression', solutions: [], latex: 'x' }, 'mismatch'],
+            ['\\int x\\,dx', { kind: 'expression', solutions: [], latex: '\\frac{x^2}{2}+C' }, 'unchecked'],
+          ]
+          for (const [problem, answer, wanted] of tries) {
+            const got = JSON.parse(checkMath(problem, JSON.stringify(answer))).status
+            if (got !== wanted) throw new Error(problem + ' came back ' + got)
+          }
+          'All right'
+          JS
+          cat OwlLuna/Resources/MathCheck.txt /tmp/try.js > /tmp/all.js
+          osascript -l JavaScript /tmp/all.js
 
       # Its own bundle ID, so it installs beside the App Store's OwlLuna. No iCloud: a free Apple account can't sign for it.
       - name: Use this fork's IDs

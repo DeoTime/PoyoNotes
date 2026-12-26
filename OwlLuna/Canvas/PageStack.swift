@@ -2135,7 +2135,14 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
                 box.string = string
                 box.checked = checked ?? box.checked
                 items[index].content = .text(box)
-                if box != before { items[index].raw["agenda"] = nil }
+                if box != before {
+                    items[index].raw["agenda"] = nil
+                    if box.string != before.string { items[index].dropCheckAfterEdit() }
+                    if items[index].text?.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+                        items.remove(at: index)
+                        return
+                    }
+                }
                 items[index] = items[index].fittedToText()
             }
             if isNew, kept == typing, session.selection != kept { select(kept) }

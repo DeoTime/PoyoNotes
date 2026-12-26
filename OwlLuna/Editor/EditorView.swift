@@ -162,6 +162,7 @@ fileprivate struct EditorContent: View {
     @State private var presenterPanel: Bool?
     @State private var presentingSince = Date.now
     @State private var readingInk: InkToRead?
+    @State private var solving: InkToSolve?
     @State private var hidesTranscript = false
     @State private var scanning = false
     @State private var takingPhotos = false
@@ -195,6 +196,14 @@ fileprivate struct EditorContent: View {
     private struct InkToRead: Identifiable {
         let id = UUID()
         let ink: [PKDrawing]
+    }
+
+    /// The answer goes by the last of the ink, wherever the selection has gone by then.
+    private struct InkToSolve: Identifiable {
+        let id = UUID()
+        let ink: [PKDrawing]
+        let pageID: UUID
+        let bounds: CGRect
     }
 
     /// Notes and the next page sit beside the page while a second screen shows it, or when asked for.
@@ -436,6 +445,11 @@ fileprivate struct EditorContent: View {
             .presentationCornerRadius(Radius.sheet)
             .appModels()
         }
+        .sheet(item: $solving) { target in
+            SolveSheet(ink: target.ink, canAdd: !document.isReadOnly) { addSolution($0, to: target) }
+                .presentationCornerRadius(Radius.sheet)
+                .appModels()
+        }
         .sheet(isPresented: $pickingBeside) {
             BesidePicker(current: document.id, exclude: Set(window?.tabs.map(\.id) ?? [])) { id in
                 guard window?.goesToItsWindow(id) != true else { return }
@@ -635,9 +649,27 @@ fileprivate struct EditorContent: View {
         }
     }
 
+    private func solveSelectedInk() {
+        guard let picked = session.canvas?.selectedInkByPage(), let last = picked.last else { return }
+        solving = InkToSolve(ink: picked.map(\.ink), pageID: last.pageID, bounds: last.ink.bounds)
+    }
+
+    private func addSolution(_ solved: SolvedProblem, to target: InkToSolve) -> Bool {
+        guard !document.isReadOnly, let page = document.pages.first(where: { $0.id == target.pageID }) else { return false }
+        let written = document.loadedInk(page.id)?.strokes.map(\.renderBounds) ?? []
+        let placed = page.items.map { CGRect(x: $0.center.x - $0.size.width / 2, y: $0.center.y - $0.size.height / 2, width: $0.size.width, height: $0.size.height) }
+        let item = PageItem.solution(solved, near: target.bounds, pageSize: page.size, writing: written, items: placed)
+        document.updateItems(onPage: page.id, actionName: String(localized: "Add Answer")) { $0.append(item) }
+        session.canvas?.clearInkSelection()
+        session.enter(.writing)
+        session.canvas?.select(ItemSelection(pageID: page.id, itemID: item.id))
+        announce(String(localized: "Answer added to the page"))
+        return true
+    }
+
     private var isPresentingModal: Bool {
         showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || importingPDF || showingPhotoPicker || renaming || goToPage || paperMode != nil
-            || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || noteBusy || editingNotes != nil || readingInk != nil
+            || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || noteBusy || editingNotes != nil || readingInk != nil || solving != nil
             || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil || (pane != .secondary && window?.pickingTab == true) || tagging != nil
     }
 
@@ -1173,6 +1205,8 @@ fileprivate struct EditorContent: View {
                     .accessibilityIdentifier("editor.ink.keep")
             }
             if count > 0 {
+                arrangeButton("Solve", "x.squareroot", action: solveSelectedInk)
+                    .accessibilityIdentifier("editor.ink.solve")
                 arrangeButton("Turn into Text", "text.viewfinder") {
                     if let ink = session.canvas?.selectedInk(), !ink.isEmpty { readingInk = InkToRead(ink: ink) }
                 }

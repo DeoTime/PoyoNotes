@@ -1,0 +1,101 @@
+import Foundation
+import Observation
+import PencilKit
+import UIKit
+
+/// Takes circled ink from handwriting to a checked answer, stopping in between for the reading to be put right.
+@MainActor
+@Observable
+final class SolveModel {
+    enum Phase: Equatable { case needsKey, reading, confirming, solving, solved, failed }
+
+    private(set) var phase = Phase.needsKey {
+        // The screen going dark would cut the answer off, though it would still be paid for.
+        didSet { IdleTimer.shared.hold(phase == .reading || phase == .solving, by: self) }
+    }
+    private(set) var failure: SolveError?
+    /// The last answer. It is kept while its problem is looked at again, so that going back to it costs nothing.
+    private(set) var solved: SolvedProblem?
+    /// The problem as it was read, and then as it was put right.
+    var problem = ""
+
+    @ObservationIgnored private let ink: [PKDrawing]
+    @ObservationIgnored private let client: @MainActor () -> SolveClient?
+    @ObservationIgnored private var task: Task<Void, Never>?
+    /// What to do again after it failed.
+    @ObservationIgnored private var last = Phase.reading
+
+    init(ink: [PKDrawing], client: @escaping @MainActor () -> SolveClient? = { SolveKey.shared.value.map { SolveClient(key: $0) } }) {
+        self.ink = ink
+        self.client = client
+    }
+
+    var canSolve: Bool { !SolveAnswer.clean(problem).isEmpty }
+    /// Whether closing now would throw away something that was paid for.
+    var holdsWork: Bool { phase == .solving || solved != nil || canSolve }
+    var canGoBack: Bool { phase == .confirming && solved?.problem == SolveAnswer.clean(problem) }
+
+    func goBack() {
+        if canGoBack { phase = .solved }
+    }
+
+    func read() {
+        guard phase != .reading, phase != .solving else { return }
+        guard let client = client() else { return phase = .needsKey }
+        let ink = ink
+        run(.reading) { model in
+            let pictures = await SolveInk.pictures(of: ink)
+            let latex = try await client.read(pictures)
+            try Task.checkCancellation()
+            model.problem = latex
+            model.phase = .confirming
+        }
+    }
+
+    func solve() {
+        let asked = SolveAnswer.clean(problem)
+        guard phase != .reading, phase != .solving, !asked.isEmpty else { return }
+        last = .solving
+        guard let client = client() else { return phase = .needsKey }
+        run(.solving) { model in
+            let found = try await client.solve(asked)
+            let check = await SolveChecker.shared.check(asked, found.answer)
+            try Task.checkCancellation()
+            model.solved = SolvedProblem(problem: asked, answer: found.answer, steps: found.steps, check: check)
+            model.phase = .solved
+        }
+    }
+
+    func editProblem() {
+        guard phase == .solved || phase == .failed else { return }
+        failure = nil
+        phase = .confirming
+    }
+
+    func tryAgain() {
+        if last == .solving { solve() } else { read() }
+    }
+
+    func cancel() {
+        task?.cancel()
+        if phase == .reading || phase == .solving { phase = canSolve ? .confirming : .needsKey }
+    }
+
+    private func run(_ phase: Phase, _ work: @escaping @MainActor (SolveModel) async throws -> Void) {
+        task?.cancel()
+        last = phase
+        failure = nil
+        self.phase = phase
+        // Time to finish if the app is left for a moment. iPadOS gives about half a minute.
+        task = UIApplication.shared.withBackgroundTime("Solve") { [weak self] in
+            do {
+                guard let self else { return }
+                try await work(self)
+            } catch {
+                guard !Task.isCancelled, !(error is CancellationError), let self else { return }
+                self.failure = error as? SolveError ?? .badReply
+                self.phase = .failed
+            }
+        }
+    }
+}
