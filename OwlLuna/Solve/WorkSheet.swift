@@ -175,7 +175,7 @@ private struct WorkRow: View {
     private func verdict(_ check: LineCheck) -> some View {
         VStack(alignment: .leading, spacing: Space.x1) {
             switch check.status {
-            case .start: VerdictRow(symbol: "flag", color: .textSecondary, title: "Taken as written", reason: check.reason)
+            case .start: VerdictRow(symbol: "flag", color: .textSecondary, title: "Taken as written")
             case .follows: VerdictRow(symbol: "checkmark.circle.fill", color: .accentColor, title: "Follows", reason: check.reason)
             case .wrong: VerdictRow(symbol: "xmark.octagon.fill", color: .tomato, title: "Doesn't follow", reason: check.reason)
             case .unchecked: VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Not checked", reason: check.reason)

@@ -204,8 +204,8 @@ final class WorkModel {
 extension SolveChecker {
     /// A verdict on each line of working, its units included.
     func work(_ texts: [WorkText]) -> [LineCheck] {
-        // A line that couldn't be read still stands between the two beside it.
-        let asked = texts.map { WorkText(latex: SolveAnswer.clean($0.latex), words: $0.latex.isEmpty && $0.words.isEmpty ? "?" : $0.words) }
+        // A line that couldn't be read is sent as it is, with nothing on it: it still stands between the two beside it.
+        let asked = texts.map { WorkText(latex: SolveAnswer.clean($0.latex), words: $0.words) }
         return lines(asked).enumerated().map { index, check in
             var line = asked[index].latex
             // "= 5 km" is about what the line before it came to.
