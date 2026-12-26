@@ -197,7 +197,8 @@ struct WrongBook: View {
 
     /// The slip's Undo puts the question back in its place, with its schedule.
     private func delete(_ item: DeckCard) {
-        let index = library.cards(in: item.notebook).firstIndex { $0.id == item.id } ?? 0, library = library
+        let library = library
+        let index = library.cards(in: item.notebook).firstIndex { $0.id == item.id } ?? 0
         library.remove([item.id], from: item.notebook)
         changes.post(String(localized: "Deleted a wrong question"), symbol: "trash") { library.restore(item.card, at: index, in: item.notebook) }
     }
