@@ -1,0 +1,100 @@
+name: iPad app
+
+# Builds an unsigned .ipa to open in LiveContainer or to sign and install with SideStore. It needs no secrets.
+on:
+  push:
+    branches: ['feature/**']
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'website/**'
+      - 'server/**'
+      - 'desktop/**'
+      - 'Scripts/**'
+      - 'OwlLunaTests/**'
+      - 'OwlLunaUITests/**'
+      - 'LICENSE'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/scripts/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/lint.yml'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The same Xcode as ci.yml and release.yml.
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+jobs:
+  ipa:
+    name: Unsigned IPA
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Its own bundle ID, so it installs beside the App Store's OwlLuna. No iCloud: a free Apple account can't sign for it.
+      - name: Use this fork's IDs
+        run: |
+          {
+            echo 'DEVELOPMENT_TEAM ='
+            echo 'BUNDLE_ID_PREFIX = dev.mathnotes'
+            echo 'APP_ENTITLEMENTS = Config/OwlLuna.entitlements'
+            echo 'MAC_APP_ENTITLEMENTS = Config/OwlLuna-Mac.entitlements'
+          } > Config/Signing.local.xcconfig
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild build \
+            -project OwlLuna.xcodeproj \
+            -scheme OwlLuna \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            2>&1 | tee "$RUNNER_TEMP/build.log" \
+            | xcbeautify --renderer github-actions
+
+      # LiveContainer runs no app extensions, and each one would use up an App ID of a free account in SideStore.
+      - name: Package
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/OwlLuna.app"
+          id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          if [ "$id" != dev.mathnotes.OwlLuna ]; then
+            echo "::error::The app's bundle ID is $id, not dev.mathnotes.OwlLuna."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$app" "$RUNNER_TEMP/ipa/Payload/OwlLuna.app"
+          rm -rf "$RUNNER_TEMP/ipa/Payload/OwlLuna.app/PlugIns"
+          cd "$RUNNER_TEMP/ipa"
+          zip -qry "$RUNNER_TEMP/MathNotes-${GITHUB_SHA:0:7}.ipa" Payload
+          shasum -a 256 "$RUNNER_TEMP"/MathNotes-*.ipa | sed "s|$RUNNER_TEMP/||" >> "$GITHUB_STEP_SUMMARY"
+
+      # Not zipped again, so the iPad downloads an .ipa that LiveContainer opens as it is.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          archive: false
+          path: ${{ runner.temp }}/MathNotes-*.ipa
+          retention-days: 14
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: build-log
+          retention-days: 14
+          path: ${{ runner.temp }}/build.log
