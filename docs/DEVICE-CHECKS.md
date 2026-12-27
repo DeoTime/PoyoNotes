@@ -319,6 +319,20 @@ Expect: the window moves 0.8 s after your last stroke in the band, never mid-wor
 
 Tunable (`ZoomWindow`): rest 0.8 s, band the last 30% of the window, move 55% of its width, window 30, 42 or 60% of the page.
 
+## Math Pen
+
+It has only been tested with replies made up by the tests. It needs an OpenAI key with a low spending limit, in Settings › Solve. Turn on Tools › Math Pen, and look for the line over the page that says ink is sent to OpenAI.
+
+1. Write `x² - 5x + 6 = 0` and rest. It is set where it stood, about as large. Undo once: the ink is back and stays ink.
+2. Write a fraction slowly, with a stop between its halves. Then write `+ 1` after the formula: the same box grows.
+3. Write on while a line is being read, and erase part of another before it is set. No ink is lost and nothing jumps under the Pencil.
+4. In Airplane Mode write a line: it stays ink and a notice says so. Back online, write another: both are read.
+5. Leave it on for 10 minutes without writing: it turns itself off and says so.
+6. Circle ink and choose Maths › Turn into Formula. Pin the formula, then open the Formula Sheet in another notebook of the same course.
+7. Search for `x^2` and for “x squared” without the quotes: both find the formula and ink you solved.
+
+Tunable (`InkMath`): rest 1.8 s, reach 40 pt.
+
 ## Handwriting to Text
 
 So far it has only read a test's block letters. Turn on tray › Customise Tools › Shortcuts in the Tray › Handwriting to Text, and tap the shortcut.
