@@ -268,9 +268,12 @@ private struct ServerRestoreRow: View {
             .disabled(server.restoring != nil)
             .accessibilityIdentifier("settings.server.restore")
             .sheet(item: $copies, onDismiss: { message = outcome }) { found in
-                ServerRestoreSheet(server: server, copies: found.copies) { outcome = $0 }
-                    .presentationCornerRadius(Radius.sheet)
-                    .appModels()
+                ServerRestoreSheet(server: server, copies: found.copies) { said in
+                    // It may have been closed while the last of it was added.
+                    if copies == nil { message = said } else { outcome = said }
+                }
+                .presentationCornerRadius(Radius.sheet)
+                .appModels()
             }
             .notice("Server", message: $message)
     }

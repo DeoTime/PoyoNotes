@@ -86,6 +86,8 @@ final class ServerCenter {
     @ObservationIgnored private let send: SolveClient.Send
     @ObservationIgnored private let log = Logger(category: "server")
     @ObservationIgnored private var pending: Task<Void, Never>?
+    /// The passes under way: another one follows when something changes meanwhile.
+    @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var running: Task<ServerReport, any Error>?
     @ObservationIgnored private var fetching: Task<URL, any Error>?
     @ObservationIgnored private var wantsAnotherPass = false
@@ -207,24 +209,26 @@ final class ServerCenter {
     func sendNow(asked: Bool = true) async {
         guard canSend else { return }
         if !asked, let retryAt, retryAt > ContinuousClock.now { return plan(for: retryAt) }
-        guard !isSending else {
+        if let sending {
             wantsAnotherPass = true
-            _ = await running?.result
-            return
+            return await sending.value
         }
         pending?.cancel()
         pending = nil
         isSending = true
-        defer {
+        let task = Task {
+            repeat {
+                wantsAnotherPass = false
+                waitingSince = nil
+                quietUntil = nil
+                await pass()
+            } while wantsAnotherPass && canSend && lastError == nil
             isSending = false
             progress = nil
+            sending = nil
         }
-        repeat {
-            wantsAnotherPass = false
-            waitingSince = nil
-            quietUntil = nil
-            await pass()
-        } while wantsAnotherPass && canSend && lastError == nil
+        sending = task
+        await task.value
     }
 
     private func pass() async {
@@ -341,7 +345,7 @@ final class ServerCenter {
         pending?.cancel()
         pending = nil
         running?.cancel()
-        _ = await running?.result
+        await sending?.value
         let root = root, client = self.client(pairing)
         let advance: @Sendable (SyncProgress) -> Void = { [weak self] step in Task { @MainActor in self?.advanceFetching(step) } }
         let task = Task.detached(priority: .userInitiated) { try await ServerRestore.backup(of: copies, from: client, root: root, progress: advance) }
