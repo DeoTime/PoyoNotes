@@ -154,11 +154,14 @@ struct SolveClient: Sendable {
     and write the arrow as \\rightarrow, or \\rightleftharpoons when it goes both ways. Copy its numbers and charges as they are, even when it isn't balanced.
     A drawing is one entry, however many lines it has: \(drawings). Its latex is empty and its words describe plainly what is drawn, with every label, bond, charge and pair of electrons, \
     as it is and never as it should be.
-    For a line you can't read, latex is empty and words is "unreadable". Leave out the question's number or letter, unless there are several questions: then it starts the words of its line.
+    For a line you can't read, latex is empty and words is exactly "unreadable", even when it has a question number. \
+    Leave out the question's number or letter, unless there are several questions: then it starts the words of its line.
     picture is the number of the picture the line is in, counted from 1. left, top, right and bottom are the edges of the line's ink in that picture, \
     from 0 at its left or top edge to 1000 at its right or bottom edge.
-    status is "math" when all of it is working for mathematics and none of it is a drawing. It is "other" when it is about any other subject, such as chemistry, physics, biology, \
-    economics, history, computing or a language, or has a drawing in it. A calculation for physics or chemistry is "other" too. It is "nothing", with no lines, when nothing is written or drawn.
+    status is "math" when the work is mathematical working or a calculation, one for physics or chemistry included, even with a sketch, a triangle or a graph beside it. \
+    For such work leave the sketch out of lines. status is "other" when the work is in any other subject, such as chemistry, biology, economics, history, computing or a language, \
+    when it is a chemical formula or equation, and when a drawing is itself the work, such as a Lewis structure or a graph that was asked for. \
+    It is "nothing", with no lines, when nothing is written or drawn.
     """
 
     private static let explainingRules = """
@@ -325,12 +328,17 @@ struct SolveClient: Sendable {
             guard !latex.isEmpty || !words.isEmpty else { return nil }
             let sides = [line.left, line.top, line.right, line.bottom]
             let isBox = sides.allSatisfy { (0...1000).contains($0) } && line.left < line.right && line.top < line.bottom
-            return WorkReading(text: WorkText(latex: latex, words: latex.isEmpty && words.lowercased() == "unreadable" ? "" : words),
+            return WorkReading(text: WorkText(latex: latex, words: latex.isEmpty && Self.isUnreadable(words) ? "" : words),
                                picture: pictures.count == 1 ? 0 : line.picture - 1,
                                box: isBox ? CGRect(x: line.left, y: line.top, width: line.right - line.left, height: line.bottom - line.top) : nil)
         }
         guard !lines.isEmpty else { throw SolveError.unreadable }
         return (isMaths, lines)
+    }
+
+    /// Whether the words only say that the line can't be read, perhaps after the number of its question.
+    private static func isUnreadable(_ words: String) -> Bool {
+        words.range(of: #"^\W*(?:(?:question|q)?\W*(?:\d{1,3}[a-z]?|[a-z])\W+)?unreadable\W*$"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private struct SentLine: Encodable {

@@ -302,7 +302,18 @@ test('one that can’t be sent says why and doesn’t hold up the next', async t
   await sender.add([new File(['hello'], 'notes.pdf'), new File([], 'empty.pdf'), paper(100, 'Good.pdf')], '')
   assert.deepEqual(sender.items.map((item: any) => [item.name, item.error, item.canRetry]), [['notes', 'This isn’t a PDF.', false], ['empty', 'This isn’t a PDF.', false]])
   assert.equal(got.posts[0].name, 'Good')
-  assert.ok(!sender.isBusy)
+  assert.ok(!sender.hasUnsent)
+})
+
+test('a PDF there is no room for yet can be tried again, and failing is said', async t => {
+  const full = () => new Response(JSON.stringify({ error: 'full', message: 'The server is full.' }), { status: 507 })
+  const got = makeInbox(t, [full]), failed: string[] = [], sender = new Sender({ ...quick, onFail: (item: any) => failed.push(item.error) })
+  await sender.add([paper(100)], '')
+  assert.deepEqual(failed, ['The server is full.'])
+  assert.ok(sender.items[0].canRetry && sender.hasUnsent)
+  await sender.retry(sender.items[0].id)
+  assert.equal(got.posts.length, 1)
+  assert.ok(!sender.hasUnsent)
 })
 
 test('a server that stays away leaves the PDF to be tried again', async t => {

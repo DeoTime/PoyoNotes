@@ -726,6 +726,39 @@ test('another iPad may bring a PDF in when the first never did', async t => {
   assert.equal(is(await other.ask('POST', '/v1/inbox/take'), 200).files.length, 1)
 })
 
+test('an iPad at work on its PDFs keeps them, and one whose notebook came is done', async t => {
+  const { base, store, paired } = await serve(t)
+  const desk = await desktop(base, store.makeCode()), ipad = await paired(), other = await paired(), papers = [pdf(2000), pdf(3000), pdf(4000)]
+  const ids: string[] = []
+  for (const paper of papers) ids.push((await post(desk, paper)).id)
+  const late = () => store.db.exec('UPDATE inbox SET held = 1')
+  const handed = async () => is(await other.ask('POST', '/v1/inbox/take'), 200).files.length
+  assert.equal(is(await ipad.ask('POST', '/v1/inbox/take'), 200).files.length, 3)
+  late()
+  is(await ipad.ask('POST', `/v1/inbox/${ids[0]}/done`, { json: {} }), 200)
+  assert.equal(await handed(), 0, 'finishing one holds the rest')
+  late()
+  await ipad.ask('GET', `/v1/blobs/${papers[1].sha256}`)
+  assert.equal(await handed(), 0, 'fetching one does too')
+  is(await ipad.put(`/v1/notebooks/${ids[1]}/view`, view([])), 200)
+  late()
+  assert.equal(await handed(), 1, 'the notebook of the second is here, so only the third is left')
+  assert.ok(store.sent().find(({ id }) => id === ids[1])?.doneAt)
+})
+
+test('PDFs leave room for the notes, and a refused one is let go of', async t => {
+  const { base, store, paired } = await serve(t, { limit: 8 * MB })
+  const desk = await desktop(base, store.makeCode()), ipad = await paired(), first = pdf(3 * MB), second = pdf(3 * MB + 1), id = (await post(desk, first)).id
+  const send = () => fetch(`${base}/viewer/files/${second.sha256}?size=${second.size}`, { method: 'PUT', body: second.bytes as BodyInit, headers: { Cookie: desk.cookie, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/octet-stream' } })
+  const refused = await send()
+  assert.equal(refused.status, 507, 'it would fit, but only in the room kept for notes')
+  await refused.arrayBuffer()
+  is(await ipad.ask('POST', '/v1/inbox/take'), 200)
+  is(await ipad.ask('POST', `/v1/inbox/${id}/done`, { json: { problem: 'locked' } }), 200)
+  store.clean()
+  assert.ok(!store.hasBlob(first.sha256))
+})
+
 test('a desktop can add PDFs and nothing else', async t => {
   const { base, store, paired } = await serve(t)
   const desk = await desktop(base, store.makeCode()), ipad = await paired(), paper = pdf()

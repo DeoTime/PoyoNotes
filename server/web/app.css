@@ -81,7 +81,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 .bar-icon { display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--ink); }
 .bar-icon:hover, .bar-icon[aria-pressed=true], .bar-icon[aria-expanded=true] { background: var(--well); }
 .plate { background: var(--surface); border: 1px solid var(--rule); border-radius: 4px; }
-input[type=text], input[type=search], select { min-height: 40px; padding: 6px 10px; border: 1px solid var(--hairline); border-radius: 4px; background-color: var(--well); }
+input[type=text], input[type=password], input[type=search], select { min-height: 40px; padding: 6px 10px; border: 1px solid var(--hairline); border-radius: 4px; background-color: var(--well); }
 select { background-color: var(--board); max-width: 100%; }
 select option { background: var(--surface); color: var(--ink); }
 input::placeholder { color: var(--second); opacity: 1; }

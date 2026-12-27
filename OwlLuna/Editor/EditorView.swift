@@ -791,10 +791,16 @@ fileprivate struct EditorContent: View {
         guard let picked = session.canvas?.selectedInkByPage(), let last = picked.last else { return }
         let ink = CircledInk(tool: tool, ink: picked.map(\.ink), notebookID: document.id, pageID: last.pageID, bounds: last.ink.bounds)
         // An answer to a printed question can't be checked without the question.
-        guard tool == .work, let area = session.caughtArea, area.pageID == last.pageID, hasPrint(area.pageID) else { return circled = ink }
+        guard tool == .work, let area = session.caughtArea, area.pageID == last.pageID, var page = document.pages.first(where: { $0.id == area.pageID }) else {
+            return circled = ink
+        }
+        // The marks of an earlier check are not part of the question.
+        if page.hasItems { page.items.removeAll { $0.marksWork(in: ink.bounds) } }
+        guard page.background.assetFile != nil || page.hasItems else { return circled = ink }
+        let shown = page
         document.perform {
             var withPage = ink
-            withPage.picture = await session.circledPicture(area)
+            withPage.picture = await session.circledPicture(area, of: shown)
             circled = withPage
         }
     }
@@ -1414,11 +1420,13 @@ fileprivate struct EditorContent: View {
             if count > 0 {
                 arrangeButton("Solve", "x.squareroot") { useSelectedInk(for: .solve) }
                     .accessibilityIdentifier("editor.ink.solve")
-                // It takes any subject, so it isn't among the maths.
-                arrangeButton("Check My Work", "checklist") { useSelectedInk(for: .work) }
-                    .accessibilityIdentifier("editor.ink.work")
+                // It takes any subject, so it isn't among the maths, except in a narrow pane, which has no room for it.
+                if !isCompact {
+                    arrangeButton("Check My Work", "checklist") { useSelectedInk(for: .work) }
+                        .accessibilityIdentifier("editor.ink.work")
+                }
                 OwlLunaMenu {
-                    ForEach(InkTool.allCases.filter { $0 != .work }) { tool in
+                    ForEach(InkTool.allCases.filter { isCompact || $0 != .work }) { tool in
                         Button { useSelectedInk(for: tool) } label: { Label(tool.title, systemImage: tool.symbol) }
                             .accessibilityIdentifier("editor.ink.\(tool.rawValue).row")
                     }

@@ -392,6 +392,12 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(lines.map(\.picture), [0, 0, 0])
     }
 
+    func testANumberDoesNotMakeAnUnreadableLineReadable() async throws {
+        let words = ["2. unreadable", "(b) Unreadable.", "Question 2: unreadable", "2. The label is unreadable"]
+        let read = try await FakeOpenAI(try reading(words.map { (latex: "", words: $0) }, status: "other")).client.readWork([Data([1])]).lines
+        XCTAssertEqual(read.map(\.text.words), ["", "", "", "2. The label is unreadable"])
+    }
+
     // MARK: Other subjects
 
     func testChemistryIsNotCheckedAsMaths() async throws {
