@@ -243,9 +243,10 @@ final class UpdateCenter {
     }
 
     /// Something stands over the library or the open notebook that closing would throw away: an answer not yet put on the
-    /// page, a scan, a file waiting to be shared. A notebook itself stands over the library, and opens again.
+    /// page, a scan, a file waiting to be shared. A notebook itself stands over the library, and opens again; with
+    /// Reduce Motion it is drawn in the library's place, so whatever stands over that is something else.
     private var isAnythingShown: Bool {
-        let hasNotebook = !DocumentRegistry.shared.openDocuments.isEmpty
+        let hasNotebook = !UIAccessibility.isReduceMotionEnabled && !DocumentRegistry.shared.openDocuments.isEmpty
         return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).contains { window in
             guard let first = window.rootViewController?.presentedViewController else { return false }
             let isNotebook = hasNotebook && [.fullScreen, .overFullScreen].contains(first.modalPresentationStyle)

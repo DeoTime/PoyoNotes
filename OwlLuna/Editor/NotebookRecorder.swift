@@ -605,6 +605,8 @@ final class NotebookRecorder: NSObject {
         let id = recording.id, url = document.package.assetURL(recording.file), transcriber = transcriber
         transcribing[id] = 0
         transcriptTasks[id] = Task { [weak self] in
+            WorkUnderWay.begin()
+            defer { WorkUnderWay.end() }
             do {
                 let transcript = try await transcriber.transcribe(url, locale: locale) { fraction in
                     Task { @MainActor in

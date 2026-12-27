@@ -177,6 +177,8 @@ final class LibraryStore {
     /// A notebook of the pages `bring` puts in its package, on blank paper with the first on the cover, read for search once it is in.
     private func importPages(folder: FolderRecord?,
                              _ bring: @MainActor (NotebookPackage) async throws -> (title: String, pages: [NotebookPage])) async throws -> UUID {
+        WorkUnderWay.begin()
+        defer { WorkUnderWay.end() }
         let folderID = folder?.id
         let id = UUID()
         let manifest = try await assemble(id) { package in

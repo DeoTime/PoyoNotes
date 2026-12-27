@@ -70,6 +70,8 @@ final class PDFImportRun {
     func answer(_ typed: String?) { password.answer(typed) }
 
     private func work() async {
+        WorkUnderWay.begin()
+        defer { WorkUnderWay.end() }
         while done < waiting.count {
             let index = done, item = waiting[index], name = names[index]
             current = 0
