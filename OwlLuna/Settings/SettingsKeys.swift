@@ -138,6 +138,8 @@ enum SettingsKey {
     static let threeFingerTap = "threeFingerTap"
     static let topTapScrolls = "topTapScrolls"
     static let syncsWithICloud = "syncsWithICloud"
+    static let updatesItself = "updatesItself"
+    static let updatesLastLook = "updatesLastLook"
     static let lastSynced = "lastSynced"
     static let syncConflictCopies = "syncConflictCopies"
     static let syncSetAsideJournals = "syncSetAsideJournals"

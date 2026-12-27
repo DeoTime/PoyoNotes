@@ -81,6 +81,7 @@ struct OwlLunaSettingsView: View {
                 ServerSettingsSection()
                 syncSection
                 backupSection
+                UpdateSettingsSection()
                 aboutSection
             }
             .settingsPage("Settings")

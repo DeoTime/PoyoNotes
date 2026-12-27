@@ -1,6 +1,7 @@
 name: iPad app
 
-# Builds an unsigned .ipa to open in LiveContainer or to sign and install with SideStore. It needs no secrets.
+# Builds an unsigned .ipa to open in LiveContainer or to sign and install with SideStore, runs the tests, and releases
+# the build if all of it passed. The app looks at the newest release to update itself. It needs no secrets.
 on:
   push:
     branches: ['feature/**']
@@ -8,20 +9,7 @@ on:
       - '**.md'
       - 'docs/**'
       - 'website/**'
-      - 'math/**'
-      - 'desktop/**'
-      - 'server/**'
-      - '.github/workflows/tests.yml'
-      - 'Scripts/**'
-      - 'OwlLunaTests/**'
-      - 'OwlLunaUITests/**'
       - 'LICENSE'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/scripts/**'
-      - '.github/workflows/ci.yml'
-      - '.github/workflows/lint.yml'
-      - '.github/workflows/release.yml'
-      - '.github/workflows/website.yml'
   workflow_dispatch:
 
 concurrency:
@@ -36,6 +24,9 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
   ipa:
     name: Unsigned IPA
     runs-on: xcode-27
@@ -116,12 +107,46 @@ jobs:
             echo "::error::The app's bundle ID is $id, not dev.mathnotes.OwlLuna."
             exit 1
           fi
+          # Where the app looks for a newer build of itself.
+          /usr/libexec/PlistBuddy -c "Add :UpdateFeed string https://github.com/$GITHUB_REPOSITORY/releases/latest/download/update.json" "$app/Info.plist"
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           ditto "$app" "$RUNNER_TEMP/ipa/Payload/OwlLuna.app"
           rm -rf "$RUNNER_TEMP/ipa/Payload/OwlLuna.app/PlugIns"
           cd "$RUNNER_TEMP/ipa"
           zip -qry "$RUNNER_TEMP/MathNotes-${GITHUB_SHA:0:7}.ipa" Payload
           shasum -a 256 "$RUNNER_TEMP"/MathNotes-*.ipa | sed "s|$RUNNER_TEMP/||" >> "$GITHUB_STEP_SUMMARY"
+
+      # The app unpacks an update with Apple Archive, as iPadOS has nothing to open a zip with. Unpacked here once, to be sure of it.
+      - name: Package for updates
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/ipa/Payload/OwlLuna.app"
+          build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Info.plist")
+          if [ "$build" != "$GITHUB_RUN_NUMBER" ]; then
+            echo "::error::The app's build is $build, not $GITHUB_RUN_NUMBER."
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/release" "$RUNNER_TEMP/unpacked"
+          aa archive -a lzfse -d "$app" -o "$RUNNER_TEMP/release/MathNotes.aar" -include-field typ,pat,lnk,dat,mod,mtm
+          aa extract -i "$RUNNER_TEMP/release/MathNotes.aar" -d "$RUNNER_TEMP/unpacked"
+          diff -r "$app" "$RUNNER_TEMP/unpacked"
+          if [ -n "$(find "$app" -type l)" ]; then
+            echo "::error::The app has links in it, which an update doesn't expect."
+            exit 1
+          fi
+          cp "$RUNNER_TEMP"/MathNotes-*.ipa "$RUNNER_TEMP/release/MathNotes.ipa"
+          jq -n --argjson build "$build" \
+            --arg archive "https://github.com/$GITHUB_REPOSITORY/releases/download/build-$build/MathNotes.aar" \
+            --arg sha256 "$(shasum -a 256 "$RUNNER_TEMP/release/MathNotes.aar" | cut -d' ' -f1)" \
+            --argjson size "$(stat -f %z "$RUNNER_TEMP/release/MathNotes.aar")" \
+            '{build: $build, archive: $archive, sha256: $sha256, size: $size}' | tee "$RUNNER_TEMP/release/update.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          retention-days: 3
+          if-no-files-found: error
 
       # Not zipped again, so the iPad downloads an .ipa that LiveContainer opens as it is.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -137,3 +162,46 @@ jobs:
           name: build-log
           retention-days: 14
           path: ${{ runner.temp }}/build.log
+
+  # An app that updates itself is only ever offered a build that passed everything.
+  release:
+    name: Release
+    needs: [tests, ipa]
+    if: github.ref == 'refs/heads/feature/math-notes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: See whether the app changed
+        id: app
+        run: |
+          set -euo pipefail
+          last=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          if [ -n "$last" ] && git fetch -q --depth=1 origin "refs/tags/$last:refs/tags/$last" \
+            && git diff --quiet "$last" HEAD -- . ':!*.md' ':!docs' ':!website' ':!math' ':!server' ':!OwlLunaTests' ':!OwlLunaUITests' ':!Scripts' ':!.github'; then
+            echo "The app is as it was in $last." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.app.outputs.changed == 'true'
+        with:
+          name: release
+          path: release
+
+      # Hidden until every file is there, so the app never finds half of one.
+      - name: Release
+        if: steps.app.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          tag="build-$GITHUB_RUN_NUMBER"
+          gh release create "$tag" release/MathNotes.ipa release/MathNotes.aar release/update.json --draft --target "$GITHUB_SHA" \
+            --title "Build $GITHUB_RUN_NUMBER" \
+            --notes "MathNotes.ipa is the app, unsigned, to install in LiveContainer. An app already installed there updates itself from the other two files."
+          gh release edit "$tag" --draft=false --latest

@@ -703,3 +703,14 @@ Undo budget: undo keeps 48 MB divided by the heaviest page's saved ink, between 
 3. Undo until it greys out, counting. Repeat with 30 strokes on a light page.
 
 Expect: the heavy count matches step 1 and the first ten strokes stay; all 30 light ones undo. Memory grows by at most about twice the count times the file size; more means the budget should use a drawing's size in memory.
+
+## Updating itself in LiveContainer
+
+Install `MathNotes.ipa` from the newest release in LiveContainer, and have a newer one released.
+
+1. Settings › Updates › Check for Updates. It downloads, then offers Close and Update.
+2. Tap it. The app closes. Open it from LiveContainer: it is signed first, then opens as the new build with every notebook there, and LiveContainer lists it once.
+3. With a newer build ready, write a line, go to the Home Screen and wait 20 seconds. Open it from its Home Screen icon: the new build opens and the line is there.
+4. With a build ready, start a recording and go to the Home Screen for a minute. The recording goes on and the app isn't closed.
+5. Settings › Updates › Go Back to the Previous Build. The old build opens with the same notebooks, and Check for Updates says it is the newest.
+6. In a LiveContainer window, a ready build says to open the app full screen, and nothing is replaced.

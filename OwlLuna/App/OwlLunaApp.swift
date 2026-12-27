@@ -5,6 +5,7 @@ import CoreSpotlight
 /// Only here to give a second screen its own scene, a Mac window its title bar, and every window the chosen appearance; every other scene is SwiftUI's.
 final class OwlLunaAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UpdateCenter.beginLaunch()
         LaunchOptions.forgetSavedSettings()
         AppearanceKeeper.shared.start()
         HoverKeeper.shared.start()
@@ -92,6 +93,7 @@ struct OwlLunaRoot: View {
             BenchProbes.phase("startBegins")
             await app.start()
             BenchProbes.shownSomething()
+            UpdateCenter.shared.start()
             app.takeControlAction()
             await WidgetBridge.update(app)
         }

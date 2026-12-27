@@ -173,6 +173,8 @@ It can also keep a copy of your notebooks on a server you run yourself, whose co
 
 The widgets read a small snapshot the app writes to its shared container on the device. A locked notebook's title and cover are never in it, nor in Spotlight, and its name isn't offered to Siri. A lock keeps a notebook closed in the app but doesn't encrypt it beyond what the system does for every app, so a backup or iCloud copy holds it like any other.
 
+A build released for LiveContainer also asks GitHub for a newer build of itself a few times a day, which shows GitHub the iPad's IP address and nothing else. Settings › Updates turns that off.
+
 The full [Privacy Policy](https://owaisazmal.github.io/OwlLuna/privacy/) is on the website.
 
 ## Requirements

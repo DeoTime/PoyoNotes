@@ -1,0 +1,76 @@
+import SwiftUI
+
+/// Settings › Updates, there only when the app can update itself.
+struct UpdateSettingsSection: View {
+    @State private var center = UpdateCenter.shared
+    @State private var confirmingReturn = false
+    @State private var message: String?
+
+    var body: some View {
+        if center.isAvailable {
+            SettingsSection("Updates", note: "The app looks for a new build on GitHub a few times a day, over Wi-Fi. A new one is put in place once the app has been out of sight for a moment, which closes the app. Open it again from LiveContainer, which signs the new build first. Your notebooks aren't touched. GitHub sees your IP address, and nothing from your notebooks is sent.") {
+                SettingsValueRow(title: "This Build", value: center.build.formatted(.number.grouping(.never)))
+                    .accessibilityIdentifier("settings.updates.build")
+                Toggle("Update Automatically", isOn: Bindable(center).isAutomatic)
+                    .accessibilityIdentifier("settings.updates.automatic")
+                    .settingsRow()
+                if let failed = center.failedBuild {
+                    HStack(spacing: Space.x3) {
+                        Text("Build \(failed.formatted(.number.grouping(.never))) wouldn't start, so this one was put back. It will be skipped.")
+                            .font(.subheadline).foregroundStyle(Color.tomato).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("OK") { center.clearFailure() }
+                    }
+                    .settingsRow()
+                }
+                status
+                SettingsActionRow(title: "Check for Updates", systemImage: "arrow.triangle.2.circlepath", isBusy: isLooking) { center.look() }
+                    .disabled(isLooking)
+                    .accessibilityIdentifier("settings.updates.check")
+                if center.canGoBack, !center.isWindowed {
+                    SettingsActionRow(title: "Go Back to the Previous Build…", systemImage: "arrow.uturn.backward", role: .destructive) { confirmingReturn = true }
+                        .accessibilityIdentifier("settings.updates.back")
+                        .notice("Go back to the previous build?", isPresented: $confirmingReturn,
+                                message: Text("The app closes, and opens as the build before this one. Your notebooks stay. This build won't be offered again, only newer ones.")) {
+                            Button("Cancel", role: .cancel) {}
+                            Button("Go Back", role: .destructive) { Task { message = await center.goBack() } }
+                        }
+                }
+            }
+            .notice("Updates", message: $message)
+        }
+    }
+
+    private var isLooking: Bool {
+        switch center.status {
+        case .checking, .downloading: true
+        default: false
+        }
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        switch center.status {
+        case .idle: EmptyView()
+        case .checking: line(Text("Looking for a new build…"))
+        case .current: line(Text("This is the newest build."))
+        case .downloading(let build): line(Text("Downloading build \(build.formatted(.number.grouping(.never)))…"))
+        case .failed(let why): line(Text(why), color: .tomato)
+        case .ready(let build):
+            if center.isWindowed {
+                line(Text("Build \(build.formatted(.number.grouping(.never))) is ready. Open the app full screen in LiveContainer to update; it can't be done in a window."))
+            } else {
+                SettingsActionRow(title: "Close and Update to Build \(build.formatted(.number.grouping(.never)))", systemImage: "arrow.down.app") {
+                    Task { message = await center.installNow() }
+                }
+                .accessibilityIdentifier("settings.updates.install")
+            }
+        }
+    }
+
+    private func line(_ text: Text, color: Color = .textSecondary) -> some View {
+        text.font(.subheadline).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("settings.updates.status")
+            .settingsRow()
+    }
+}

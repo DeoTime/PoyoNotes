@@ -1,19 +1,9 @@
 name: Tests
 
-# The tests this copy runs on a push. ci.yml, the original's full run, stays manual.
+# The tests ipad.yml runs on a push, before it releases anything. ci.yml, the original's full run, stays manual.
 on:
-  push:
-    branches: ['feature/**']
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'website/**'
-      - 'LICENSE'
+  workflow_call:
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
