@@ -273,6 +273,19 @@ test('two iPads don’t write over each other', async t => {
   is(await one.ask('PUT', path, { json: view([]), headers: { 'If-Match': 'later' } }), 400)
 })
 
+test('the same from another iPad is no new revision', async t => {
+  const { paired } = await serve(t)
+  const one = await paired('One'), two = await paired('Two'), id = randomUUID(), path = `/v1/notebooks/${id}/backup`, ink = fill(100)
+  await one.upload([ink])
+  const backup = { schemaVersion: 2, modifiedAt: NOW, files: { 'manifest.json': blob(ink) } }
+  const { rev } = is(await one.put(path, backup), 200)
+  // Restored from here, so it knows of no revision yet.
+  assert.equal(is(await two.put(path, backup), 200).rev, rev)
+  assert.equal(is(await two.put(path, backup, rev), 200).rev, rev)
+  assert.equal(is(await one.ask('GET', '/v1/hello'), 200).rev, rev)
+  is(await one.put(path, { ...backup, modifiedAt: '2027-01-06T15:42:00Z' }, rev), 200)
+})
+
 test('a deleted notebook can come back for 30 days, and then is gone', async t => {
   const { paired, store } = await serve(t)
   const ipad = await paired(), id = randomUUID(), picture = fill(3000)
@@ -355,6 +368,58 @@ test('a purge also takes the library’s old revisions, which can name what was 
   assert.ok(/staysanswer/.test(left))
 })
 
+test('a purge takes what the library says of a notebook that never came', async t => {
+  const { paired, store, data, stop } = await serve(t)
+  const ipad = await paired(), locked = randomUUID(), clip = fill(4000, 3)
+  const library = (...answers: string[]) => ({ mistakes: answers.map(answer => ({ id: randomUUID(), notebookID: locked, answer, image: image(clip) })) })
+  await ipad.upload([clip])
+  const first = is(await ipad.put('/v1/library', library('secretanswerone')), 200)
+  const second = is(await ipad.put('/v1/library', library('secretanswertwo'), first.rev), 200)
+  is(await ipad.ask('DELETE', `/v1/notebooks/${locked}`, { headers: { 'If-Match': '"1"' } }), 404)
+  is(await ipad.ask('DELETE', `/v1/notebooks/${locked}?purge=1`), 404, 'not_found')
+  assert.equal(store.history('library').length, 1, 'the 404 brings nothing back')
+  const third = is(await ipad.put('/v1/library', {}, second.rev), 200)
+  assert.equal(store.history('library').length, 1)
+  is(await ipad.ask('GET', `/v1/blobs/${clip.sha256}`), 404)
+
+  // Sent, purged, unlocked and locked again before its turn came.
+  is(await ipad.put(`/v1/notebooks/${locked}/view`, view([])), 200)
+  is(await ipad.ask('DELETE', `/v1/notebooks/${locked}?purge=1`), 200)
+  await ipad.upload([clip])
+  const fourth = is(await ipad.put('/v1/library', library('secretanswerthree'), third.rev), 200)
+  is(await ipad.ask('DELETE', `/v1/notebooks/${locked}?purge=1`), 200)
+  is(await ipad.put('/v1/library', {}, fourth.rev), 200)
+  is(await ipad.ask('GET', `/v1/blobs/${clip.sha256}`), 404)
+  await stop()
+  const left = readdirSync(data).filter(name => name.startsWith('notes.')).map(name => readFileSync(join(data, name), 'latin1')).join('')
+  assert.ok(!/secretanswer/.test(left))
+})
+
+test('a purge takes pages and half files no list names yet, but not one that is arriving', async t => {
+  const { paired, base, data, store } = await serve(t)
+  const ipad = await paired(), id = randomUUID(), page = fill(4000, 3), kept = fill(4000, 9), half = fill(5 * MB, 11), arriving = fill(3 * MB, 13)
+  await ipad.upload([page, kept])
+  is(await ipad.put(`/v1/notebooks/${randomUUID()}/view`, view([{ id: randomUUID(), picture: kept }])), 200)
+  is(await ipad.piece(half, 0), 200)
+  // The clock was an hour ahead when it came.
+  store.db.exec(`UPDATE blobs SET touched = touched + 3600000 WHERE sha256 = '${page.sha256}'`)
+  const { hostname, port } = new URL(base), socket = connect(Number(port), hostname)
+  let answer = ''
+  socket.on('data', piece => { answer += piece }).on('error', () => {})
+  socket.write(`PUT /v1/blobs/${arriving.sha256}?offset=0&size=${arriving.size} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${ipad.token}\r\nContent-Length: ${arriving.size}\r\nConnection: close\r\n\r\n`)
+  socket.write(arriving.bytes.subarray(0, 1000))
+  await new Promise(resolve => setTimeout(resolve, 200))
+  is(await ipad.ask('DELETE', `/v1/notebooks/${id}?purge=1`), 404)
+  is(await ipad.ask('GET', `/v1/blobs/${page.sha256}`), 404)
+  is(await ipad.ask('GET', `/v1/blobs/${kept.sha256}`), 200)
+  assert.deepEqual(readdirSync(join(data, 'partial')), [arriving.sha256])
+  await new Promise<void>(resolve => { socket.on('close', () => resolve()); socket.write(arriving.bytes.subarray(1000)) })
+  assert.match(answer, /"done":true/)
+  // What was still to be named is asked for again.
+  assert.equal(is(await ipad.piece(half, 4 * MB), 409, 'offset').offset, 0)
+  is(await ipad.put(`/v1/notebooks/${id}/view`, view([{ id: randomUUID(), picture: page }])), 409, 'missing_blobs')
+})
+
 test('files wait a day for the list that names them, and used ones stay', async t => {
   const { paired, store } = await serve(t)
   const ipad = await paired(), loose = fill(100, 3), used = fill(100, 5)
@@ -386,6 +451,43 @@ test('a full server says so, and gives up old revisions before it refuses new no
   is(await ipad.ask('GET', `/v1/blobs/${first.sha256}`), 404)
   is(await ipad.ask('GET', `/v1/blobs/${second.sha256}`), 200)
   is(await ipad.piece(fill(MB, 11), 0), 507, 'full')
+})
+
+test('nothing is given up for what would be refused all the same', async t => {
+  const { paired, store } = await serve(t, { limit: 3 * MB })
+  const ipad = await paired(), id = randomUUID(), path = `/v1/notebooks/${id}/view`
+  let rev: number | null = null
+  for (let i = 0; i < 25; i++) rev = is(await ipad.put(path, view([{ id: randomUUID(), text: `line ${i}` }]), rev), 200).rev
+  const [spare, loose] = [fill(MB, 3), fill(MB, 5)]
+  await ipad.upload([spare])
+  const last = view([{ id: randomUUID(), picture: spare }])
+  rev = is(await ipad.put(path, last, rev), 200).rev
+  rev = is(await ipad.put(path, view([]), rev), 200).rev
+  store.db.exec(`UPDATE docs SET ended = ended - ${2 * 86_400_000}; UPDATE blobs SET touched = 1`)
+  const before = store.history(id).length
+  assert.equal(before, 27)
+
+  // Bigger than all there is.
+  is(await ipad.piece(fill(4 * MB, 7), 0), 507, 'full')
+  assert.equal(store.history(id).length, before)
+  // The disk is full of something else, and rows in the database give it nothing back.
+  store.config.reserve = 1e18
+  is(await ipad.put(path, view([], { title: 'Small' }), rev), 507, 'full')
+  assert.equal(store.history(id).length, before)
+  store.config.reserve = 0
+  is(await ipad.ask('GET', `/v1/blobs/${spare.sha256}`), 200)
+
+  // A file nothing refers to goes before any revision does.
+  await ipad.upload([loose])
+  store.db.exec('UPDATE blobs SET touched = 1')
+  is(await ipad.piece(fill(MB, 9), 0), 200)
+  is(await ipad.ask('GET', `/v1/blobs/${loose.sha256}`), 404)
+  assert.equal(store.history(id).length, before)
+  // And then the revisions, when that is enough.
+  store.db.exec(`UPDATE blobs SET touched = ${Date.now()} WHERE sha256 != '${spare.sha256}'`)
+  is(await ipad.piece(fill(MB, 11), 0), 200)
+  assert.ok(store.history(id).length < before)
+  is(await ipad.ask('GET', `/v1/blobs/${spare.sha256}`), 404)
 })
 
 test('a disk that is nearly full counts as full', async t => {
@@ -520,6 +622,8 @@ test('the viewer’s own files come with a strict policy', async t => {
   assert.ok(!/unsafe|https?:|\*/.test(policy))
   const html = await page.text()
   assert.ok(!/<script(?![^>]*src=)|\son\w+=|style=|https?:\/\//.test(html), 'nothing written into the page or from elsewhere')
+  // Any request counts as being heard from, one from an iPad whose notes were all refused too.
+  assert.match(await (await fetch(`${base}/app.js`)).text(), /iPad last connected/)
   const worker = await (await fetch(`${base}/sw.js`)).text()
   const files = JSON.parse(/const FILES = (\[.*\])/.exec(worker)![1]) as string[]
   assert.ok(files.length > 5)
@@ -534,9 +638,9 @@ test('the admin command', async t => {
   const out: string[] = [], admin = (...args: string[]) => run(args, store, line => out.push(line))
   await admin('pair')
   is(await new IPad(base, randomUUID()).pair(out[0]), 200)
-  const ipad = await paired('Blue iPad'), picture = fill(500), id = randomUUID()
+  const ipad = await paired('Blue iPad'), picture = fill(500), id = randomUUID(), sent = view([{ id: randomUUID(), picture }])
   await ipad.upload([picture])
-  is(await ipad.put(`/v1/notebooks/${id}/view`, view([{ id: randomUUID(), picture }])), 200)
+  is(await ipad.put(`/v1/notebooks/${id}/view`, sent), 200)
   for (const command of ['devices', 'notebooks', 'space', 'help']) assert.equal(await admin(command), 0)
   assert.ok(out.some(line => line.includes('Blue iPad')) && out.some(line => line.includes('Unit 3')))
   assert.ok(!out.some(line => line.includes(ipad.token)))
@@ -544,8 +648,18 @@ test('the admin command', async t => {
   assert.equal(await admin('check'), 0)
   rmSync(join(store.config.data, 'blobs', picture.sha256.slice(0, 2), picture.sha256))
   assert.equal(await admin('check'), 1)
+  is(await ipad.ask('GET', `/v1/blobs/${picture.sha256}`), 404, 'not_found')
+  const known = store.server.id
   assert.equal(await admin('check', '--drop'), 0)
+  assert.notEqual(store.server.id, known, 'by which the iPad knows to offer everything again')
+  is(await ipad.put(`/v1/notebooks/${id}/view`, sent), 409, 'missing_blobs')
   assert.equal(await ipad.upload([picture]), 1)
+  assert.equal(is(await ipad.put(`/v1/notebooks/${id}/view`, sent), 200).rev, 1, 'and nothing is stored twice for it')
+  const dropped = is(await ipad.ask('GET', '/v1/hello'), 200).server.id
+  assert.equal(await admin('check', '--drop'), 0)
+  assert.equal(store.server.id, dropped, 'nothing was damaged')
+  assert.equal(await admin('renew'), 0)
+  assert.notEqual(is(await ipad.ask('GET', '/v1/hello'), 200).server.id, dropped)
   assert.equal(await admin('revoke', ipad.id), 0)
   is(await ipad.ask('GET', '/v1/hello'), 401)
   assert.equal(await admin('nonsense'), 1)

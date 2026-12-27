@@ -315,10 +315,16 @@ private struct ServerRestoreSheet: View {
             .barGround(.surface)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                CancelToolbarItem {
-                    server.stopRestoring()
-                    dismiss()
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        server.stopRestoring()
+                        dismiss()
+                    }
+                    .buttonStyle(.owlLuna(.secondary, inBar: true))
+                    // Adding them to the library can't be stopped half-way.
+                    .disabled(server.restoring == .adding)
                 }
+                .boardBackground()
             }
         }
         .interactiveDismissDisabled(server.restoring != nil)

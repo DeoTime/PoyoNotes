@@ -14,7 +14,8 @@ const HELP = `node src/admin.ts <command>
   history <notebook>        list the revisions kept of a notebook, or of "library"
   restore <notebook> [rev]  bring back a deleted notebook, or one old revision
   space                     show what is in use
-  check [--drop]            check every file against its hash; --drop forgets damaged ones, so the iPad sends them again`
+  check [--drop]            check every file against its hash; --drop forgets damaged ones, so the iPad sends them again
+  renew                     after putting the notes back from a copy: every iPad sends what the copy lacks`
 
 const when = (time: number | null) => time === null ? 'never' : new Date(time).toISOString().slice(0, 16).replace('T', ' ')
 const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(2)} GB`
@@ -62,9 +63,13 @@ export async function run(args: string[], store: Store, print: (line: string) =>
       const bad = await store.damaged()
       bad.forEach(hash => print(`damaged ${hash}`))
       if (target === '--drop' && bad.length > 0) store.drop(bad)
-      print(bad.length === 0 ? 'Every file is as it was sent.' : target === '--drop' ? 'Forgotten.' : 'Run it again with --drop to forget these.')
+      print(bad.length === 0 ? 'Every file is as it was sent.' : target === '--drop' ? 'Forgotten. The iPad sends them again at its next sync.' : 'Run it again with --drop to forget these.')
       return bad.length === 0 || target === '--drop' ? 0 : 1
     }
+    case 'renew':
+      store.renew()
+      print('Renewed. Every iPad offers all it has at its next sync, and every desktop reads its copy again.')
+      return 0
     default:
       print(HELP)
       return command === undefined || command === 'help' ? 0 : 1

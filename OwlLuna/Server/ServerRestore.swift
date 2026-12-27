@@ -82,6 +82,7 @@ enum ServerRestore {
             // All with one date: ink newer than its manifest would be taken for pages written just before a crash.
             func place(_ files: [String: ServerBlob], dated date: Date, in folder: (String) -> URL) throws {
                 for (path, blob) in files {
+                    try Task.checkCancellation()
                     let target = folder(path).appending(path: path)
                     try fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try fileManager.copyItem(at: store.appending(path: blob.sha256), to: target)
@@ -90,7 +91,13 @@ enum ServerRestore {
             }
             for notebook in copies.notebooks { try place(notebook.files, dated: notebook.modifiedAt ?? .now) { _ in built.package(notebook.id) } }
             try place(copies.library, dated: .now) { $0.contains("/") ? built.url : built.library }
-            return try LibraryBackup.create(root: built)
+            let archive = try LibraryBackup.create(root: built)
+            // Writing it can take minutes, and it is no use to someone who has said no meanwhile.
+            guard !Task.isCancelled else {
+                await ExportFolder.discard([archive])
+                throw CancellationError()
+            }
+            return archive
         } catch where (error as NSError).isOutOfSpace {
             throw ServerError.noRoom
         }

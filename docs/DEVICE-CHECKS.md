@@ -172,9 +172,9 @@ Setup: a server of your own from `server/`, on a test address with a real certif
 2. Write on a page and wait half a minute, then go to the Home Screen while writing in another.
 3. Turn the network off during the first sync of a large notebook, and on again.
 4. Lock a notebook the server has, and tap Sync Now.
-5. Delete the app, install it, connect again and use Restore from Server.
+5. Delete the app, install it, connect again and use Restore from Server. The first time, tap Cancel once the last file is counted.
 
-Expect: 1 connects once and says in words why the others fail. In 2 both pages are on the server within a minute. 3 carries on without starting over. After 4 the notebook is gone from the server. 5 brings every unlocked notebook back, and none of yours is replaced.
+Expect: 1 connects once and says in words why the others fail. In 2 both pages are on the server within a minute. 3 carries on without starting over. After 4 the notebook is gone from the server. 5 adds nothing after Cancel, then brings every unlocked notebook back, and none of yours is replaced.
 
 ## Tool tray
 

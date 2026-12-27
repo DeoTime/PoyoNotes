@@ -136,7 +136,8 @@ async function sendBlob({ req, res, store, parts }: Call) {
   const { path, size } = store.blob(parts[0])
   const range = readRange(req.headers.range, size)
   const head = Buffer.alloc(16)
-  const file = await open(path)
+  // Gone from the disk, which `check` finds. That is no fault of the request, and the rest can still be had.
+  const file = await open(path).catch(error => { throw error.code === 'ENOENT' ? notFound('This file is not on the server.') : error })
   try {
     const { bytesRead } = await file.read(head, 0, head.length, 0)
     const picture = pictureType(head.subarray(0, bytesRead))

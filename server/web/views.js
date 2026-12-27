@@ -94,7 +94,8 @@ function homeworkRow(app, item) {
   const late = !item.doneAt && item.due && item.due < today()
   const link = item.notebookID && app.copy.notebooks.has(item.notebookID)
   return h('li', { class: 'row' },
-    h('span', { class: `tick${item.doneAt ? ' done' : ''}`, role: 'img', 'aria-label': item.doneAt ? 'Done' : 'Not done' }),
+    // A mark and not a box: nothing can be ticked off here.
+    h('span', { class: 'state', role: 'img', 'aria-label': item.doneAt ? 'Done' : 'Not done' }, item.doneAt && icon('done')),
     h('span', { class: 'row-main' }, h('span', { class: 'row-title' }, item.title), h('span', { class: `row-note${late ? ' late' : ''}` }, item.doneAt ? `Done ${timeText(new Date(item.doneAt))}` : dueText(item.due, today()))),
     courseChip(courseOf(app, item)), link && h('a', { class: 'button small', href: notebookLink(item.notebookID, item.pageID) }, 'Open Page'))
 }

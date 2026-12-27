@@ -42,9 +42,32 @@ struct ServerState: Codable, Equatable, Sendable {
         var hash: String?
     }
 
+    /// What a backup holds that matters: when it was written in, and its ink, pictures and cards by their hashes.
+    struct Version: Codable, Equatable, Sendable {
+        var modifiedAt: String?
+        var files: [String: String]
+
+        init(modifiedAt: Date, files: [String: File]) {
+            self.modifiedAt = JSONValue.date(modifiedAt).stringValue
+            self.files = files.filter { Self.matters($0.key) }.mapValues(\.blob.sha256)
+        }
+
+        /// From a backup as it is sent. Nil for one that names no files.
+        init?(_ backup: JSONValue) {
+            guard let list = backup["files"]?.objectValue else { return nil }
+            modifiedAt = backup["modifiedAt"]?.stringValue
+            files = list.filter { Self.matters($0.key) }.mapValues { ServerBlob(json: $0)?.sha256 ?? "" }
+        }
+
+        /// How it is filed and what was read from it can differ between two devices that have the same pages.
+        private static func matters(_ path: String) -> Bool { !path.hasPrefix("manifest") && !path.hasPrefix("text/") && !ServerSync.isSound(path) }
+    }
+
     struct Sent: Codable, Equatable, Sendable {
         var view = Half()
         var backup = Half()
+        /// The last backup the server took from here. Another device that has the same changed nothing.
+        var last: Version?
         /// The dates of the notebook's files when both halves had arrived.
         var stamp: String?
         var pages: [String: Page] = [:]
@@ -62,6 +85,8 @@ struct ServerState: Codable, Equatable, Sendable {
     }
 
     var serverID: String?
+    /// The highest revision the server has given or told of. One that is behind it was put back from a copy.
+    var rev: Int?
     var libraryRev: Int?
     var libraryHash: String?
     var libraryFiles: [String: File] = [:]
@@ -193,16 +218,14 @@ actor ServerSync {
         }
         report.locked = locked.count
 
-        if state.serverID != hello.server.id {
+        // One that was put back from a copy, or has lost files and says so with a new ID, lacks what is known here as sent.
+        if state.serverID != hello.server.id || hello.rev < (state.rev ?? 0) {
             state = ServerState()
-            // It may know this library from before, with a notebook that has been locked since.
-            for notebook in try await client.changes().notebooks where locked.contains(notebook.id) && notebook.rev != nil {
-                var sent = ServerState.Sent()
-                sent.view.rev = notebook.viewRev
-                sent.backup.rev = notebook.backupRev
-                state[notebook.id] = sent
-            }
+            try await findLocked(locked)
             state.serverID = hello.server.id
+        }
+        if state.rev != hello.rev {
+            state.rev = hello.rev
             try save()
         }
         for id in options.forgetting { state[id] = nil }
@@ -213,7 +236,8 @@ actor ServerSync {
             try await sendDeletes(here: Set(ids))
         }
         for id in Self.sorted(unreadable) { note(PackageError.unreadable, about: id) }
-        try await sendNotebooks(Array(filed.keys))
+        let courses = ServerCourses(root)
+        try await sendNotebooks(filed.mapValues { courses.course(of: $0.folderID)?.uuidString ?? "-" })
 
         for id in state.ids { report.conflicts[id] = state[id]?.conflict?.device }
         report.libraryConflict = state.libraryConflict?.device
@@ -224,6 +248,26 @@ actor ServerSync {
     private static func sorted(_ ids: Set<UUID>) -> [UUID] { ids.sorted { $0.uuidString < $1.uuidString } }
 
     private func save() throws { try state.write(root) }
+
+    /// The server's answer to something it took.
+    private func saw(_ rev: Int) { state.rev = max(state.rev ?? 0, rev) }
+
+    /// A server that isn't known, or no longer, may have a notebook from before that has been locked since, or its homework and wrong questions.
+    private func findLocked(_ locked: Set<UUID>) async throws {
+        guard !locked.isEmpty else { return }
+        let changes = try await client.changes()
+        for notebook in changes.notebooks where locked.contains(notebook.id) && notebook.rev != nil {
+            var sent = ServerState.Sent()
+            sent.view.rev = notebook.viewRev
+            sent.backup.rev = notebook.backupRev
+            state[notebook.id] = sent
+        }
+        guard changes.libraryRev != nil, let library = try await found({ try await self.client.library() }) else { return }
+        for entry in ["homework", "mistakes"].flatMap({ library[$0]?.arrayValue ?? [] }) {
+            guard let id = entry["notebookID"]?.uuidValue, locked.contains(id), state[id] == nil else { continue }
+            state[id] = ServerState.Sent()
+        }
+    }
 
     // MARK: What may be sent
 
@@ -262,16 +306,17 @@ actor ServerSync {
         return try await client.changes().notebooks.first { $0.id == id }?.rev
     }
 
-    /// Erases a notebook that has been locked, with every version the server kept of it.
+    /// Erases a notebook that has been locked, with every version the server kept of it. One it doesn't list is asked for too:
+    /// its wrong questions may have gone with the library, and some of its pages before the lock stopped the rest.
     private func purge(_ id: UUID) async throws {
         guard state[id] != nil else { return }
-        var next = try await rev(of: id), tries = 0
-        while let rev = next {
+        var next = try await rev(of: id), isThere = true, tries = 0
+        while isThere {
             do {
-                try await client.delete(id, over: rev, purging: true)
-                next = nil
+                try await saw(client.purge(id, over: next))
+                isThere = false
             } catch ServerError.notFound {
-                next = nil
+                isThere = false
             } catch ServerError.conflict(let there, _) {
                 tries += 1
                 guard tries < 4 else { throw ServerError.badReply }
@@ -286,8 +331,10 @@ actor ServerSync {
     /// Deletes what was deleted here for good. Many at once look like a mistake, and wait for a word.
     private func sendDeletes(here: Set<UUID>) async throws {
         let gone = state.ids.subtracting(here)
-        let sudden = gone.filter { state[$0]?.isTrashed != true && !options.lettingGo.contains($0) }
-        let held = LibrarySync.isTooManyToDelete(sudden.count, of: state.notebooks.count) ? sudden : []
+        // One that is only noted has nothing there to lose, and isn't worth a question.
+        let sent = state.ids.filter { state[$0]?.rev != nil }
+        let sudden = gone.filter { sent.contains($0) && state[$0]?.isTrashed != true && !options.lettingGo.contains($0) }
+        let held = LibrarySync.isTooManyToDelete(sudden.count, of: sent.count) ? sudden : []
         report.held = Self.sorted(held)
         for id in Self.sorted(gone.subtracting(held)) {
             // One that a sync was swapping as the library was listed is there again.
@@ -307,7 +354,7 @@ actor ServerSync {
         let ours = [state[id]?.view.rev, state[id]?.backup.rev]
         while let rev = next {
             do {
-                try await client.delete(id, over: rev)
+                try await saw(client.delete(id, over: rev))
                 report.deleted.append(id)
                 next = nil
             } catch ServerError.notFound {
@@ -347,11 +394,16 @@ actor ServerSync {
         let body = try library.json.serialized(pretty: false), hash = ServerBlob(of: body).sha256
         guard hash != state.libraryHash || state.libraryRev == nil || options.replacingLibrary else { return }
         let allowed = gate(library.sources)
+        // On disk before anything goes, so a notebook that is locked before its own turn is still erased from the library there.
+        for id in library.sources where state[id] == nil { state[id] = ServerState.Sent() }
+        try save()
         for _ in 0..<4 {
             do {
                 try await offer(library.files, allowed)
                 try await allowed()
-                state.libraryRev = try await client.commitLibrary(body, over: state.libraryRev)
+                let rev = try await client.commitLibrary(body, over: state.libraryRev)
+                saw(rev)
+                state.libraryRev = rev
                 state.libraryHash = hash
                 state.libraryConflict = nil
                 return try save()
@@ -376,17 +428,17 @@ actor ServerSync {
 
     // MARK: Notebooks
 
-    /// The ones that changed since they were sent, the last written in first.
-    private func sendNotebooks(_ ids: [UUID]) async throws {
-        let due = ids.compactMap { id -> (id: UUID, changedAt: Date)? in
+    /// The ones that changed since they were sent, the last written in first. `courses` has the course of each, or "-".
+    private func sendNotebooks(_ courses: [UUID: String]) async throws {
+        let due = courses.compactMap { id, course -> (id: UUID, course: String, changedAt: Date)? in
             let package = root.package(id)
-            guard state[id]?.conflict == nil || options.keeping.contains(id), state[id]?.stamp != Self.stamp(of: package, options) else { return nil }
-            return (id, package.appending(path: NotebookPackage.manifestFile).contentModificationDate ?? .distantPast)
+            guard state[id]?.conflict == nil || options.keeping.contains(id), state[id]?.stamp != Self.stamp(of: package, in: course, options) else { return nil }
+            return (id, course, package.appending(path: NotebookPackage.manifestFile).contentModificationDate ?? .distantPast)
         }.sorted { $0.changedAt > $1.changedAt }
         for (index, notebook) in due.enumerated() {
             progress(SyncProgress(done: index, total: due.count))
             do {
-                try await send(notebook.id)
+                try await send(notebook.id, in: notebook.course)
             } catch is Locked {
                 report.locked += 1
                 try await purge(notebook.id)
@@ -398,7 +450,7 @@ actor ServerSync {
     }
 
     /// Changes whenever something in the notebook that is sent does, and when what is sent of it does.
-    private static func stamp(of package: URL, _ options: Options) -> String {
+    private static func stamp(of package: URL, in course: String, _ options: Options) -> String {
         func date(_ url: URL) -> String { url.contentModificationDate.map { "\($0.timeIntervalSinceReferenceDate)" } ?? "-" }
         var parts = [date(package.appending(path: NotebookPackage.manifestFile)), date(CardFiles.file(in: package))]
         // Words are read, and pictures arrive from iCloud, without the manifest being written.
@@ -406,17 +458,19 @@ actor ServerSync {
             let files = (try? FileManager.default.contentsOfDirectory(at: package.appending(path: folder), includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
             parts.append("\(files.count)@\(files.compactMap(\.contentModificationDate).max()?.timeIntervalSinceReferenceDate ?? 0)")
         }
+        // A folder that moves takes its notebooks to another course without writing in any of them.
+        parts.append(course)
         parts.append("\(drawing)\(options.evenHighlights ? "e" : "")\(options.includesRecordings ? "r" : "")")
         return parts.joined(separator: "|")
     }
 
     /// Copies the notebook between two saves, so its ink is what its manifest says, and gives it back at once. Nil while it is busy.
-    private func snapshot(_ id: UUID, into copy: StorageRoot) async throws -> String? {
+    private func snapshot(_ id: UUID, in course: String, into copy: StorageRoot) async throws -> String? {
         guard let package = await hold(id) else { return nil }
         let options = options, target = copy.package(id), library = copy.library
         do {
             let stamp = try await package.hold {
-                let stamp = ServerSync.stamp(of: package.url, options)
+                let stamp = ServerSync.stamp(of: package.url, in: course, options)
                 try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
                 try FileManager.default.copyItem(at: package.url, to: target)
                 return stamp
@@ -429,12 +483,12 @@ actor ServerSync {
         }
     }
 
-    private func send(_ id: UUID) async throws {
+    private func send(_ id: UUID, in course: String) async throws {
         let allowed = gate([id])
         try await allowed()
         let staging = StorageRoot(url: root.staging(id))
         defer { try? FileManager.default.removeItem(at: staging.url) }
-        guard let stamp = try await snapshot(id, into: staging) else { return report.waiting.append(id) }
+        guard let stamp = try await snapshot(id, in: course, into: staging) else { return report.waiting.append(id) }
         let package = NotebookPackage(root: staging, id: id)
         var manifest = try ManifestCodec.decode(Data(contentsOf: package.manifestURL), fallbackID: id).manifest
         // The folder's name is what everything else goes by.
@@ -487,6 +541,8 @@ actor ServerSync {
             do {
                 let rev = try await client.commit(body, part, of: id, over: state[id]?[part].rev)
                 state[id]?[part] = ServerState.Half(rev: rev, hash: hash)
+                if part == .backup { state[id]?.last = ServerState.Version(json) }
+                saw(rev)
                 try save()
                 return true
             } catch ServerError.conflict(let rev, let device) {
@@ -504,17 +560,14 @@ actor ServerSync {
         throw ServerError.badReply
     }
 
-    /// Whether what the server has may be replaced unasked: this device sent it and never heard back, or it holds the same notebook.
+    /// Whether what the server has may be replaced unasked: this device sent it and never heard back, or it holds the same
+    /// notebook, as it is here or as it last went from here. A device that was restored from the server sends it all again.
     private func mayReplace(_ manifest: NotebookManifest, by device: ServerDevice?) async throws -> Bool {
         if isThisDevice(device) || options.keeping.contains(manifest.id) { return true }
         let id = manifest.id
-        guard let theirs = try await found({ try await self.client.document(.backup, of: id) }) else { return true }
-        guard theirs["modifiedAt"] == JSONValue.date(manifest.modifiedAt), let list = theirs["files"]?.objectValue else { return false }
-        // How it is filed and what was read from it can differ between two devices that have the same pages.
-        func matters(_ path: String) -> Bool { !path.hasPrefix("manifest") && !path.hasPrefix("text/") && !Self.isSound(path) }
-        let there = list.filter { matters($0.key) }.mapValues { ServerBlob(json: $0)?.sha256 }
-        let here = (state[id]?.files ?? [:]).filter { matters($0.key) }.mapValues { Optional($0.blob.sha256) }
-        return there == here
+        guard let backup = try await found({ try await self.client.document(.backup, of: id) }) else { return true }
+        guard let theirs = ServerState.Version(backup) else { return false }
+        return theirs == ServerState.Version(modifiedAt: manifest.modifiedAt, files: state[id]?.files ?? [:]) || theirs == state[id]?.last
     }
 
     // MARK: What a computer reads

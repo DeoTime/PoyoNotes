@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 // @ts-ignore: the viewer is plain JavaScript
 import { build, parse, Unsupported } from '../web/math.js'
 // @ts-ignore
 import { addDays, answerRuns, cloth, Courses, dueText, filesOf, findIn, groupHomework, lengthText, mathRuns, reasonName, searchCopy, timeText } from '../web/text.js'
+
+// @ts-ignore
+import { Copy } from '../web/copy.js'
+// @ts-ignore
+import { homework } from '../web/views.js'
 
 type Tree = [string, Record<string, string>, ...(Tree | string)[]]
 
@@ -141,4 +146,102 @@ test('searching the copy on this computer', () => {
   assert.ok(findIn(`${'word '.repeat(200)}target ${'word '.repeat(200)}`, 'target').length <= 5)
   const files = filesOf([{ view: { pages: [{ image: { sha256: 'a' } }, { image: null }], cards: [{ front: { image: { sha256: 'b' } }, back: {} }] } }], { mistakes: [{ image: { sha256: 'a' } }] })
   assert.deepEqual([...files], ['a', 'b'])
+})
+
+/** As much of IndexedDB as the copy uses. `fails` has the next transaction abort, as when the storage is full. */
+function makeDatabase() {
+  const saved = { notebooks: new Map<string, any>(), meta: new Map<string, any>() }, state = { fails: false }
+  const transaction = () => {
+    const work: (() => void)[] = [], made: Record<string, unknown> = {
+      objectStore: (name: 'notebooks' | 'meta') => ({
+        put: (value: any, key?: string) => work.push(() => saved[name].set(key ?? value.id, structuredClone(value))),
+        delete: (key: string) => work.push(() => saved[name].delete(key)),
+        clear: () => work.push(() => saved[name].clear()),
+      }),
+    }
+    setImmediate(() => {
+      if (state.fails) return void (made.onabort as () => void)?.()
+      work.forEach(step => step())
+      ;(made.oncomplete as () => void)?.()
+    })
+    return made
+  }
+  return { saved, state, database: { transaction } }
+}
+
+/** A server of so many notebooks, some of which can't be fetched. */
+function makeNews(t: TestContext) {
+  const news = { rev: 3, notebooks: ['a', 'b', 'c'].map((id, index) => ({ id, viewRev: index + 1, deleted: false })), libraryRev: 0, server: { id: 's' }, device: {}, ipad: null }
+  const lost = new Set<string>()
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    const since = /since=(\d+)/.exec(path)?.[1]
+    if (since) return Response.json({ ...news, notebooks: news.notebooks.filter(notebook => notebook.viewRev > Number(since) || notebook.deleted) })
+    const id = /notebooks\/(\w+)/.exec(path)![1]
+    if (lost.has(id)) throw new TypeError('no connection')
+    return Response.json({ title: id }, { headers: { ETag: `"${news.notebooks.find(notebook => notebook.id === id)!.viewRev}"` } })
+  })
+  return { news, lost }
+}
+
+test('an update cut short loses nothing of the saved copy', async t => {
+  const { news, lost } = makeNews(t), { saved, database } = makeDatabase(), copy = new Copy(() => {})
+  copy.database = database
+  lost.add('c')
+  await assert.rejects(copy.update(false))
+  assert.equal(saved.meta.size, 0)
+  lost.clear()
+  await copy.update(false)
+  assert.deepEqual([...saved.notebooks.keys()].sort(), ['a', 'b', 'c'])
+  assert.equal(saved.meta.get('meta').since, 3)
+  assert.equal(copy.unsaved.size, 0)
+
+  // One that went, in an update that is cut short as well.
+  Object.assign(news, { rev: 5, notebooks: [{ id: 'a', viewRev: 0, deleted: true }, { id: 'b', viewRev: 4, deleted: false }] })
+  lost.add('b')
+  await assert.rejects(copy.update(false))
+  lost.clear()
+  await copy.update(false)
+  assert.deepEqual([...saved.notebooks.keys()].sort(), ['b', 'c'])
+  assert.equal(saved.notebooks.get('b').rev, 4)
+})
+
+test('what the browser had no room for is saved the next time', async t => {
+  const { news } = makeNews(t), { saved, state, database } = makeDatabase(), copy = new Copy(() => {})
+  copy.database = database
+  state.fails = true
+  await copy.update(false)
+  assert.equal(saved.notebooks.size, 0)
+  state.fails = false
+  Object.assign(news, { rev: 4, notebooks: [{ id: 'c', viewRev: 4, deleted: false }] })
+  await copy.update(false)
+  assert.deepEqual([...saved.notebooks.values()].map(notebook => [notebook.id, notebook.rev]).sort(), [['a', 1], ['b', 2], ['c', 4]])
+
+  // Without a database there is nothing to keep it for.
+  copy.database = null
+  Object.assign(news, { rev: 5, notebooks: [{ id: 'c', viewRev: 5, deleted: false }] })
+  await copy.update(false)
+  assert.equal(copy.unsaved.size, 0)
+})
+
+test('homework shows whether it is done, with nothing to click', t => {
+  type Node = { tag: string; attributes: Record<string, string>; children: (Node | string)[] }
+  const make = (tag: string) => {
+    const node = { tag, attributes: {} as Record<string, string>, children: [] as unknown[], style: { setProperty() {} }, addEventListener() {},
+      setAttribute: (key: string, value: string) => { node.attributes[key] = value }, append: (...children: unknown[]) => { node.children.push(...children) } }
+    return node
+  }
+  const page = globalThis as { document?: unknown }
+  page.document = { createElement: make, createElementNS: (_: string, tag: string) => make(tag) }
+  t.after(() => { delete page.document })
+  const items = [{ id: '1', title: 'Read', due: '2027-01-08', doneAt: null }, { id: '2', title: 'Write', due: null, doneAt: '2027-01-06T10:00:00Z' }]
+  const tree = homework({ courses: new Courses(), copy: { library: { homework: items }, notebooks: new Map() } }) as Node
+  const all = (node: Node | string): Node[] => typeof node === 'string' || !node.children ? [] : [node, ...node.children.flatMap(all)]
+  const rows = all(tree).filter(node => node.tag === 'li')
+  assert.equal(rows.length, 2)
+  for (const [index, said, marks] of [[0, 'Not done', 0], [1, 'Done', 1]] as const) {
+    const parts = all(rows[index]), state = parts.find(node => node.attributes.role === 'img')!
+    assert.equal(state.attributes['aria-label'], said)
+    assert.equal(state.children.length, marks, 'only what is done has a tick')
+    assert.ok(parts.every(node => !['input', 'button', 'a'].includes(node.tag) && node.attributes.role !== 'checkbox'))
+  }
 })

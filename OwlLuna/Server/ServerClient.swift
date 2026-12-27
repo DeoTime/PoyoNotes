@@ -3,7 +3,10 @@ import Foundation
 
 enum ServerError: LocalizedError, Equatable {
     case badAddress, badCode, notPaired, offline, untrusted, timedOut, redirected, full, tooOld, damaged, noRoom, badReply, notFound
-    case busy(retryAfter: Int?), rejected(Int), server(Int)
+    /// `limited` is the server's own word that there were too many requests, `busy` that it or what is in front of it can't answer now.
+    case busy(retryAfter: Int?), limited(retryAfter: Int?), rejected(Int), server(Int)
+    /// Said of a pairing, which nothing tries again.
+    case tooManyCodes(minutes: Int), tooBusy
     /// The server has a newer revision than the one that was to be replaced, sent by `device`.
     case conflict(rev: Int, device: ServerDevice?)
     /// A commit named files the server doesn't have.
@@ -26,7 +29,11 @@ enum ServerError: LocalizedError, Equatable {
         case .noRoom: String(localized: "There isn't enough free space on this device. Free some up, then try again.")
         case .badReply, .missingBlobs, .offset: String(localized: "The server's answer made no sense. Check the address, or update the server.")
         case .notFound: String(localized: "The server doesn't have that any more.")
-        case .busy: String(localized: "The server is busy. It will be tried again in a moment.")
+        case .busy, .limited: String(localized: "The server is busy. It will be tried again in a moment.")
+        case .tooManyCodes(let minutes):
+            minutes == 1 ? String(localized: "Too many codes were tried. Wait a minute, then make a new code and try again.")
+                : String(localized: "Too many codes were tried. Wait \(minutes) minutes, then make a new code and try again.")
+        case .tooBusy: String(localized: "The server is busy. Try again in a moment.")
         case .conflict: String(localized: "Another device changed this on the server.")
         case .rejected(let status): String(localized: "The server turned the request down (\(status)).")
         case .server(let status): String(localized: "The server had a problem (\(status)).")
@@ -176,7 +183,8 @@ struct ServerClient: Sendable {
             let device = json?["device"]
             return .conflict(rev: rev, device: device?["id"]?.stringValue.map { ServerDevice(id: $0, name: device?["name"]?.stringValue ?? "") })
         case 426: return .tooOld
-        case 429, 503: return .busy(retryAfter: answer.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) })
+        case 429: return .limited(retryAfter: answer.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) })
+        case 503: return .busy(retryAfter: answer.value(forHTTPHeaderField: "Retry-After").flatMap { Int($0) })
         case 507: return .full
         case 400..<500: return .rejected(answer.statusCode)
         default: return .server(answer.statusCode)
@@ -193,10 +201,12 @@ struct ServerClient: Sendable {
     struct Hello: Decodable, Sendable {
         var version: Int
         var server: ServerDevice
+        /// The last revision it has given.
+        var rev: Int
         var chunk: Int?
 
         private enum CodingKeys: String, CodingKey {
-            case version = "protocol", server, chunk
+            case version = "protocol", server, rev, chunk
         }
     }
 
@@ -211,6 +221,10 @@ struct ServerClient: Sendable {
             throw ServerError.badCode
         } catch ServerError.rejected(let status) where [400, 403, 422].contains(status) {
             throw ServerError.badCode
+        } catch ServerError.limited(let seconds?) {
+            throw ServerError.tooManyCodes(minutes: max((min(seconds, 3600) + 59) / 60, 1))
+        } catch ServerError.limited, ServerError.busy {
+            throw ServerError.tooBusy
         } catch ServerError.notFound {
             throw ServerError.badReply
         }
@@ -355,9 +369,15 @@ struct ServerClient: Sendable {
         try await ask(over(rev, request("PUT", "\(path(id))/\(part.rawValue)", body: body)), for: Revision.self).rev
     }
 
-    /// `purging` erases every revision now; otherwise the server keeps what it had for a while.
-    func delete(_ id: UUID, over rev: Int, purging: Bool = false) async throws {
-        _ = try await bytes(over(rev, request("DELETE", path(id), purging ? ["purge": "1"] : [:])))
+    /// The server keeps what it had for a while.
+    func delete(_ id: UUID, over rev: Int) async throws -> Int {
+        try await ask(over(rev, request("DELETE", path(id))), for: Revision.self).rev
+    }
+
+    /// Erases every revision now, and whatever the server was sent and has in no list yet. Without a `rev` it takes whatever there is.
+    func purge(_ id: UUID, over rev: Int?) async throws -> Int {
+        let erasing = request("DELETE", path(id), ["purge": "1"])
+        return try await ask(rev == nil ? erasing : over(rev, erasing), for: Revision.self).rev
     }
 
     func commitLibrary(_ body: Data, over rev: Int?) async throws -> Int {
