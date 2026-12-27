@@ -68,7 +68,7 @@ final class WrongQuestionTests: XCTestCase {
         var draft = WrongDraft(notebook: manifest.id, pageID: page, region: CGRect(x: 10, y: 20, width: 100, height: 50), clip: picture(CGSize(width: 100, height: 50)))
         draft.reason = WrongQuestion.Reason.careless.rawValue
         let card = try await library.keepWrong(draft, imageText: "x squared is four")
-        XCTAssertTrue(card.back.isEmpty, "the answer can come later")
+        XCTAssertTrue(card.back.text.isEmpty && card.back.image == nil, "the answer can come later")
         XCTAssertEqual(card.answerSide.text, "No answer kept yet")
         await library.flush()
 
