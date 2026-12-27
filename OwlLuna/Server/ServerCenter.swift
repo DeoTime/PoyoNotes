@@ -90,6 +90,8 @@ final class ServerCenter {
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var running: Task<ServerReport, any Error>?
     @ObservationIgnored private var fetching: Task<URL, any Error>?
+    /// Set by Cancel, which can come before there is anything to fetch or after all of it is here.
+    @ObservationIgnored private var isRestoreStopped = false
     @ObservationIgnored private var wantsAnotherPass = false
     /// When the first change not yet sent was made, so that writing without a pause doesn't put sending off for good.
     @ObservationIgnored private var waitingSince: ContinuousClock.Instant?
@@ -171,8 +173,8 @@ final class ServerCenter {
 
     private var canSend: Bool { pairing != nil && !needsPairing && restoring == nil }
 
-    /// Whether something changed that hasn't gone yet.
-    var hasWaiting: Bool { pending != nil }
+    /// Whether something changed that hasn't gone yet, or is on its way.
+    var hasWaiting: Bool { pending != nil || sending != nil }
 
     /// Sends a little later, so a burst of changes goes together.
     func schedule(after delay: Duration = .seconds(4)) { plan(for: ContinuousClock.now + delay) }
@@ -208,11 +210,12 @@ final class ServerCenter {
     /// Sends what has changed. `asked` is the user's own word, which doesn't wait out a failure.
     func sendNow(asked: Bool = true) async {
         guard canSend else { return }
-        if !asked, let retryAt, retryAt > ContinuousClock.now { return plan(for: retryAt) }
+        // Before the delay is looked at, so that leaving the app waits for a pass that was asked for during one.
         if let sending {
             wantsAnotherPass = true
             return await sending.value
         }
+        if !asked, let retryAt, retryAt > ContinuousClock.now { return plan(for: retryAt) }
         pending?.cancel()
         pending = nil
         isSending = true
@@ -267,8 +270,10 @@ final class ServerCenter {
                 return
             }
             failures += 1
-            var asked: Int?
-            if case ServerError.busy(let seconds) = error { asked = seconds }
+            let asked: Int? = switch error as? ServerError {
+            case .busy(let seconds)?, .limited(let seconds)?: seconds
+            default: nil
+            }
             let retry = ContinuousClock.now + Self.backoff(after: failures, asked: asked)
             retryAt = retry
             plan(for: retry)
@@ -340,12 +345,14 @@ final class ServerCenter {
     func restore(_ copies: ServerCopies) async throws -> LibraryBackup.Summary {
         guard let pairing, let takeBackup, restoring == nil else { throw ServerError.notPaired }
         restoring = .fetching(SyncProgress(done: 0, total: copies.blobs.count))
+        isRestoreStopped = false
         defer { finishRestoring() }
         // Nothing is sent of a library that is being filled.
         pending?.cancel()
         pending = nil
         running?.cancel()
         await sending?.value
+        guard !isRestoreStopped else { throw CancellationError() }
         let root = root, client = self.client(pairing)
         let advance: @Sendable (SyncProgress) -> Void = { [weak self] step in Task { @MainActor in self?.advanceFetching(step) } }
         let task = Task.detached(priority: .userInitiated) { try await ServerRestore.backup(of: copies, from: client, root: root, progress: advance) }
@@ -353,6 +360,7 @@ final class ServerCenter {
         let archive = try await task.value
         fetching = nil
         defer { ExportFolder.discard([archive]) }
+        guard !isRestoreStopped else { throw CancellationError() }
         restoring = .adding
         let summary = try await takeBackup(archive)
         await Task.detached(priority: .utility) { ServerRestore.clear(root) }.value
@@ -361,8 +369,11 @@ final class ServerCenter {
         return summary
     }
 
-    /// Stops fetching. What has been fetched is there for the next try.
-    func stopRestoring() { fetching?.cancel() }
+    /// Stops at any point before the notebooks are added. What has been fetched is there for the next try.
+    func stopRestoring() {
+        isRestoreStopped = true
+        fetching?.cancel()
+    }
 
     private func finishRestoring() {
         restoring = nil

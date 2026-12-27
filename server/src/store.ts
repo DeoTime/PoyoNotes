@@ -64,6 +64,8 @@ END;
 `
 
 const LIBRARY = 'library'
+/** The revisions that can go when space runs out: replaced before ?1, and not of a deleted notebook, which could still be brought back. */
+const SPARE = `ended IS NOT NULL AND ended < ?1 AND (kind = 'library' OR (SELECT deleted FROM notebooks WHERE notebooks.id = docs.id) IS NULL)`
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest()
 const readable = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '')
 
@@ -127,6 +129,11 @@ export class Store {
 
   get rev(): number {
     return Number(this.one<{ value: string }>("SELECT value FROM meta WHERE key = 'rev'")!.value)
+  }
+
+  /** Takes a new ID, over which every iPad sends all it has again and every desktop reads all of it again. */
+  renew() {
+    this.run("UPDATE meta SET value = ? WHERE key = 'server'", randomUUID())
   }
 
   private nextRev(): number {
@@ -220,14 +227,28 @@ export class Store {
 
   /** Lets go of the oldest replaced revisions while `bytes` don't fit. What is current, or was deleted, is never let go of. */
   private makeRoom(bytes: number) {
+    if (bytes <= this.free()) return
+    const before = this.now() - GRACE
+    // Nothing is given up for what would be refused all the same.
+    if (!this.couldFit(bytes, before)) throw full()
+    this.collect(before)
     while (bytes > this.free()) {
-      const old = this.all<{ rev: number }>(
-        `SELECT rev FROM docs WHERE ended IS NOT NULL AND ended < ?
-         AND (kind = 'library' OR (SELECT deleted FROM notebooks WHERE id = docs.id) IS NULL) ORDER BY ended LIMIT 20`, this.now() - GRACE)
+      const old = this.all<{ rev: number }>(`SELECT rev FROM docs WHERE ${SPARE} ORDER BY ended LIMIT 20`, before)
       if (old.length === 0) throw full()
       this.write(() => old.forEach(({ rev }) => this.forget(rev)))
-      this.collect(this.now() - GRACE)
+      this.collect(before)
     }
+  }
+
+  /** Whether `bytes` would fit once every spare revision from before `before` were gone. The database gives nothing back to the disk, only files do. */
+  private couldFit(bytes: number, before: number): boolean {
+    const { words } = this.one<{ words: number }>(`SELECT coalesce(sum(length(CAST(json AS BLOB))), 0) AS words FROM docs WHERE ${SPARE}`, before)!
+    const { files } = this.one<{ files: number }>(
+      `WITH spare AS MATERIALIZED (SELECT rev FROM docs WHERE ${SPARE})
+       SELECT coalesce(sum(size), 0) AS files FROM blobs WHERE touched < ?1
+       AND NOT EXISTS (SELECT 1 FROM refs WHERE refs.sha256 = blobs.sha256 AND rev NOT IN (SELECT rev FROM spare))`, before)!
+    const disk = statfsSync(this.config.data)
+    return bytes <= Math.min(this.config.limit - this.used() + words + files, disk.bavail * disk.bsize - this.config.reserve + files)
   }
 
   /** What is still to be sent of these files, and from where. Those already here are kept a while for the list to come. */
@@ -303,8 +324,12 @@ export class Store {
       rmSync(file)
       throw new HttpError(422, 'hash', 'The file does not match its hash. Send it again from the start.')
     }
-    mkdirSync(join(this.path(blob.sha256), '..'), { recursive: true, mode: 0o700 })
+    const folder = join(this.path(blob.sha256), '..')
+    const made = mkdirSync(folder, { recursive: true, mode: 0o700 })
     renameSync(file, this.path(blob.sha256))
+    // On disk under its name before the database says it is here, whatever happens to the power.
+    await syncFolder(folder)
+    if (made) await syncFolder(join(folder, '..'))
     this.run('INSERT INTO blobs VALUES (?, ?, ?)', blob.sha256, blob.size, this.now())
     return { offset: blob.size, done: true }
   }
@@ -335,12 +360,13 @@ export class Store {
     const rev = this.write(() => {
       const last = this.latest(kind, id)
       const current = last && last.ended === null ? last : undefined
+      if (current?.json === json) {
+        // Stored already: the answer was lost on the way, or another iPad has the same. A new revision would only look like a change.
+        this.checkBlobs(checked.blobs)
+        return current.rev
+      }
       if (current) {
-        if (expected.none || expected.rev !== current.rev) {
-          // The answer to this very commit was lost on the way: it is stored already.
-          if (current.device === device.id && current.json === json) return current.rev
-          throw this.conflict(current.rev, current.device)
-        }
+        if (expected.none || expected.rev !== current.rev) throw this.conflict(current.rev, current.device)
       } else if (!expected.none && expected.rev !== 0 && expected.rev !== last?.rev) {
         // Someone deleted it, or it was purged. An edit of the last revision there was still brings it back.
         const gone = this.one<{ rev: number }>('SELECT rev FROM notebooks WHERE id = ?', id)
@@ -409,8 +435,10 @@ export class Store {
     hashes.forEach(({ sha256 }) => age.run(sha256))
   }
 
+  /** Takes everything loose along: a page or half a file sent just before a lock is in no list yet. What another iPad was about to name, it sends again. */
   private sweepErased() {
-    this.collect(1)
+    this.collect(this.now() + 1)
+    for (const name of readdirSync(join(this.config.data, 'partial'))) if (!this.uploads.has(name)) rmSync(this.partial(name), { force: true })
     // The log still holds what was erased.
     this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   }
@@ -419,28 +447,30 @@ export class Store {
   remove(id: string, expected: Expected | null, purge: boolean, device: Device): number {
     const rev = this.write(() => {
       const row = this.one<{ rev: number; view: number; backup: number; deleted: number | null }>('SELECT * FROM notebooks WHERE id = ?', id)
-      if (!row) throw notFound('This notebook is not on the server.')
-      if (row.deleted !== null) {
-        // Deleted already: the answer was lost on the way, or it is now to be purged as well.
-        if (!purge || this.history(id).length === 0) return row.rev
-      } else if (expected && (expected.none || expected.rev === 0 || ![row.rev, row.view, row.backup].includes(expected.rev))) {
+      if (row && row.deleted === null && expected && (expected.none || expected.rev === 0 || ![row.rev, row.view, row.backup].includes(expected.rev))) {
         throw this.conflict(row.rev, this.one<{ device: string }>('SELECT device FROM docs WHERE rev = ?', row.rev)?.device ?? '')
       }
-      const rev = this.nextRev(), now = this.now()
-      this.run('UPDATE notebooks SET rev = ?, view = 0, backup = 0, deleted = coalesce(deleted, ?) WHERE id = ?', rev, now, id)
-      this.index(id, [])
+      const isEmpty = this.history(id).length === 0
       if (purge) {
         this.erase(id, false)
         // Its wrong questions and homework are in the library's old revisions, and in the one there is until the next is sent.
+        // The library goes before the notebooks, so that is so even of one that never came.
         this.erase(LIBRARY, true)
         this.run("INSERT OR REPLACE INTO meta VALUES ('purged', '1')")
-      } else {
-        this.run('UPDATE docs SET ended = ? WHERE id = ? AND ended IS NULL', now, id)
       }
+      // Not a throw, which would bring back what was just erased.
+      if (!row) return null
+      // Deleted already, and the answer was lost on the way. One that is now purged as well is news.
+      if (row.deleted !== null && (!purge || isEmpty)) return row.rev
+      const rev = this.nextRev(), now = this.now()
+      this.run('UPDATE notebooks SET rev = ?, view = 0, backup = 0, deleted = coalesce(deleted, ?) WHERE id = ?', rev, now, id)
+      this.index(id, [])
+      this.run('UPDATE docs SET ended = ? WHERE id = ? AND ended IS NULL', now, id)
       this.run('UPDATE devices SET sent = ?, seen = ? WHERE id = ?', now, now, device.id)
       return rev
     })
     if (purge) this.sweepErased()
+    if (rev === null) throw notFound('This notebook is not on the server.')
     this.wake()
     return rev
   }
@@ -563,10 +593,27 @@ export class Store {
     return bad
   }
 
-  /** Forgets that files are here, so that the iPad sends them again with its next change that names them. */
+  /** Forgets that files are here. An iPad sends nothing it knows was sent, so the server takes a new ID to be offered everything again. */
   drop(hashes: string[]) {
-    this.write(() => hashes.forEach(hash => this.run('DELETE FROM blobs WHERE sha256 = ?', hash)))
+    this.write(() => {
+      hashes.forEach(hash => this.run('DELETE FROM blobs WHERE sha256 = ?', hash))
+      this.renew()
+    })
     hashes.forEach(hash => rmSync(this.path(hash), { force: true }))
+  }
+}
+
+/** Makes a rename last through a power cut. Some systems can't do that to a folder, Windows among them. */
+async function syncFolder(path: string) {
+  try {
+    const folder = await open(path, 'r')
+    try {
+      await folder.sync()
+    } finally {
+      await folder.close()
+    }
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'EISDIR', 'EINVAL', 'ENOTSUP', 'EBADF'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
   }
 }
 

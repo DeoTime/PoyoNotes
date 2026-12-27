@@ -35,6 +35,8 @@ export class Copy {
     this.onChange = onChange
     this.notebooks = new Map()
     this.meta = { ...EMPTY }
+    /** What changed since it was last saved here: a notebook by its ID, or null for one that went. An update cut short leaves some for the next to save. */
+    this.unsaved = new Map()
     this.online = true
     /** Whether the first answer has come, so that "no notebooks" isn't said too early. */
     this.isRead = false
@@ -59,18 +61,29 @@ export class Copy {
     }
   }
 
-  async write(changed, removed) {
-    if (!this.database) return
+  /** Saves what isn't saved yet, together with how far it goes. What didn't fit is tried again the next time. */
+  async write() {
+    if (!this.database) return this.unsaved.clear()
+    const saving = [...this.unsaved]
     const transaction = this.database.transaction(['notebooks', 'meta'], 'readwrite')
-    for (const notebook of changed) transaction.objectStore('notebooks').put(notebook)
-    for (const id of removed) transaction.objectStore('notebooks').delete(id)
+    for (const [id, notebook] of saving) {
+      if (notebook) transaction.objectStore('notebooks').put(notebook)
+      else transaction.objectStore('notebooks').delete(id)
+    }
     transaction.objectStore('meta').put(this.meta, 'meta')
-    await new Promise(resolve => { transaction.oncomplete = transaction.onerror = transaction.onabort = resolve })
+    await new Promise(resolve => {
+      transaction.oncomplete = () => {
+        for (const [id, notebook] of saving) if (this.unsaved.get(id) === notebook) this.unsaved.delete(id)
+        resolve()
+      }
+      transaction.onerror = transaction.onabort = resolve
+    })
   }
 
   /** Leaves nothing of the notes on this computer. */
   async erase() {
     this.notebooks.clear()
+    this.unsaved.clear()
     this.meta = { ...EMPTY }
     this.isRead = false
     this.pictures = { have: 0, all: 0, full: false }
@@ -132,7 +145,10 @@ export class Copy {
       const listed = new Set(news.notebooks.map(notebook => notebook.id))
       for (const id of this.notebooks.keys()) if (!listed.has(id)) removed.push(id)
     }
-    removed.forEach(id => this.notebooks.delete(id))
+    for (const id of removed) {
+      this.notebooks.delete(id)
+      this.unsaved.set(id, null)
+    }
 
     if (news.libraryRev !== this.meta.libraryRev) {
       const { body, tag } = news.libraryRev === 0 ? { body: null, tag: 0 } : await ask('GET', '/v1/library')
@@ -140,14 +156,13 @@ export class Copy {
       this.meta.libraryRev = tag
     }
     const wanted = news.notebooks.filter(notebook => !removed.includes(notebook.id) && this.notebooks.get(notebook.id)?.rev !== notebook.viewRev)
-    const changed = []
     const take = async () => {
       for (let next = wanted.shift(); next; next = wanted.shift()) {
         try {
           const { body, tag } = await ask('GET', `/v1/notebooks/${next.id}/view`)
           const notebook = { id: next.id, rev: tag, view: body }
           this.notebooks.set(next.id, notebook)
-          changed.push(notebook)
+          this.unsaved.set(next.id, notebook)
         } catch (error) {
           // Deleted a moment ago, which the next answer will say.
           if (error.status !== 404) throw error
@@ -157,7 +172,7 @@ export class Copy {
     await Promise.all([take(), take(), take(), take()])
     this.meta = { ...this.meta, since: news.rev, server: news.server, device: news.device, ipad: news.ipad }
     this.isRead = true
-    await this.write(changed, removed)
+    await this.write()
     this.onChange(isNews)
   }
 

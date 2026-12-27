@@ -77,9 +77,10 @@ All of these start with `docker compose exec notes node src/admin.ts`:
 | `history <notebook>` | The revisions kept of one, or of `library` |
 | `restore <notebook> [rev]` | Bring back a deleted notebook or an old revision |
 | `space` | What is in use |
-| `check [--drop]` | Check every file against its hash; `--drop` forgets damaged ones, and the iPad sends them again |
+| `check [--drop]` | Check every file against its hash; `--drop` forgets damaged ones, and the iPad sends them again at its next sync. Desktops read their copy again too |
+| `renew` | Run after putting the notes back from a copy, see below |
 
-**What is kept.** A replaced revision and a deleted notebook stay for 30 days. When the space runs out, the oldest replaced revisions go first, never one less than a day old and never a deleted notebook. Erasing a notebook from the server in the app skips the 30 days.
+**What is kept.** A replaced revision and a deleted notebook stay for 30 days. When the space runs out, the oldest replaced revisions go first, never one less than a day old and never a deleted notebook. Locking a notebook in the app skips the 30 days: it is erased at once, with the library's old revisions, which can name its questions, and with files that are in no list yet.
 
 **Encryption.** Notes are not encrypted by the server: whoever has the disk can read them. Use an encrypted disk. Behind the Worker, Cloudflare decrypts the traffic to pass it on.
 
@@ -92,6 +93,17 @@ docker compose start
 ```
 
 `server_notes` is the volume's name when this folder is called `server`; `docker volume ls` lists it. The archive holds the notes and the hashes of the tokens, but no token.
+
+To put it back, on this machine or a new one, empty the volume and unpack the archive into it. Then run `renew`:
+
+```sh
+docker compose stop
+docker run --rm -v server_notes:/data -v "$PWD":/in alpine sh -c 'find /data -mindepth 1 -delete && tar xzf /in/notes-backup.tgz -C /data'
+docker compose start
+docker compose exec notes node src/admin.ts renew
+```
+
+`renew` gives the server a new ID. The iPad then offers everything again and sends what the copy lacks, and desktops read theirs again. Without it a desktop can go on showing pages the server no longer has. A notebook you deleted for good after the copy was made is on the server again, and Restore from Server would bring it back. One you locked since is erased again at the next sync. A device paired since needs a new code.
 
 **Updates.** Pull the new version and run `docker compose up -d --build`. An open viewer takes up its new version by itself.
 
@@ -113,14 +125,14 @@ Version 1, JSON over HTTPS, `Authorization: Bearer <token>`. An error is `{"erro
 
 | Request | |
 | --- | --- |
-| `POST /v1/pair` | A code for a token. `403 bad_code`, `429` |
-| `GET /v1/hello` | The protocol, the server, the size of a chunk, the space left |
+| `POST /v1/pair` | A code for a token. `403 bad_code`, `429` with the seconds to wait in `Retry-After` |
+| `GET /v1/hello` | The protocol, the server, its last revision, the size of a chunk, the space left. A new server ID, or a revision lower than one seen before, means that anything may be missing here |
 | `POST /v1/blobs/missing` | Which files are missing and how much of each has arrived |
 | `PUT /v1/blobs/<sha256>?offset=&size=` | One piece, 4 MiB at most. `409 offset` says where to go on, `422 hash` to start over |
-| `GET /v1/blobs/<sha256>` | A file, whole or a `Range` of it |
-| `PUT /v1/notebooks/<id>/view`, `/backup`, `PUT /v1/library` | Replaces a document. Needs `If-None-Match: *` for the first and `If-Match: "<rev>"` after that. `409 missing_blobs`, `412 conflict` with the newer revision and its device, `428` without either |
+| `GET /v1/blobs/<sha256>` | A file, whole or a `Range` of it. `404` when it isn't here, or is gone from the disk |
+| `PUT /v1/notebooks/<id>/view`, `/backup`, `PUT /v1/library` | Replaces a document. Needs `If-None-Match: *` for the first and `If-Match: "<rev>"` after that. `409 missing_blobs`, `412 conflict` with the newer revision and its device, `428` without either. The same document again, from any device, answers with the revision it already has |
 | `GET` of the same three | The document, with its revision as the `ETag` |
-| `DELETE /v1/notebooks/<id>` | Kept for 30 days. With `?purge=1` erased at once |
+| `DELETE /v1/notebooks/<id>` | Kept for 30 days. Needs `If-Match`. With `?purge=1` erased at once, together with the library's old revisions and every file in no list. That needs no `If-Match`, and is done even when the answer is `404` because the notebook never came |
 | `GET /v1/changes?since=<rev>` | What changed since, deleted notebooks among them |
 
 `401` means the token was revoked or never was, `507` that there is no space, `426` another version of the protocol. The checks on each document are in [src/shape.ts](src/shape.ts). Fields the server doesn't know are kept as they came.

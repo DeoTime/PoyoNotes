@@ -12,6 +12,8 @@ private final class FakeServer: @unchecked Sendable {
         var query: [String: String]
         var body: Data
         var authorization: String?
+        /// Which revision it says it replaces.
+        var precondition: String?
 
         var isUpload: Bool { method == "PUT" && path.hasPrefix("/v1/blobs/") }
         var isPicture: Bool { isUpload && query["offset"] == "0" && body.starts(with: [0x89, 0x50, 0x4E, 0x47]) }
@@ -24,7 +26,8 @@ private final class FakeServer: @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    let id: String
+    /// A new one is what the real server takes after `check --drop` and `renew`.
+    var id: String
     var token = "test-token-0000000000000000"
     var code = "ABCD-2345"
     var chunk = 4 << 20
@@ -34,14 +37,22 @@ private final class FakeServer: @unchecked Sendable {
     var partial: [String: Data] = [:]
     /// By "library", "<id>/view" or "<id>/backup".
     var docs: [String: Doc] = [:]
+    /// The library's replaced versions, which a purge erases.
+    var oldLibraries: [Data] = []
     /// Each notebook taken away, and whether it was erased for good.
     var deleted: [(id: String, purged: Bool)] = []
+    /// Every purge that was asked for, of a notebook that was never here too.
+    var purges: [String] = []
     var asked: [Asked] = []
     /// How many pieces to lose the connection in, how many files to find damaged, and how many to lose before a commit.
     var cuts = 0, spoils = 0, losses = 0
+    /// What a pairing is refused with, and how many seconds the answer says to wait.
+    var refusal: Int?, retryAfter: Int?
     /// Runs before each request is answered.
     var before: @Sendable (URLRequest) async throws -> Void = { _ in }
-    private var rev = 0
+    var rev = 0
+    /// The library that is here names something that was purged, so it isn't kept once the next one comes.
+    private var isLibraryStale = false
 
     init(id: String = "server-1") { self.id = id }
 
@@ -50,8 +61,9 @@ private final class FakeServer: @unchecked Sendable {
     var send: SolveClient.Send {
         { request in
             try await self.before(request)
-            let (status, data) = try self.lock.withLock { try self.reply(to: request) }
-            return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            let ((status, data), wait) = try self.lock.withLock { (try self.reply(to: request), self.retryAfter) }
+            let headers = [429, 503].contains(status) ? wait.map { ["Retry-After": "\($0)"] } : nil
+            return (data, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!)
         }
     }
 
@@ -75,10 +87,12 @@ private final class FakeServer: @unchecked Sendable {
         let query = Dictionary((parts.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 })
         let body = request.httpBody ?? Data(), method = request.httpMethod ?? "GET"
         let authorization = request.value(forHTTPHeaderField: "Authorization")
-        asked.append(Asked(method: method, path: parts.path, query: query, body: body, authorization: authorization))
+        let precondition = request.value(forHTTPHeaderField: "If-Match") ?? request.value(forHTTPHeaderField: "If-None-Match")
+        asked.append(Asked(method: method, path: parts.path, query: query, body: body, authorization: authorization, precondition: precondition))
         let path = parts.path.split(separator: "/").map(String.init)
         let server = ["id": id, "name": "Study"]
         if path == ["v1", "pair"] {
+            if let refusal { return answer(["error": refusal == 429 ? "too_many" : "unreachable"], refusal) }
             guard try JSONValue.parse(body)["code"]?.stringValue == code else { return answer(["error": "bad_code"], 403) }
             return answer(["token": token, "server": server])
         }
@@ -145,7 +159,9 @@ private final class FakeServer: @unchecked Sendable {
     }
 
     private func commit(_ key: String, _ request: URLRequest, _ body: Data) throws -> (Int, Data) {
-        if let doc = docs[key], expected(request) != doc.rev { return conflict(doc.rev, doc.device) }
+        guard asked.last?.precondition != nil else { return answer(["error": "precondition_required"], 428) }
+        let isSame = docs[key]?.body == body
+        if let doc = docs[key], !isSame, expected(request) != doc.rev { return conflict(doc.rev, doc.device) }
         let named = Self.hashes(in: try JSONValue.parse(body))
         if losses > 0, let first = named.first {
             losses -= 1
@@ -153,18 +169,36 @@ private final class FakeServer: @unchecked Sendable {
         }
         let missing = named.filter { blobs[$0] == nil }
         guard missing.isEmpty else { return answer(["error": "missing_blobs", "missing": missing.map { ["sha256": $0, "offset": 0] as [String: Any] }], 409) }
+        // The same again makes no new revision, whoever sends it.
+        if isSame, let doc = docs[key] { return answer(["rev": doc.rev]) }
+        if key == "library" {
+            if isLibraryStale { oldLibraries = [] } else if let old = docs[key] { oldLibraries.append(old.body) }
+            isLibraryStale = false
+        }
         rev += 1
         docs[key] = Doc(rev: rev, body: body, device: writer)
         return answer(["rev": rev])
     }
 
     private func remove(_ id: String, _ request: URLRequest, purging: Bool) -> (Int, Data) {
+        let hasExpected = asked.last?.precondition != nil
+        guard purging || hasExpected else { return answer(["error": "precondition_required"], 428) }
         let own = [docs["\(id)/view"], docs["\(id)/backup"]].compactMap { $0 }
-        guard let last = own.max(by: { $0.rev < $1.rev }) else { return answer(["error": "not_found"], 404) }
-        guard own.contains(where: { $0.rev == expected(request) }) else { return conflict(last.rev, last.device) }
-        rev += 1
+        let last = own.max { $0.rev < $1.rev }
+        if let last, hasExpected, !own.contains(where: { $0.rev == expected(request) }) { return conflict(last.rev, last.device) }
         docs["\(id)/view"] = nil
         docs["\(id)/backup"] = nil
+        if purging {
+            purges.append(id)
+            oldLibraries = []
+            isLibraryStale = true
+            // Whatever is in no list goes along, half files too.
+            let named = Set(docs.values.flatMap { doc in (try? JSONValue.parse(doc.body)).map(Self.hashes) ?? [] })
+            blobs = blobs.filter { named.contains($0.key) }
+            partial = [:]
+        }
+        guard last != nil else { return deleted.contains { $0.id == id } ? answer(["rev": rev]) : answer(["error": "not_found"], 404) }
+        rev += 1
         deleted.append((id, purging))
         return answer(["rev": rev])
     }
@@ -524,6 +558,46 @@ final class ServerSyncTests: XCTestCase {
         XCTAssertEqual(report.locked, 1)
         XCTAssertEqual(server.asked.filter(\.isUpload).count, 1, "not one piece more")
         XCTAssertFalse(server.has(notebook.id))
+        XCTAssertEqual(server.purges, [notebook.id.uuidString.lowercased()], "the piece that had gone is in no list there")
+        XCTAssertNil(server.asked.last { $0.method == "DELETE" }?.precondition)
+        XCTAssertEqual(server.partial.count + server.blobs.count, 0)
+    }
+
+    /// A flashcard made from a wrong question, with a clipping.
+    private func addWrongQuestion(to id: UUID, latex: String) throws {
+        try write("""
+        {"version": 1, "cards": [{"id": "\(UUID().uuidString)", "createdAt": "2026-12-20T10:00:00Z", "due": "2026-12-27", "front": {"text": "", "image": "clip.png"},
+          "back": {"text": "an answer"}, "wrong": {"latex": "\(latex)"}}]}
+        """, to: CardFiles.file(in: root.package(id)))
+        try write("clip of \(latex)", to: CardFiles.imageURL("clip.png", in: root.package(id)))
+    }
+
+    func testALockBeforeItsTurnErasesWhatTheLibrarySaidOfIt() async throws {
+        let notebook = try await makeNotebook("Private diary"), clip = ServerBlob(of: Data("clip of secret".utf8)).sha256
+        try addWrongQuestion(to: notebook.id, latex: "secret")
+        let locked = Shared(false)
+        // The library goes first, and the lock comes as it arrives.
+        server.before = { request in if request.httpMethod == "PUT", request.url?.path().hasSuffix("/library") == true { locked.value = true } }
+        let isLocked: @Sendable (UUID) async -> Bool = { _ in locked.value }
+        var report = try await pass(isLocked: isLocked)
+        XCTAssertEqual(report.sent, [])
+        XCTAssertEqual(report.purged, [notebook.id])
+        XCTAssertEqual(server.purges, [notebook.id.uuidString.lowercased()])
+
+        report = try await pass(isLocked: isLocked)
+        XCTAssertEqual(server.purges.count, 1, "once is enough")
+        XCTAssertEqual(try server.doc("library")["mistakes"], .array([]))
+        XCTAssertEqual(server.oldLibraries, [], "the version that names it isn't kept")
+        XCTAssertNil(ServerState.read(root)[notebook.id])
+
+        // Unlocked, its question goes with the library again, and it is locked again before its turn.
+        locked.value = false
+        report = try await pass(isLocked: isLocked)
+        XCTAssertEqual(report.purged, [notebook.id])
+        XCTAssertEqual(server.purges.count, 2)
+        try await pass(isLocked: isLocked)
+        XCTAssertEqual(server.oldLibraries, [])
+        XCTAssertFalse(FakeServer.hashes(in: try server.doc("library")).contains(clip))
     }
 
     // MARK: Deleting
@@ -585,6 +659,61 @@ final class ServerSyncTests: XCTestCase {
         XCTAssertEqual(report.sent, [kept.id])
         XCTAssertEqual(report.held, [])
         XCTAssertEqual(other.deleted.count, 0, "what was sent to the last server says nothing about this one")
+    }
+
+    // MARK: A server that has lost something
+
+    func testAServerPutBackFromACopyIsSentWhatItLacks() async throws {
+        let first = try await makeNotebook("Mechanics"), second = try await makeNotebook("Waves")
+        try await pass()
+        // The copy was made in the middle of the first pass, when only the library had gone.
+        server.docs = server.docs.filter { $0.key == "library" }
+        server.rev = try XCTUnwrap(server.docs["library"]).rev
+        server.blobs = [:]
+        var report = try await pass()
+        XCTAssertEqual(Set(report.sent), [first.id, second.id])
+        XCTAssertTrue(server.has(first.id) && server.has(second.id))
+
+        let copy = (docs: server.docs, blobs: server.blobs, rev: server.rev)
+        try await edit(first.id, title: "Optics", strokes: 3)
+        try await pass()
+        (server.docs, server.blobs, server.rev) = copy
+        XCTAssertEqual(try server.view(first.id)["title"], .string("Mechanics"))
+        report = try await pass()
+        XCTAssertEqual(try server.view(first.id)["title"], .string("Optics"))
+        XCTAssertEqual(report.conflicts, [:], "what is there came from this device")
+        server.asked = []
+        try await pass()
+        XCTAssertEqual(server.asked.map(\.path), ["/v1/hello"], "and that is all of it")
+    }
+
+    func testAFileTheServerDroppedIsSentAgain() async throws {
+        let notebook = try await makeNotebook("Mechanics")
+        try await pass()
+        let known = server.rev
+        let ink = try XCTUnwrap(server.backup(notebook.id)["files"]?.objectValue?.first { $0.key.hasPrefix("ink/") }?.value["sha256"]?.stringValue)
+        server.blobs[ink] = nil
+        server.id = "server-1-renewed"
+        server.asked = []
+        let report = try await pass()
+        XCTAssertEqual(report.sent, [notebook.id])
+        XCTAssertNotNil(server.blobs[ink])
+        XCTAssertEqual(server.asked.filter(\.isUpload).count, 1, "and nothing the server still has")
+        XCTAssertEqual(server.rev, known, "the same again is no new revision")
+    }
+
+    func testANotebookLockedSinceIsErasedFromAServerPutBack() async throws {
+        let sent = try await makeNotebook("Private diary"), named = try await makeNotebook("Another"), never = try await makeNotebook("Never sent")
+        try addWrongQuestion(to: named.id, latex: "secret")
+        try await pass(isLocked: { $0 == never.id })
+        // It has the pages of one, and of the other only what the library says.
+        server.docs = server.docs.filter { !$0.key.hasPrefix(named.id.uuidString.lowercased()) }
+        server.id = "server-1-renewed"
+        let report = try await pass(isLocked: { _ in true })
+        XCTAssertEqual(Set(report.purged), [sent.id, named.id])
+        XCTAssertFalse(server.purges.contains(never.id.uuidString.lowercased()), "the server never hears of this one")
+        XCTAssertEqual(try server.doc("library")["mistakes"], .array([]))
+        XCTAssertEqual(server.oldLibraries, [])
     }
 
     // MARK: Changes in the middle of it, and other devices
@@ -656,6 +785,59 @@ final class ServerSyncTests: XCTestCase {
         let report = try await pass()
         XCTAssertEqual(report.conflicts, [:])
         XCTAssertEqual(report.sent, [notebook.id])
+    }
+
+    func testAnotherDeviceThatOnlySentItBackIsNoConflict() async throws {
+        let notebook = try await makeNotebook("Mechanics"), id = notebook.id.uuidString.lowercased()
+        try await pass()
+        // Restored from the server, it sends the same pages, though it reads the words and draws the pages a little differently.
+        let other = ServerDevice(id: "other", name: "Other iPad")
+        var view = try XCTUnwrap(server.view(notebook.id).objectValue), backup = try XCTUnwrap(server.backup(notebook.id).objectValue)
+        var files = try XCTUnwrap(backup["files"]?.objectValue)
+        view["title"] = .string("Mechanics, read elsewhere")
+        let manifest = try XCTUnwrap(files["manifest.json"])
+        files["text/\(notebook.pages[1].id.uuidString).txt"] = manifest
+        backup["files"] = .object(files)
+        try server.write(.object(view), to: "\(id)/view", by: other)
+        try server.write(.object(backup), to: "\(id)/backup", by: other)
+
+        try await edit(notebook.id, title: "Waves", strokes: 2)
+        var report = try await pass()
+        XCTAssertEqual(report.conflicts, [:])
+        XCTAssertEqual(report.sent, [notebook.id])
+        XCTAssertEqual(try server.view(notebook.id)["title"], .string("Waves"))
+
+        // Once it writes in it, it is one.
+        backup["modifiedAt"] = .string("2027-01-01T00:00:00.000Z")
+        try server.write(.object(backup), to: "\(id)/backup", by: other)
+        try await edit(notebook.id, strokes: 3)
+        report = try await pass()
+        XCTAssertEqual(report.conflicts, [notebook.id: "Other iPad"])
+    }
+
+    func testAFolderThatMovesTakesItsNotebooksToTheOtherCourse() async throws {
+        let notebook = try await makeNotebook("Limits"), calculus = UUID(), physics = UUID(), unit = UUID()
+        func file(_ parent: UUID?) throws {
+            var folders = [FolderEntry(id: calculus, name: "Calculus", clothRaw: "moss", createdAt: .now, sortIndex: 0),
+                           FolderEntry(id: physics, name: "Physics", clothRaw: "moss", createdAt: .now, sortIndex: 1)]
+            folders.append(FolderEntry(id: unit, name: "Unit 1", clothRaw: "moss", createdAt: .now, sortIndex: 2, parentID: parent))
+            try FolderFile(folders: folders).write(root)
+        }
+        try file(calculus)
+        try await change(notebook.id) { $0.folderID = unit }
+        try await pass()
+        XCTAssertEqual(try server.view(notebook.id)["courseID"], .id(calculus))
+        for (parent, course) in [(physics, physics), (nil, unit)] as [(UUID?, UUID)] {
+            try file(parent)
+            server.asked = []
+            let report = try await pass()
+            XCTAssertEqual(report.sent, [notebook.id])
+            XCTAssertEqual(try server.view(notebook.id)["courseID"], .id(course))
+            XCTAssertEqual(server.asked.filter(\.isPicture).count, 0)
+            XCTAssertFalse(server.asked.contains { $0.method == "PUT" && $0.path.hasSuffix("/backup") }, "only what a computer reads has changed")
+        }
+        let last = try await pass()
+        XCTAssertEqual(last.sent, [])
     }
 
     func testTheLibraryOfAnotherDeviceIsAskedAbout() async throws {
@@ -762,6 +944,26 @@ final class ServerSyncTests: XCTestCase {
         }
     }
 
+    func testARestoreStoppedOnceTheFilesAreHereMakesNoBackup() async throws {
+        _ = try await makeNotebook("Mechanics")
+        try await pass()
+        let copies = try await ServerRestore.copies(from: server.client), client = server.client, empty = temporaryRoot(self)
+        let task = Task {
+            try await ServerRestore.backup(of: copies, from: client, root: empty) { step in
+                if step.done == step.total { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        do {
+            let made = try await task.value
+            ExportFolder.discard([made])
+            XCTFail("it was stopped")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        let archive = try await ServerRestore.backup(of: copies, from: client, root: empty)
+        ExportFolder.discard([archive])
+    }
+
     // MARK: The center
 
     private func makeCenter(_ kept: Shared<Data?>) throws -> ServerCenter {
@@ -819,6 +1021,79 @@ final class ServerSyncTests: XCTestCase {
         await center.sendNow()
         XCTAssertFalse(center.needsPairing)
         XCTAssertEqual(try server.view(notebook.id)["title"], .string("Waves"))
+    }
+
+    func testTooManyCodesSayHowLongToWait() async throws {
+        let center = try makeCenter(Shared<Data?>(nil))
+        for (status, wait, expected) in [(429, 590, .tooManyCodes(minutes: 10)), (429, 5, .tooManyCodes(minutes: 1)), (429, nil, .tooBusy),
+                                         // The Worker's own answer when the server is down. No code was tried.
+                                         (503, 30, .tooBusy)] as [(Int, Int?, ServerError)] {
+            server.refusal = status
+            server.retryAfter = wait
+            let error = await failure { try await center.pair("notes.example.com", code: "ABCD-2345") }
+            XCTAssertEqual(error, expected)
+        }
+        XCTAssertNil(center.pairing)
+    }
+
+    func testLeavingTheAppWaitsForThePassUnderWay() async throws {
+        _ = try await makeNotebook("Mechanics")
+        let center = try makeCenter(Shared<Data?>(nil))
+        try await center.pair("notes.example.com", code: server.code)
+        server.before = { _ in throw URLError(.notConnectedToInternet) }
+        await center.sendNow()
+        XCTAssertNotNil(center.lastError)
+
+        // Asked for while a failure is waited out, with everything here saved.
+        let isLetThrough = Shared(false)
+        server.before = { _ in while !isLetThrough.value { try await Task.sleep(for: .milliseconds(5)) } }
+        let asked = Task { await center.sendNow() }
+        while !center.isSending { await Task.yield() }
+        XCTAssertTrue(center.hasWaiting)
+        let leaving = Task {
+            await center.sendNow(asked: false)
+            return center.isSending
+        }
+        for _ in 0..<20 { await Task.yield() }
+        isLetThrough.value = true
+        let isStillSending = await leaving.value
+        XCTAssertFalse(isStillSending)
+        await asked.value
+        XCTAssertNil(center.lastError)
+        center.disconnect()
+        XCTAssertFalse(center.hasWaiting)
+    }
+
+    func testARestoreStoppedBeforeItsFirstFileAddsNothing() async throws {
+        _ = try await makeNotebook("Mechanics")
+        let center = try makeCenter(Shared<Data?>(nil)), wasAdded = Shared(false)
+        center.takeBackup = { _ in
+            wasAdded.value = true
+            throw ServerError.damaged
+        }
+        try await center.pair("notes.example.com", code: server.code)
+        await center.sendNow()
+        let copies = try await center.look()
+        server.asked = []
+        // Cancel comes while the restore waits for a pass to end.
+        server.before = { _ in
+            while await center.restoring == nil { await Task.yield() }
+            await center.stopRestoring()
+        }
+        let sending = Task { await center.sendNow() }
+        while !center.isSending { await Task.yield() }
+        do {
+            _ = try await center.restore(copies)
+            XCTFail("it was stopped")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        await sending.value
+        XCTAssertFalse(wasAdded.value)
+        XCTAssertNil(center.restoring)
+        XCTAssertFalse(server.asked.contains { $0.method == "GET" && $0.path.hasPrefix("/v1/blobs/") })
+        server.before = { _ in }
+        center.disconnect()
     }
 
     func testAFailureWaitsLongerEachTime() {
