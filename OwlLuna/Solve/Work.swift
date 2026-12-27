@@ -49,7 +49,8 @@ enum WorkInk {
     }
 }
 
-/// Takes circled working to a verdict on every line, checked on this device, and to an explanation of the first mistake when it is asked for.
+/// Takes circled working to a verdict on every line, checked on this device or by OpenAI where that can't be done, and to an explanation of
+/// the first mistake when it is asked for.
 @MainActor
 @Observable
 final class WorkModel {
@@ -84,6 +85,8 @@ final class WorkModel {
     private var explained: (texts: [WorkText], checks: [LineCheck], reply: WorkExplanation)?
     @ObservationIgnored private let ink: [PKDrawing]
     @ObservationIgnored private var checking: Task<Void, Never>?
+    /// OpenAI is asked by itself once for each reading. After a line is changed it takes a tap, or every correction would cost something.
+    @ObservationIgnored private var asksItself = false
 
     /// `ink` is one drawing for each page. Marks go on the last of them.
     init(ink: [PKDrawing], client: @escaping @MainActor () -> SolveClient? = { SolveKey.shared.value.map { SolveClient(key: $0) } }) {
@@ -110,6 +113,7 @@ final class WorkModel {
             return lines
         } done: { [weak self] lines in
             self?.lines = lines
+            self?.asksItself = true
             self?.check()
         }
     }
@@ -141,7 +145,31 @@ final class WorkModel {
             guard !Task.isCancelled, let self, self.texts == asked else { return }
             for (index, check) in checks.enumerated() { self.lines[index].check = check }
             self.isChecking = false
+            if self.asksItself, self.isUnsettled { self.explain() }
+            self.asksItself = false
         }
+    }
+
+    // MARK: What this device can't check
+
+    /// Whether a line that this device couldn't check may hold the first mistake. A question by itself on the first line can't.
+    var isUnsettled: Bool {
+        for (index, check) in checks.enumerated() {
+            if check.status == .wrong { return false }
+            if check.status == .unchecked, index > 0 || lines[index].text.latex.contains("=") { return true }
+        }
+        return false
+    }
+
+    /// What OpenAI made of a line that this device couldn't check.
+    enum Opinion { case fine, wrong, afterMistake }
+
+    func opinion(of index: Int) -> Opinion? {
+        guard isExplained, let reply = explained?.reply, checks.indices.contains(index), checks[index].status == .unchecked else { return nil }
+        // An answer about a line that this device proved right, or that isn't there, says nothing about the others.
+        guard reply.line == 0 || reply.line - 1 == mistake?.line else { return nil }
+        guard let mistake, index >= mistake.line else { return .fine }
+        return index == mistake.line ? .wrong : .afterMistake
     }
 
     // MARK: The mistake

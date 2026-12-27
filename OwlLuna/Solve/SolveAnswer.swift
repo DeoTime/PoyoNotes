@@ -135,18 +135,21 @@ struct SolveAnswer: Codable, Equatable, Sendable {
     }
 }
 
-/// What the checker on this device made of an answer.
+/// What the checker on this device made of an answer, or OpenAI where this device can't check it.
 struct SolveCheck: Decodable, Equatable, Sendable {
     enum Status: String, Decodable, Sendable { case checked, unchecked, mismatch }
+    private enum CodingKeys: String, CodingKey { case status, reason }
     var status: Status
     var reason: String
+    /// Whether OpenAI says so. It can be wrong about it, unlike this device.
+    var isOpenAI = false
 
     static let failed = SolveCheck(status: .unchecked, reason: "")
 
     /// The line under the answer on the page.
     var label: String {
         switch status {
-        case .checked: String(localized: "✓ Checked")
+        case .checked: isOpenAI ? String(localized: "✓ Checked by OpenAI") : String(localized: "✓ Checked")
         case .unchecked: String(localized: "Not checked")
         case .mismatch: String(localized: "✗ Didn't check out")
         }
@@ -205,7 +208,7 @@ struct SolvedProblem: Equatable, Sendable {
     /// Nil when there are no units in it.
     var units: UnitCheck?
 
-    /// Whether this device showed the answer to be wrong, by its value or by its units.
+    /// Whether the answer was found to be wrong, by its value or by its units.
     var isDisproved: Bool { check.status == .mismatch || units?.status == .wrong }
 
     /// The line under the answer on the page.

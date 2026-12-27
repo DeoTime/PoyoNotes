@@ -182,6 +182,74 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(unchecked.with(UnitCheck(status: .ok, reason: "")), unchecked)
     }
 
+    // MARK: What this device can't check
+
+    private let integral = #"{"answer":{"kind":"expression","solutions":[],"latex":"x^{2}+C"},"steps":[],"hints":[]}"#
+
+    private func solveIntegral(_ replies: String...) async throws -> (model: SolveModel, openAI: FakeOpenAI) {
+        let openAI = replies.isEmpty ? FakeOpenAI(integral) : FakeOpenAI(integral, replies[0])
+        let model = SolveModel(ink: [], client: { openAI.client })
+        model.problem = "\\int 2x\\,dx"
+        model.solve()
+        await waitUntil { model.phase != .solving }
+        XCTAssertEqual(model.phase, .solved, "the answer doesn't wait for its check")
+        await waitUntil { !model.isChecking }
+        return (model, openAI)
+    }
+
+    func testOpenAIChecksAnAnswerThisDeviceCannot() async throws {
+        let (right, openAI) = try await solveIntegral(#"{"verdict":"right","reason":"Its derivative is what was integrated."}"#)
+        XCTAssertEqual(right.solved?.check, SolveCheck(status: .checked, reason: "Its derivative is what was integrated.", isOpenAI: true))
+        XCTAssertNotEqual(right.solved?.label, SolveCheck(status: .checked, reason: "").label, "the page says who checked it")
+        XCTAssertEqual(openAI.sent.count, 2)
+        XCTAssertTrue(openAI.sent.last?.contains("x^{2}+C") == true)
+
+        let (wrong, _) = try await solveIntegral(#"{"verdict":"wrong","reason":"Its derivative is something else."}"#)
+        XCTAssertEqual(wrong.solved?.isDisproved, true)
+
+        let (unsure, _) = try await solveIntegral(#"{"verdict":"unsure","reason":"It can be read in two ways."}"#)
+        XCTAssertEqual(unsure.solved?.check.status, .unchecked)
+        XCTAssertEqual(unsure.solved?.check.reason, "It can be read in two ways.")
+    }
+
+    func testAnAnswerIsKeptWhenItsCheckFails() async throws {
+        let (model, _) = try await solveIntegral()
+        XCTAssertEqual(model.phase, .solved)
+        XCTAssertEqual(model.solved?.check, SolveCheck(status: .unchecked, reason: SolveError.server(502).message))
+    }
+
+    /// Working on two lines that this device can't read, and what OpenAI says about it.
+    private func checkIntegral(_ reply: String) async -> (model: WorkModel, openAI: FakeOpenAI) {
+        let ink = PKDrawing(strokes: [stroke(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 200, y: 110)), stroke(from: CGPoint(x: 100, y: 200), to: CGPoint(x: 200, y: 210))])
+        let openAI = FakeOpenAI(#"""
+        {"status":"math","lines":[{"latex":"\\int 2x\\,dx","words":"","picture":1,"left":0,"top":0,"right":1000,"bottom":450},
+         {"latex":"=x^{2}+C","words":"","picture":1,"left":0,"top":550,"right":1000,"bottom":1000}]}
+        """#, reply)
+        let model = WorkModel(ink: [ink], client: { openAI.client })
+        model.read()
+        await waitUntil { model.isExplained }
+        return (model, openAI)
+    }
+
+    func testOpenAIIsAskedAboutLinesThisDeviceCannotCheck() async {
+        let (fine, openAI) = await checkIntegral(#"{"line":0,"why":"","fixed":""}"#)
+        XCTAssertEqual(fine.checks.map(\.status), [.unchecked, .unchecked])
+        XCTAssertEqual([0, 1].map { fine.opinion(of: $0) }, [.fine, .fine])
+        XCTAssertNil(fine.mistake)
+        fine.edit(fine.lines[1].id, "=x^{2}+D")
+        XCTAssertNil(fine.opinion(of: 1), "it was about another line")
+        await waitUntil { fine.isChecked }
+        XCTAssertTrue(fine.isUnsettled)
+        XCTAssertEqual(openAI.sent.count, 2, "a correction isn't paid for until it is asked about")
+
+        let (wrong, _) = await checkIntegral(#"{"line":2,"why":"Its derivative is something else.","fixed":"=x^{2}+C"}"#)
+        XCTAssertEqual([0, 1].map { wrong.opinion(of: $0) }, [.fine, .wrong])
+        XCTAssertEqual(wrong.mistake?.isCertain, false)
+
+        let (odd, _) = await checkIntegral(#"{"line":9,"why":"","fixed":""}"#)
+        XCTAssertEqual([0, 1].map { odd.opinion(of: $0) }, [nil, nil])
+    }
+
     // MARK: Which line
 
     func testTheFirstWrongLineIsThisDevicesUnlessAnEarlierOneIsDoubted() {

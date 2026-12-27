@@ -1,7 +1,8 @@
 import PencilKit
 import SwiftUI
 
-/// Reads circled maths, lets the reading be put right, solves it with OpenAI, and says what this device's own check made of it.
+/// Reads circled maths, lets the reading be put right, solves it with OpenAI, and says what this device's own check made of it, or OpenAI's
+/// where this device can't check it.
 struct SolveSheet: View {
     /// The part of the page is sent as a picture, because it is printed and has no ink to send.
     private let isPicture: Bool
@@ -145,7 +146,7 @@ struct SolveSheet: View {
                 VStack(alignment: .leading, spacing: Space.x4) {
                     SolveFormula(latex: solved.problem, size: 18)
                     ForEach(Array(solved.answer.formulas.enumerated()), id: \.offset) { SolveFormula(latex: $0.element, size: 28) }
-                    SolveVerdict(check: solved.check)
+                    SolveVerdict(check: solved.check, isChecking: model.isChecking)
                     if let units = solved.units { UnitVerdict(check: units) }
                     if let keep {
                         Button { keep(solved); dismiss() } label: { Label("Wrong Question", systemImage: "book.closed") }
@@ -254,7 +255,7 @@ private struct SolveHints: View {
                     }
                     if solved.isDisproved {
                         VerdictRow(symbol: "xmark.octagon.fill", color: .tomato, title: "These hints may be wrong",
-                                   reason: String(localized: "The answer they lead to didn't check out on this device."))
+                                   reason: String(localized: "The answer they lead to didn't check out."))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -302,11 +303,19 @@ struct VerdictRow: View {
 /// What the check made of an answer.
 struct SolveVerdict: View {
     let check: SolveCheck
+    /// OpenAI is still looking at it.
+    var isChecking = false
 
     var body: some View {
-        VerdictRow(symbol: symbol, color: check.status == .mismatch ? .tomato : check.status == .checked ? .accentColor : .textSecondary,
-                   title: title, reason: check.reason)
-            .accessibilityIdentifier("solve.verdict")
+        Group {
+            if isChecking {
+                VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking with OpenAI…")
+            } else {
+                VerdictRow(symbol: symbol, color: check.status == .mismatch ? .tomato : check.status == .checked ? .accentColor : .textSecondary,
+                           title: title, reason: check.reason)
+            }
+        }
+        .accessibilityIdentifier("solve.verdict")
     }
 
     private var symbol: String {
@@ -319,9 +328,9 @@ struct SolveVerdict: View {
 
     private var title: LocalizedStringKey {
         switch check.status {
-        case .checked: "Checked on this device"
+        case .checked: check.isOpenAI ? "Checked by OpenAI" : "Checked on this device"
         case .unchecked: "Couldn't check this one"
-        case .mismatch: "This answer is probably wrong"
+        case .mismatch: check.isOpenAI ? "OpenAI checked again and thinks this is wrong" : "This answer is probably wrong"
         }
     }
 }
@@ -409,7 +418,7 @@ struct SolveSettingsSection: View {
     @State private var isReplacing = false
 
     var body: some View {
-        SettingsSection("Solve", note: "Circle maths with the lasso to solve it, check your work, graph it, turn it into a formula or read a table. The ink you circled, or a picture of that part of the page where it is printed, is sent to OpenAI with your own key. While Math Pen is on, everything you write with a pen is sent too, each time you pause. Each of these costs a little, and nothing is sent otherwise. The key stays in this device's Keychain. Use a separate key with a monthly spending limit, set on OpenAI's website.") {
+        SettingsSection("Solve", note: "Circle maths with the lasso to solve it, check your work, graph it, turn it into a formula or read a table. The ink you circled, or a picture of that part of the page where it is printed, is sent to OpenAI with your own key. While Math Pen is on, everything you write with a pen is sent too, each time you pause. An answer or working that this device can't check itself is sent once more, to be checked. Each of these costs a little, and nothing is sent otherwise. The key stays in this device's Keychain. Use a separate key with a monthly spending limit, set on OpenAI's website.") {
             if key.value != nil, !isReplacing {
                 HStack(spacing: Space.x3) {
                     VStack(alignment: .leading, spacing: Space.x1) {

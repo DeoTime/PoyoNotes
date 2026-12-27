@@ -10,8 +10,11 @@ final class SolveModel {
     enum Phase: Equatable { case needsKey, reading, confirming, solving, solved, failed }
 
     private(set) var phase = Phase.needsKey {
-        // The screen going dark would cut the answer off, though it would still be paid for.
-        didSet { IdleTimer.shared.hold(phase == .reading || phase == .solving, by: self) }
+        didSet { stayAwake() }
+    }
+    /// OpenAI is looking at an answer that this device can't check. The answer is on show meanwhile.
+    private(set) var isChecking = false {
+        didSet { stayAwake() }
     }
     private(set) var failure: SolveError?
     /// The last answer. It is kept while its problem is looked at again, so that going back to it costs nothing.
@@ -26,6 +29,7 @@ final class SolveModel {
     @ObservationIgnored private let picture: Data?
     @ObservationIgnored private let client: @MainActor () -> SolveClient?
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var checking: Task<Void, Never>?
     /// What to do again after it failed.
     @ObservationIgnored private var last = Phase.reading
     @ObservationIgnored private var hinting = false
@@ -74,7 +78,36 @@ final class SolveModel {
             model.solved = SolvedProblem(problem: asked, answer: found.answer, steps: found.steps, check: check, hints: hints, units: units)
             model.hintsShown = hinting ? min(hints.count, 1) : nil
             model.phase = .solved
+            model.checkWithOpenAI(client)
         }
+    }
+
+    /// Asks OpenAI, apart from how it was solved, about an answer that this device can't check, such as an integral.
+    private func checkWithOpenAI(_ client: SolveClient) {
+        guard let asked = solved, asked.check.status == .unchecked, asked.units?.status != .wrong else { return }
+        isChecking = true
+        checking = UIApplication.shared.withBackgroundTime("Check") { [weak self] in
+            let check: SolveCheck
+            do {
+                check = try await client.check(asked.problem, asked.answer)
+            } catch {
+                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                check = SolveCheck(status: .unchecked, reason: (error as? SolveError ?? .badReply).message)
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.isChecking = false
+            self.solved?.check = check
+        }
+    }
+
+    /// The screen going dark would cut the answer off, though it would still be paid for.
+    private func stayAwake() {
+        IdleTimer.shared.hold(phase == .reading || phase == .solving || isChecking, by: self)
+    }
+
+    private func stopChecking() {
+        checking?.cancel()
+        isChecking = false
     }
 
     func nextHint() {
@@ -95,11 +128,13 @@ final class SolveModel {
 
     func cancel() {
         task?.cancel()
+        stopChecking()
         if phase == .reading || phase == .solving { phase = canSolve ? .confirming : .needsKey }
     }
 
     private func run(_ phase: Phase, _ work: @escaping @MainActor (SolveModel) async throws -> Void) {
         task?.cancel()
+        stopChecking()
         last = phase
         failure = nil
         self.phase = phase

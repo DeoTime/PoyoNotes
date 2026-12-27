@@ -1,7 +1,8 @@
 import PencilKit
 import SwiftUI
 
-/// Reads circled working, checks every line of it on this device, and explains the first mistake with OpenAI when that is asked for.
+/// Reads circled working and checks every line of it on this device, or with OpenAI where that can't be done. OpenAI explains the first
+/// mistake when that is asked for.
 struct WorkSheet: View {
     let circled: CircledInk
     let page: CircledPage
@@ -54,14 +55,12 @@ private struct WorkLines: View {
             if model.lines.isEmpty {
                 if model.reading.phase == .idle { Text("There are no lines left to check.").foregroundStyle(Color.textSecondary) }
             } else {
-                WorkSummary(checks: model.checks, isChecking: model.isChecking)
-                if let mistake = model.mistake, model.isExplained { WorkMistake(mistake: mistake) } else if model.isExplained {
-                    Text("OpenAI found no mistake either.").foregroundStyle(Color.textSecondary)
-                }
+                WorkSummary(model: model)
+                if let mistake = model.mistake, model.isExplained { WorkMistake(mistake: mistake) }
                 ForEach(Array(model.lines.enumerated()), id: \.element.id) { line in
                     WorkRow(model: model, line: line.element, number: line.offset + 1)
                 }
-                Text("Line 1 is taken as you wrote it, so compare it with the question. If a line was read wrongly, fix it here: checking again costs nothing.")
+                Text("Line 1 is taken as you wrote it, so compare it with the question. If a line was read wrongly, fix it here. OpenAI is only asked again when you tap the button.")
                     .font(.footnote).foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -71,16 +70,23 @@ private struct WorkLines: View {
 }
 
 private struct WorkSummary: View {
-    let checks: [LineCheck]
-    let isChecking: Bool
+    let model: WorkModel
 
     var body: some View {
+        let checks = model.checks, unchecked = checks.indices.filter { checks[$0].status == .unchecked }
         Group {
-            if isChecking {
+            if model.isChecking {
                 VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking…")
             } else if let wrong = checks.firstIndex(where: { $0.status == .wrong }) {
                 VerdictRow(symbol: "xmark.octagon.fill", color: .tomato, title: "Line \(wrong + 1) doesn't follow")
-            } else if checks.contains(where: { $0.status == .unchecked }) {
+            } else if !unchecked.isEmpty, model.explaining.phase == .working {
+                VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking with OpenAI…")
+            } else if let doubted = unchecked.first(where: { model.opinion(of: $0) == .wrong }) {
+                VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Line \(doubted + 1) may be wrong")
+            } else if !unchecked.isEmpty, unchecked.allSatisfy({ model.opinion(of: $0) == .fine }) {
+                VerdictRow(symbol: "checkmark.seal.fill", color: .accentColor, title: "No mistake found",
+                           reason: String(localized: "OpenAI checked what this device couldn't."))
+            } else if model.isUnsettled || (!unchecked.isEmpty && checks.count > 1) {
                 VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "No mistake found",
                            reason: String(localized: "Some lines couldn't be checked, so one of them may still be wrong."))
             } else if checks.count < 2 {
@@ -165,20 +171,33 @@ private struct WorkRow: View {
                 .owlLunaField(focused: editing) { editing = true }
                 .accessibilityLabel(Text("Line \(number) in LaTeX"))
                 .accessibilityIdentifier("work.line.\(number)")
-            if let check = line.check { verdict(check) }
+            if let check = line.check { verdict(check, opinion: model.opinion(of: number - 1)) }
         }
         .padding(Space.x3)
         .plate(in: RoundedRectangle.plate, fill: .board)
         .accessibilityElement(children: .contain)
     }
 
-    private func verdict(_ check: LineCheck) -> some View {
+    private func verdict(_ check: LineCheck, opinion: WorkModel.Opinion?) -> some View {
         VStack(alignment: .leading, spacing: Space.x1) {
             switch check.status {
             case .start: VerdictRow(symbol: "flag", color: .textSecondary, title: "Taken as written")
             case .follows: VerdictRow(symbol: "checkmark.circle.fill", color: .accentColor, title: "Follows", reason: check.reason)
             case .wrong: VerdictRow(symbol: "xmark.octagon.fill", color: .tomato, title: "Doesn't follow", reason: check.reason)
-            case .unchecked: VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Not checked", reason: check.reason)
+            case .unchecked:
+                switch opinion {
+                case .fine: VerdictRow(symbol: "checkmark.circle", color: .accentColor, title: "OpenAI found no mistake")
+                case .wrong: VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "OpenAI thinks this is wrong")
+                case .afterMistake: VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Not checked", reason: String(localized: "There may be a mistake above it."))
+                case nil:
+                    if model.explaining.phase == .working {
+                        VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking with OpenAI…")
+                    } else if number == 1, !line.text.latex.contains("=") {
+                        VerdictRow(symbol: "flag", color: .textSecondary, title: "Taken as written")
+                    } else {
+                        VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Not checked", reason: check.reason)
+                    }
+                }
             }
             // The line before is what anyone would expect.
             if let from = check.from, from != number - 2, check.status == .wrong || check.status == .follows {
@@ -200,7 +219,7 @@ private struct WorkActions: View {
         VStack(alignment: .leading, spacing: Space.x3) {
             switch model.explaining.phase {
             case .working:
-                ProgressView { Text("Looking for the mistake…").foregroundStyle(Color.ink) }.accessibilityIdentifier("work.explaining")
+                ProgressView { Text(isWrong ? "Looking for the mistake…" : "Checking with OpenAI…").foregroundStyle(Color.ink) }.accessibilityIdentifier("work.explaining")
             case .failed, .needsKey:
                 Text(model.explaining.failure?.message ?? String(localized: "Add your OpenAI key in Settings first."))
                     .font(.footnote).foregroundStyle(Color.tomato)
@@ -234,6 +253,6 @@ private struct WorkActions: View {
 
     /// Only when there is something this device couldn't settle, since asking costs money.
     private var canExplain: Bool {
-        model.isChecked && !model.isExplained && model.explaining.phase != .working && (isWrong || model.checks.dropFirst().contains { $0.status == .unchecked })
+        model.isChecked && !model.isExplained && model.explaining.phase != .working && (isWrong || model.isUnsettled)
     }
 }
