@@ -517,8 +517,8 @@ private struct Colophon: View {
             }
             .accessibilityElement(children: .combine)
             (Device.isMac
-                ? Text("OwlLuna is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your Mac, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, and what you write while Math Pen is on, is sent to OpenAI.")
-                : Text("OwlLuna is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your iPad, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, and what you write while Math Pen is on, is sent to OpenAI."))
+                ? Text("OwlLuna is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your Mac, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, homework you have checked, and what you write while Math Pen is on, is sent to OpenAI.")
+                : Text("OwlLuna is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your iPad, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, homework you have checked, and what you write while Math Pen is on, is sent to OpenAI."))
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)

@@ -14,6 +14,8 @@ struct Homework: Sendable, Hashable, Identifiable {
     var createdAt: Date
     /// When anything about it last changed, which settles homework changed on two devices.
     var changedAt: Date?
+    /// The mistakes that were found in it. Nil until it has been checked.
+    var check: HomeworkCheck?
     var extra: [String: JSONValue] = [:]
     var undecoded: [String: UndecodedField] = [:]
 
@@ -79,6 +81,10 @@ struct HomeworkFile: Sendable, Hashable {
             }
             item.doneAt = reader.optionalDate("doneAt")
             item.changedAt = reader.optionalDate("changedAt")
+            if let raw = object["check"], raw != .null {
+                item.check = HomeworkCheck(json: raw)
+                if item.check == nil { reader.keepUndecoded("check", raw: raw, fallback: .null) } else { _ = reader.take("check") }
+            }
             item.extra = reader.remaining
             item.undecoded = reader.undecoded
             homework.append(item)
@@ -97,6 +103,7 @@ struct HomeworkFile: Sendable, Hashable {
             writer.set("page", item.pageID.map { .string($0.uuidString) } ?? .null)
             writer.set("createdAt", ManifestCodec.encodeDate(item.createdAt))
             writer.set("changedAt", item.changedAt.map(ManifestCodec.encodeDate) ?? .null)
+            if let check = item.check?.json { writer.set("check", check) }
             return .object(writer.values)
         }
         var object = extra

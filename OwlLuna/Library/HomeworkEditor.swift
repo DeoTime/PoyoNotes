@@ -73,6 +73,8 @@ struct HomeworkEditor: View {
     private func save() {
         guard !title.isEmpty else { return }
         item.title = title
+        // It may have been checked in another window meanwhile.
+        if let check = store.check(of: item.id) { item.check = check }
         store.putHomework(item)
         dismiss()
     }

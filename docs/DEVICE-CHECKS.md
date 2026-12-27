@@ -358,6 +358,15 @@ It has only been tested with replies made up by the tests. It needs an OpenAI ke
 4. Check a few lines written in another language with a spelling mistake. The mistake is still there in the reading, and is named.
 5. Tap Mark on Page: a question mark stands by each line named, and one note says why. One Undo takes them away.
 
+## Check Homework
+
+It has only been tested with replies made up by the tests. It needs an OpenAI key with a low spending limit.
+
+1. Import a PDF worksheet, answer some of it with a few mistakes, add it as homework from its title menu, then choose Check Homework there. Only the pages you wrote on are counted.
+2. Stop it half way: what was found so far stays, and Check the Rest goes on from there.
+3. Change a mistake's kind, mark one as not a mistake, and add one to Wrong Questions: its picture shows the question with your answer.
+4. Open the course's page and Mistake Analysis: the bars add up to the mistakes that count, and Open Its Page goes to the right page.
+
 ## Handwriting to Text
 
 So far it has only read a test's block letters. Turn on tray › Customise Tools › Shortcuts in the Tray › Handwriting to Text, and tap the shortcut.

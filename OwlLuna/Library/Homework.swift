@@ -139,6 +139,7 @@ struct CourseSection: View {
                 buttons
             }
             CourseWrongQuestions(courseID: folder.id)
+            CourseMistakes(folder: folder, tree: tree)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .keepsDayCurrent($today, scenePhase: scenePhase)

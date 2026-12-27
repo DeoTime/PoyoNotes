@@ -179,6 +179,7 @@ fileprivate struct EditorContent: View {
     @State private var showingBoardGuide = false
     @State private var tagging: TagTarget?
     @State private var homeworkDraft: HomeworkDraft?
+    @State private var checkingHomework: Homework?
     @AppStorage(SettingsKey.whiteboardTipSeen) private var boardTipSeen = false
     @AppStorage(SettingsKey.leftHanded) private var leftHanded = false
     @AppStorage(SettingsKey.secondScreen) private var secondScreen = SecondScreen.mirror
@@ -645,6 +646,13 @@ fileprivate struct EditorContent: View {
                 .presentationBackground(Color.surface)
         }
         .homeworkEditor($homeworkDraft)
+        .sheet(item: $checkingHomework) { item in
+            HomeworkCheckSheet(session: session, item: item) { showPage($0, of: document.id) }
+                .presentationCornerRadius(Radius.sheet)
+                .appModels()
+                .presentationDetents([.large])
+                .presentationBackground(Color.surface)
+        }
         .sheet(item: $session.graphDraft) { draft in
             AnyView(GraphSheet(draft.graph, ratio: draft.ratio) { session.saveGraph($0, from: draft) })
                 .presentationCornerRadius(Radius.sheet)
@@ -870,7 +878,7 @@ fileprivate struct EditorContent: View {
         showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || importingPDF || showingPhotoPicker || renaming || goToPage || paperMode != nil
             || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || noteBusy || editingNotes != nil
             || readingInk != nil || circled != nil || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil
-            || (pane != .secondary && window?.pickingTab == true) || tagging != nil || homeworkDraft != nil || session.graphDraft != nil
+            || (pane != .secondary && window?.pickingTab == true) || tagging != nil || homeworkDraft != nil || checkingHomework != nil || session.graphDraft != nil
             || wrongDraft != nil || showingWrongBook || showingFormulas || editingFormula != nil || needsMathKey
     }
 
@@ -1082,6 +1090,10 @@ fileprivate struct EditorContent: View {
                 MoveToShelfMenu(current: document.manifest.library.folderID, move: moveToShelf)
                 Button(action: addToHomework) { Label("Add to Homework…", systemImage: "checklist") }
                     .accessibilityIdentifier("editor.addToHomework")
+                if store.homework.contains(where: { $0.notebookID == document.id }) {
+                    Button(action: checkHomework) { Label("Check Homework…", systemImage: "text.magnifyingglass") }
+                        .accessibilityIdentifier("editor.checkHomework")
+                }
             }
             if let window, pane != .secondary {
                 MenuBreak()
@@ -2052,6 +2064,11 @@ extension EditorContent {
     private func addToHomework() {
         homeworkDraft = HomeworkDraft(item: Homework(title: "", courseID: document.manifest.library.folderID, notebookID: document.id,
                                                      pageID: session.shownPage?.id))
+    }
+
+    /// Looks for the mistakes in the homework that the page on show belongs to.
+    private func checkHomework() {
+        checkingHomework = HomeworkPages.item(on: session.shownPage?.id, of: document.id, in: store.homework, pages: document.pages.map(\.id))
     }
 
     private func moveToShelf(_ folder: FolderRecord?) {
