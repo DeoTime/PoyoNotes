@@ -154,6 +154,8 @@ final class PageItemView: UIView {
         case .graph(let graph):
             accessibilityLabel = graph.spoken
             accessibilityValue = graph.spokenPoints
+        case .circuit(let circuit):
+            accessibilityLabel = circuit.spoken
         case .unknown:
             isAccessibilityElement = false
         }
@@ -203,6 +205,8 @@ final class PageItemView: UIView {
             let scale = rect.width / max(item.size.width, 1)
             ctx.scaleBy(x: scale, y: scale)
             GraphArt.draw(graph, in: ctx, rect: CGRect(origin: .zero, size: item.size), onDark: onDark)
+        case .circuit(let circuit):
+            CircuitArt.draw(circuit, in: ctx, rect: rect, onDark: onDark)
         case .image, .unknown:
             break
         }

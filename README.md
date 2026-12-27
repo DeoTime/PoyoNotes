@@ -41,7 +41,7 @@ To try new versions before they come out, join the [TestFlight beta](https://tes
 - Hide an answer under study tape, make flashcards from it, and review them with spaced repetition.
 - Record alongside a notebook, then replay it with your ink appearing as it was written.
 - Search handwriting, typed text, PDFs, scans and transcripts.
-- Whiteboards with no edges, fourteen paper templates in nine colours, and typed text boxes with LaTeX formulas.
+- Whiteboards with no edges, nineteen paper templates in nine colours, and typed text boxes with LaTeX formulas.
 - iCloud sync between your devices, a backup of the whole library to one file, and export as PDF, images, SVG, text or Markdown.
 
 <p>
@@ -67,6 +67,8 @@ The whole list, area by area:
 - Handwriting to text, read on the device: convert a selection, or have writing set as type as you go. Translate it with Apple's translator.
 - Math Pen: what you write with a pen is read by OpenAI when you pause and set as a formula in its place, and what you add to it is read with it. It is off until you turn it on, a line over the page says so while it is on, and it turns itself off after 10 minutes without writing. Or circle ink you have written and choose Turn into Formula. One Undo gives the ink back.
 - Formula sheet: pin a formula or an answer, and it is on hand in every notebook of the same course (its top-level folder), under Add and Study.
+- Graphs: type or circle a function and move its letters with sliders. Zeros, turning points and intersections are marked, inequalities are shaded, and a curve can have its derivative, a tangent line and the area under it.
+- Science, under Add: a periodic table to tap formulas together on, with their molar mass; a check that a reaction balances; missing sides and angles of a triangle, and sums of vectors, with the working; and circuit diagrams built from parts that snap to a grid. All of it is worked out on the device.
 - Equation search: `x^2`, `x^{2}`, `x²` and "x squared" all find the same formulas, in text boxes and in ink that Solve or Math Pen has read.
 - A zoom window for writing small and neat.
 - Whiteboards: a page with no edges, for diagrams and brainstorming.
@@ -90,7 +92,7 @@ The whole list, area by area:
 <details>
 <summary><b>Notebooks and paper</b>: paper templates, page sizes, the page navigator, bookmarks and links</summary>
 
-- Fourteen paper templates (ruled, grid, dotted, Cornell, planners, music staff, storyboard and more), nine paper colours, and Letter, A4, A5 and widescreen pages.
+- Nineteen paper templates (ruled, grid, dotted, Cornell, planners, music staff, storyboard, axes, polar, logarithmic, hexagonal and more), nine paper colours, and Letter, A4, A5 and widescreen pages.
 - Your own paper from a PDF page or a picture.
 - New notebook starters and Quick Note (⇧⌘N).
 - A page navigator for jumping, reordering, inserting, duplicating and deleting pages, one at a time or several selected together.
@@ -167,7 +169,7 @@ OwlLuna has no accounts and no analytics. Handwriting, speech and printed text a
 
 On a device that has never synced, iCloud sync copies nothing until you allow it in Settings › iCloud. With it on, your library goes to the app's private container in your own iCloud. The writing history (`Library/activity.json`) is never synced, though your backups include it; Settings › Writing History turns it off or clears it.
 
-This fork sends what you write to OpenAI in three cases, with the key you typed in Settings › Solve. When you circle ink with the lasso and choose Solve, Check My Work or one of the Maths tools (graphs, tables, formulas), that ink is sent as a picture (or, for a printed question, and for work in another subject on a page with print, that part of the page and any writing on it), and what was read in it may be sent again to be worked on. When you tap Check Homework, every page of that homework you have written on is sent as a picture, with the printed text of its other pages and the topics of that course’s mistakes so far. And while Math Pen is on, whatever you write with a pen is sent as a picture each time you pause, without asking; it is off until you turn it on, and turns itself off after 10 minutes without writing. No other ink is sent, and requests ask OpenAI not to store them. The key is kept in the device's Keychain. Answers are checked on the device by the code in `math/`: after changing it, run `node --test` and `node build.ts` there.
+This fork sends what you write to OpenAI in three cases, with the key you typed in Settings › Solve. When you circle ink with the lasso and choose Solve, Check My Work or one of the Maths tools (reactions, graphs, tables, formulas), that ink is sent as a picture (or, for a printed question, and for work in another subject on a page with print, that part of the page and any writing on it), and what was read in it may be sent again to be worked on. When you tap Check Homework, every page of that homework you have written on is sent as a picture, with the printed text of its other pages and the topics of that course’s mistakes so far. And while Math Pen is on, whatever you write with a pen is sent as a picture each time you pause, without asking; it is off until you turn it on, and turns itself off after 10 minutes without writing. No other ink is sent, and requests ask OpenAI not to store them. The key is kept in the device's Keychain. Answers are checked on the device by the code in `math/`: after changing it, run `node --test` and `node build.ts` there.
 
 It can also keep a copy of your notebooks on a server you run yourself, whose code is in `server/`. Nothing is sent until you connect one in Settings › Server. It then gets a picture and the recognised words of every page, transcripts, flashcards, courses, homework, wrong questions and the notebooks' files, which whoever runs the server can read; the sound of recordings goes only with Include Recordings on. Locked notebooks are never sent, and locking one erases its copy there. A PDF you send from a computer connected to the server comes in as a notebook. The connection has to be HTTPS, and the key to it stays in the device's Keychain.
 
@@ -216,6 +218,9 @@ OwlLuna/
 ├── Models/       Manifest types, pages, covers, paper, tools
 ├── Storage/      Notebook packages, manifest codec, SwiftData library index
 ├── Canvas/       Page stack (one PencilKit canvas per visible page), page items, rendering
+├── Graph/        Graphs: working out, drawing and editing them
+├── Science/      The periodic table, reactions, triangles and vectors
+├── Circuit/      Circuit diagrams
 ├── Editor/       NotebookDocument (model, undo, autosave), editor chrome, navigator, recorder
 ├── Library/      Library views, covers, new-notebook sheet, library store
 ├── Study/        Flashcards, review and the study guide

@@ -31,8 +31,18 @@ test('every function answers in JSON, whatever it is given', () => {
   assert.equal(run('checkUnits', '5\\mathrm{m}+3\\mathrm{s}').status, 'wrong')
   assert.equal(run('checkUnits', 'x=5').status, 'none')
   assert.deepEqual(run('graphMath', 'y=ax^2+c'), { latex: 'y=ax^{2}+c', x: 'x', letters: ['a', 'c'], code: '$a x 2 ^ * $c +' })
-  assert.match(run('graphMath', 'y>x').reason, /draw/)
-  for (const name of ['checkMath', 'checkLines', 'checkUnits', 'graphMath']) {
+  assert.equal(run('graphMath', 'y>x').side, '>')
+  assert.match(run('graphMath', 'sinh(x)').reason, /draw/)
+  assert.equal(run('deriveMath', 'y=x^2').latex, "y'=2x")
+  assert.equal(run('chemMath', 'H2+O2->H2O').status, 'unbalanced')
+  assert.equal(run('elementTable').length, 118)
+  assert.equal(run('triangleMath', '{"a":"3","b":"4","C":"90"}', false).triangles[0].c, 5)
+  assert.equal(run('vectorMath', '[{"first":"3","second":"4"}]', false).sum.size, 5)
+  for (const bad of ['', 'null', '{}', '3', '[null]', '{"a":{}}']) {
+    assert.notEqual(run('triangleMath', bad, false).status, 'solved')
+    assert.notEqual(run('vectorMath', bad, false).status, 'solved')
+  }
+  for (const name of ['checkMath', 'checkLines', 'checkUnits', 'graphMath', 'deriveMath', 'chemMath', 'elementTable', 'triangleMath', 'vectorMath']) {
     assert.equal(typeof runInContext(`${name}()`, context), 'string')
     assert.equal(typeof runInContext(`this.${name}`, context), 'function')
   }

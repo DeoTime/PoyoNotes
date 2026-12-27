@@ -124,6 +124,11 @@ final class EditorSession {
     }
     /// The graph open in its sheet, a new one or one on a page.
     var graphDraft: GraphDraft?
+    /// The circuit open in its sheet, a new one or one on a page.
+    var circuitDraft: CircuitDraft?
+    /// The science sheet that is open.
+    var scienceTool: ScienceTool?
+    var showsToolSheet: Bool { graphDraft != nil || circuitDraft != nil || scienceTool != nil }
     /// What is kept of the selected picture while it is being cropped. The canvas owns it; it's mirrored here for the chrome.
     var crop: CGRect?
     /// The whiteboard that is open on its own, if one is. The canvas owns it; it's mirrored here for the chrome.
@@ -585,7 +590,7 @@ final class EditorSession {
     }
 
     /// Where a new item's middle goes on a page: where it was dropped, or the middle of what's showing of it.
-    private func spot(onPage index: Int, at point: CGPoint? = nil) -> CGPoint {
+    func spot(onPage index: Int, at point: CGPoint? = nil) -> CGPoint {
         let page = document.pages[index]
         // A whiteboard is opened first, so the new thing lands in the part of it that is looked at.
         if page.isBoard { go(to: index, animated: false) }

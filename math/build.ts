@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 
-const FILES = ['latex', 'poly', 'number', 'check', 'lines', 'units', 'graph']
+const FILES = ['latex', 'poly', 'number', 'check', 'lines', 'units', 'derive', 'graph', 'elements', 'chem', 'triangle']
 // A .js file would be handed to the compiler by Xcode; a .txt is copied into the app.
 export const OUTPUT = new URL('../OwlLuna/Resources/MathCheck.txt', import.meta.url)
 
@@ -21,7 +21,7 @@ export function bundle(): string {
   })
   return `// Made by math/build.ts from math/src. Don't edit it here.
 "use strict";
-var { checkMath, checkLines, checkUnits, graphMath } = (() => {
+var { checkMath, checkLines, checkUnits, graphMath, deriveMath, chemMath, elementTable, triangleMath, vectorMath } = (() => {
 ${parts.join('\n')}
 const reply = (work, otherwise) => { try { return JSON.stringify(work()) } catch { return JSON.stringify(otherwise) } }
 const parsed = text => { try { return JSON.parse(text) } catch { return null } }
@@ -34,6 +34,16 @@ return {
   },
   checkUnits: latex => reply(() => _units.checkUnits(String(latex)), { status: 'unread', reason: '' }),
   graphMath: source => reply(() => _graph.graph(String(source)), { reason: 'It can’t be drawn.' }),
+  deriveMath: (source, axis) => reply(() => _graph.derivative(String(source), axis ? String(axis) : undefined), { reason: 'Its derivative can’t be found.' }),
+  chemMath: source => reply(() => _chem.chemistry(String(source)), { status: 'unread', reason: 'It can’t be read.', latex: '', balanced: null, substances: [], counts: [] }),
+  elementTable: () => reply(() => _elements.ELEMENTS, []),
+  triangleMath: (given, radians) => reply(() => _triangle.solveTriangle(parsed(given) ?? {}, Boolean(radians)),
+    { status: 'unread', reason: 'It can’t be worked out.', field: null, triangles: [], steps: [] }),
+  vectorMath: (given, radians) => {
+    const all = parsed(given)
+    return reply(() => _triangle.addVectors(Array.isArray(all) ? all : [], Boolean(radians)),
+      { status: 'unread', reason: 'It can’t be worked out.', at: null, vectors: [], sum: null, dot: null, between: null, steps: [] })
+  },
 }
 })();
 `

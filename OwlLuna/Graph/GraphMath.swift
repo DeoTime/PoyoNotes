@@ -154,6 +154,13 @@ struct GraphPoints: Sendable, Hashable {
     var turns: [GraphPoint] { all.filter(\.isTurn) }
 }
 
+/// Where a tangent touches its curve, and how steep it is.
+struct GraphTangent: Sendable, Hashable {
+    var x: Double
+    var y: Double
+    var slope: Double
+}
+
 /// Curves worked out for drawing. The points are measured from the curve and not proved, so they are never called checked.
 enum GraphMath {
     static let mostPoints = 60
@@ -254,6 +261,80 @@ enum GraphMath {
             }
         }
         return GraphPoints(all: tidied(f, roots: roots, turns: turns, in: window))
+    }
+
+    /// Where two curves meet, from left to right.
+    static func crossings(_ one: Graph.Function, _ other: Graph.Function, letters: [Graph.Letter], in window: Graph.Window) -> [GraphPoint] {
+        guard let f = GraphProgram(one.code, letters: letters), let apart = GraphProgram("\(one.code) \(other.code) -", letters: letters) else { return [] }
+        let up = GraphNumber.places(for: window.height), flat = window.height * 1e-9, gaps = runs(apart, in: window)
+        // One curve written in two ways is apart only by rounding, and meets itself nowhere in particular.
+        let isSame = gaps.allSatisfy { run in run.allSatisfy { point in abs(point.y) <= max(flat, abs(f(point.x)) * 1e-12) } }
+        if isSame { return [] }
+        return points(apart, runs: gaps, in: window).roots.compactMap { root in
+            let height = f(root.x), y = GraphNumber.rounded(height, to: up + 2), isExact = root.isExact && abs(y - height) <= flat
+            guard height.isFinite, window.contains(x: root.x, y: height) else { return nil }
+            return GraphPoint(x: root.x, y: isExact ? y : GraphNumber.about(height, to: up), isExact: isExact)
+        }
+    }
+
+    /// The line that touches the curve at `x`, or nil at a corner, a break and where it is upright. Measured from the curve, like its points.
+    static func tangent(_ f: GraphProgram, at x: Double, in window: Graph.Window) -> GraphTangent? {
+        let y = f(x), reach = max(1, abs(x)), wide = max(min(window.width * 1e-4, reach * 1e-3), reach * 1e-5), close = wide / 8
+        func slopes(_ step: Double) -> (before: Double, after: Double) { ((y - f(x - step)) / step, (f(x + step) - y) / step) }
+        let far = slopes(wide), near = slopes(close)
+        guard [y, far.before, far.after, near.before, near.after].allSatisfy(\.isFinite) else { return nil }
+        let first = (far.before + far.after) / 2, second = (near.before + near.after) / 2
+        // What is left of the error falls with the square of the step.
+        let slope = second + (second - first) / 63, least = max(window.height / window.width, abs(slope)) * 1e-3
+        // Closer in, a smooth curve's two sides agree better and a corner's don't.
+        let bend = abs(near.after - near.before)
+        if bend <= least || bend < abs(far.after - far.before) / 2, abs(second - first) <= max(least, abs(second) / 5) { return GraphTangent(x: x, y: y, slope: slope) }
+        // One such as x^{4/3} settles more slowly, so each side is followed to where it is going.
+        guard let left = settled(far.before, near.before, slopes(close / 8).before), let right = settled(far.after, near.after, slopes(close / 8).after) else { return nil }
+        let middle = (left + right) / 2
+        return abs(left - right) <= max(window.height / window.width, abs(middle)) * 1e-3 ? GraphTangent(x: x, y: y, slope: middle) : nil
+    }
+
+    /// What three slopes, each measured eight times closer in than the last, are going towards. Nil when they aren't settling.
+    private static func settled(_ a: Double, _ b: Double, _ c: Double) -> Double? {
+        guard c.isFinite else { return nil }
+        if a == b { return c }
+        let ratio = (c - b) / (b - a)
+        return ratio >= 0 && ratio <= 0.75 ? c + (c - b) * ratio / (1 - ratio) : nil
+    }
+
+    /// The area between the curve and the axis, less where it is below. Nil where the curve has no value or runs off without end.
+    static func area(_ f: GraphProgram, from start: Double, to end: Double) -> Double? {
+        guard start != end else { return 0 }
+        guard start < end else { return area(f, from: end, to: start).map { -$0 } }
+        let pieces = 64, width = (end - start) / Double(pieces)
+        let places = (0...pieces * 2).map { start + width * Double($0) / 2 }, heights = places.map { f($0) }
+        guard heights.allSatisfy(\.isFinite) else { return nil }
+        let sizes = heights.map { abs($0) }, tallest = sizes.max() ?? 0
+        if tallest > 0, let index = sizes.firstIndex(of: tallest) {
+            // A height that is gone right beside it was measured next to a break, and not on a hill.
+            let beside = [f(places[index] - width * 1e-6), f(places[index] + width * 1e-6)]
+            guard beside.contains(where: { abs($0) > tallest / 2 }) else { return nil }
+        }
+        let tolerance = max(1e-12 * (end - start) * tallest, .leastNormalMagnitude)
+        var left = 200_000
+        /// Simpson's rule on a piece, halved until halving changes nothing.
+        func measured(_ a: Double, _ b: Double, _ low: Double, _ middle: Double, _ high: Double, _ whole: Double, _ depth: Int) -> Double? {
+            left -= 1
+            let m = (a + b) / 2, before = f((a + m) / 2), after = f((m + b) / 2)
+            guard left > 0, depth > 0, before.isFinite, after.isFinite else { return nil }
+            let one = (m - a) / 6 * (low + 4 * before + middle), other = (b - m) / 6 * (middle + 4 * after + high), change = one + other - whole
+            if abs(change) <= 15 * tolerance { return one + other + change / 15 }
+            guard let first = measured(a, m, low, before, middle, one, depth - 1), let second = measured(m, b, middle, after, high, other, depth - 1) else { return nil }
+            return first + second
+        }
+        var total = 0.0
+        for index in 0..<pieces {
+            let a = start + width * Double(index), low = heights[index * 2], middle = heights[index * 2 + 1], high = heights[index * 2 + 2]
+            guard let piece = measured(a, a + width, low, middle, high, width / 6 * (low + 4 * middle + high), 44) else { return nil }
+            total += piece
+        }
+        return total
     }
 
     private static func root(of f: GraphProgram, from start: SIMD2<Double>, to end: SIMD2<Double>) -> Double {
@@ -363,6 +444,13 @@ enum GraphNumber {
         let near = rounded(value, to: places)
         guard near == 0, abs(value) > 1e-12 else { return near }
         return rounded(value, to: 1 - Int(log10(abs(value)).rounded(.down)))
+    }
+
+    /// A measured value as it is shown, and whether that is all of it.
+    static func measured(_ value: Double) -> (text: String, isExact: Bool) {
+        let near = rounded(value, to: 4)
+        if abs(near - value) <= 1e-8 * max(1, abs(value)) { return (text(near), true) }
+        return (text(about(value, to: 3)), false)
     }
 
     /// A slider's value, at the nearest of about two hundred stops or more along it.

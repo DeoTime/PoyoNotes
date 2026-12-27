@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { attempt } from '../src/check.ts'
-import { graph } from '../src/graph.ts'
+import { derivative, graph } from '../src/graph.ts'
 import { parseValue } from '../src/latex.ts'
 import { ONE } from '../src/number.ts'
 
@@ -41,7 +41,7 @@ test('what is read becomes a program', () => {
 })
 
 test('what can’t be drawn says why', () => {
-  for (const source of ['x^2+y^2=1', 'y>x', 'y=1/2x', 'g(x)=f(x)+1', 'y=x=2', 'y=xy', '', 'sinh(x)', '(x', 'y=\\frac{1}{0', 'x^', '\\int x', 'abcdhkmnpx', long('x+', 1200)]) {
+  for (const source of ['x^2+y^2=1', 'y>x>1', 'x^2>4', 'x>3', 'f(x)<2', '1<y<2', 'y>xy', 'y>', 'y\\ne x', 'y=x>2', "y'=y", 'y=1/2x', 'g(x)=f(x)+1', 'y=x=2', 'y=xy', '', 'sinh(x)', '(x', 'y=\\frac{1}{0', 'x^', '\\int x', 'abcdhkmnpx', long('x+', 1200)]) {
     const got = graph(source)
     assert.ok('reason' in got && got.reason.length > 5, `${source}: ${JSON.stringify(got)}`)
     assert.doesNotMatch(got.reason, /check/)
@@ -104,4 +104,85 @@ test('the program gives the values the checker works out', () => {
     }
   }
   assert.ok(compared > 3000, `only ${compared}`)
+})
+
+test('an inequality says which side it means', () => {
+  const rows: [string, string, string][] = [
+    ['y>x', '>', 'x'], ['y<2x+1', '<', '2 x * 1 +'], ['y<=x^2', '<=', 'x 2 ^'], ['y≥x', '>=', 'x'], ['y\\leq x', '<=', 'x'], ['y\\geqslant 3', '>=', '3'],
+    ['x>y', '<', 'x'], ['x^2\\le y', '>=', 'x 2 ^'], ['y\\lt ax', '<', '$a x *'],
+  ]
+  for (const [source, side, code] of rows) {
+    const got = drawn(source)
+    assert.deepEqual([got.side, got.code], [side, code], source)
+    assert.deepEqual(drawn(got.latex), got, source)
+  }
+  assert.ok(!('side' in drawn('y=x')))
+})
+
+test('derivatives are written as anyone would', () => {
+  const rows: [string, string][] = [
+    ['y=x^2', "y'=2x"], ['y=ax^2+bx+c', "y'=2ax+b"], ['f(x)=x^3-3x', "f'(x)=3x^{2}-3"], ['h=-4.9t^2+20t', "h'=-9.8t+20"], ['y=5', "y'=0"], ['sin(2x)', "y'=2\\cos(2x)"],
+    ['y=\\frac{1}{x}', "y'=-\\frac{1}{x^{2}}"], ['y=sqrt(x)', "y'=\\frac{1}{2\\sqrt{x}}"], ['y=x^(1/3)', "y'=\\frac{1}{3x^{\\frac{2}{3}}}"], ['y=ln(x)', "y'=\\frac{1}{x}"],
+    ['y=e^(3x)', "y'=3e^{3x}"], ["f'(x)=2x", "f''(x)=2"], ['y=xsin(x)', "y'=\\sin(x)+x\\cos(x)"], ['y=cos(x)', "y'=-\\sin(x)"],
+  ]
+  for (const [source, wanted] of rows) {
+    const got = derivative(source)
+    assert.ok('code' in got, `${source}: ${JSON.stringify(got)}`)
+    assert.equal(got.latex, wanted, source)
+    assert.deepEqual(drawn(got.latex).code, got.code, source)
+  }
+  for (const source of ['x^2=4', 'y>x', '', "f'''(x)=x"]) assert.ok('reason' in derivative(source), source)
+})
+
+test('a derivative keeps to the axis of its function', () => {
+  const chain = (source: string) => {
+    const first = derivative(source)
+    assert.ok('code' in first, source)
+    const second = derivative(first.latex, first.x)
+    assert.ok('code' in second, source)
+    return [first.x, first.code, second.x, second.code]
+  }
+  assert.deepEqual(chain('y=tx'), ['x', '$t', 'x', '0'])
+  assert.deepEqual(chain('y=n^2/2'), ['n', 'x', 'n', '1'])
+})
+
+/** Whole numbers from 0 up to but not including `n`, the same ones every time. */
+function random(seed: number): (n: number) => number {
+  return n => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return Math.floor(((t ^ (t >>> 14)) >>> 0) / 4294967296 * n)
+  }
+}
+
+test('a derivative is the slope of its function', () => {
+  const pick = random(3)
+  const make = (depth: number): string => {
+    if (!depth) return ['x', 'x', 'x', 'a', String(1 + pick(9)), `${pick(4)}.${1 + pick(9)}`, '\\pi', 'v_0'][pick(8)]
+    const a = make(depth - 1), b = make(pick(depth))
+    return [
+      () => `(${a})+(${b})`, () => `(${a})-(${b})`, () => `(${a})\\cdot(${b})`, () => `\\frac{${a}}{${b}}`, () => `(${a})^{${pick(5)}}`, () => `(${a})^{-${1 + pick(3)}}`,
+      () => `\\sqrt{${a}}`, () => `\\sqrt[3]{${a}}`, () => `(${a})^{\\frac{${1 + pick(4)}}{${2 + pick(4)}}}`, () => `-(${a})`, () => `\\left|${a}\\right|`, () => `e^{${a}}`, () => `2^{${b}}`,
+      () => `(${a})^{${b}}`, () => `\\${['sin', 'cos', 'tan', 'sec', 'csc', 'cot', 'arcsin', 'arccos', 'arctan', 'ln'][pick(10)]}(${a})`,
+    ][pick(15)]()
+  }
+  let compared = 0
+  const refused: string[] = []
+  for (let i = 0; i < 6000; i++) {
+    const source = `f(x)=${make(1 + pick(3))}`, whole = graph(source)
+    if (!('code' in whole)) continue
+    const slope = derivative(source)
+    if (!('code' in slope)) { refused.push(`${source}: ${slope.reason}`); continue }
+    const letters = { a: 1.3, v_0: 0.7 }
+    for (const x of [0.37, 1.21, -0.83, 2.9]) {
+      const f = (by: number) => run(whole.code, x + by, letters), h = 1e-4
+      const [near, far] = [(f(h) - f(-h)) / (2 * h), (f(2 * h) - f(-2 * h)) / (4 * h)], got = run(slope.code, x, letters)
+      // Only where the slope can be measured well enough to compare.
+      if (![near, far, got].every(Number.isFinite) || Math.abs(near) > 1e5 || Math.abs(near - far) > 1e-5 * (1 + Math.abs(near)) || Math.abs(f(0)) > 1e5) continue
+      assert.ok(Math.abs(got - near) <= 1e-3 * (1 + Math.abs(near)), `${source} at ${x}: ${slope.latex} gives ${got}, not ${near}`)
+      compared++
+    }
+  }
+  assert.ok(compared > 5000 && refused.length < 60, `${compared} compared, ${refused.length} refused: ${refused.slice(0, 12).join('\n')}`)
 })

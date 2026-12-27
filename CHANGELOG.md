@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Add › Science has a periodic table. Tap an element for its mass, group, electronegativity and electrons, and tap several to build a formula with its molar mass and how much of it each element is.
+- Check Reaction. Circle a reaction with the lasso, or type one under Add › Science, to see whether its atoms and charges balance. The right numbers show when you ask for them.
+- Add › Science › Triangle or Vectors finds the missing sides and angles of a triangle, both triangles when two fit, and adds vectors up. The drawing and the working can go on the page.
+- Circuit diagrams, under Add › Science. Parts snap to a grid, wires join up, and a part dropped on a wire opens it. Tap a circuit on the page to change it.
+- Graphs shade inequalities such as y > x², mark where curves meet, and have a Calculus button for each curve: its derivative, a tangent line to slide along it, and the area under it.
+- Five papers for maths and science: axes, polar, semi-log, log-log and hexagonal for organic chemistry.
 - Scribbling over a formula or typed text with a pen deletes it, as it does ink. One Undo brings everything back.
 - Check Homework goes through every page of a notebook you have added as homework, such as a worksheet from a PDF. OpenAI finds the mistakes and sorts them by kind and topic; each says what went wrong, keeps the right answer folded away, and can be sorted again, struck out or put in the book of wrong questions. It only runs when you tap it.
 - Mistake Analysis on a course’s page adds those up: the kinds and topics that go wrong most, what to work on first, and how it changes from one homework to the next.
