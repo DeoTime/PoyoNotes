@@ -47,7 +47,9 @@ struct ServerLibrary {
         let homework = list?["homework"]?.arrayValue ?? []
         let mistakes = try self.mistakes(root, filed, courses)
         let listed = try self.listed(root, hidden: hidden, homework: list, workspace: workspace)
-        json = .object(["courses": courses.json, "homework": .array(homework.compactMap { item(for: $0, filed, courses) }),
+        var items: [JSONValue] = []
+        for entry in homework { if let item = item(for: entry, filed, courses) { items.append(item) } }
+        json = .object(["courses": courses.json, "homework": .array(items),
                         "mistakes": .array(mistakes), "files": .object(listed)])
     }
 
@@ -75,8 +77,8 @@ struct ServerLibrary {
         if let notebook { sources.insert(notebook) }
         var object: [String: JSONValue] = ["id": .id(id), "title": .string(entry["title"]?.stringValue ?? "")]
         object["courseID"] = courses.course(of: entry["course"]?.uuidValue).map(JSONValue.id) ?? .null
-        object["due"] = entry["due"]?.stringValue.map(JSONValue.string) ?? .null
-        object["doneAt"] = entry["doneAt"]?.stringValue.map(JSONValue.string) ?? .null
+        object["due"] = .day(entry["due"]?.stringValue)
+        object["doneAt"] = .date(entry["doneAt"]?.dateValue)
         object["notebookID"] = notebook.map(JSONValue.id) ?? .null
         object["pageID"] = notebook.flatMap { _ in entry["page"]?.uuidValue }.map(JSONValue.id) ?? .null
         return .object(object)
@@ -99,8 +101,8 @@ struct ServerLibrary {
                 object["latex"] = .string(wrong["latex"]?.stringValue ?? "")
                 object["answer"] = .string(card["back"]?["text"]?.stringValue ?? "")
                 object["reason"] = wrong["reason"]?.stringValue.map(JSONValue.string) ?? .null
-                object["createdAt"] = card["createdAt"]?.stringValue.map(JSONValue.string) ?? .null
-                object["due"] = card["due"]?.stringValue.map(JSONValue.string) ?? .null
+                object["createdAt"] = .date(card["createdAt"]?.dateValue)
+                object["due"] = .day(card["due"]?.stringValue)
                 object["image"] = .null
                 // A name with a folder in it could reach into another notebook.
                 if let name = card["front"]?["image"]?.stringValue, !name.contains("/") {

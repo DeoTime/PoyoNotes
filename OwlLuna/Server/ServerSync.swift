@@ -509,7 +509,7 @@ actor ServerSync {
         if isThisDevice(device) || options.keeping.contains(manifest.id) { return true }
         let id = manifest.id
         guard let theirs = try await found({ try await self.client.document(.backup, of: id) }) else { return true }
-        guard theirs["modifiedAt"] == ManifestCodec.encodeDate(manifest.modifiedAt), let list = theirs["files"]?.objectValue else { return false }
+        guard theirs["modifiedAt"] == JSONValue.date(manifest.modifiedAt), let list = theirs["files"]?.objectValue else { return false }
         // How it is filed and what was read from it can differ between two devices that have the same pages.
         func matters(_ path: String) -> Bool { !path.hasPrefix("manifest") && !path.hasPrefix("text/") && !Self.isSound(path) }
         let there = list.filter { matters($0.key) }.mapValues { ServerBlob(json: $0)?.sha256 }
@@ -578,9 +578,9 @@ actor ServerSync {
         let course = ServerCourses(root).course(of: manifest.library.folderID)
         var object: [String: JSONValue] = [:]
         object["title"] = .string(manifest.title)
-        object["createdAt"] = ManifestCodec.encodeDate(manifest.createdAt)
-        object["modifiedAt"] = ManifestCodec.encodeDate(manifest.modifiedAt)
-        object["deletedAt"] = manifest.library.deletedAt.map(ManifestCodec.encodeDate) ?? .null
+        object["createdAt"] = .date(manifest.createdAt)
+        object["modifiedAt"] = .date(manifest.modifiedAt)
+        object["deletedAt"] = .date(manifest.library.deletedAt)
         object["courseID"] = course.map(JSONValue.id) ?? .null
         object["tags"] = .array(manifest.library.tags.map(JSONValue.string))
         object["pages"] = .array(pages)
@@ -619,7 +619,7 @@ actor ServerSync {
             return .object(["text": .string(side.text), "image": image])
         }
         let json = deck.cards.map { card -> JSONValue in
-            var object: [String: JSONValue] = ["id": .id(card.id), "front": side(card.front), "back": side(card.back), "due": .string(card.due)]
+            var object: [String: JSONValue] = ["id": .id(card.id), "front": side(card.front), "back": side(card.back), "due": .day(card.due)]
             object["pageID"] = card.pageID.map(JSONValue.id) ?? .null
             object["interval"] = .number(Double(card.interval))
             object["ease"] = .number(card.ease)
@@ -636,7 +636,7 @@ actor ServerSync {
         let listed = state[manifest.id]?.files ?? [:]
         var offered: [ServerBlob: URL] = [:]
         for (path, url) in files { if let blob = listed[path]?.blob { offered[blob] = url } }
-        let json = JSONValue.object(["schemaVersion": .number(Double(manifest.schemaVersion)), "modifiedAt": ManifestCodec.encodeDate(manifest.modifiedAt),
+        let json = JSONValue.object(["schemaVersion": .number(Double(manifest.schemaVersion)), "modifiedAt": .date(manifest.modifiedAt),
                                      "files": .object(listed.mapValues(\.blob.json))])
         for _ in 0..<3 {
             try await offer(offered, allowed)
@@ -653,6 +653,18 @@ actor ServerSync {
 extension JSONValue {
     /// An ID as the server writes them.
     static func id(_ id: UUID) -> JSONValue { .string(id.uuidString.lowercased()) }
+
+    /// A day such as 2027-01-08, or null for anything else, over which the server would turn down the whole document.
+    static func day(_ text: String?) -> JSONValue {
+        guard let text, ActivityFile.date(forKey: text, calendar: .current) != nil else { return .null }
+        return .string(text)
+    }
+
+    /// A date as the server takes it. The app's own files leave out the Z, and a browser would then read it as local time.
+    static func date(_ date: Date?) -> JSONValue {
+        guard let date, let text = ManifestCodec.encodeDate(date).stringValue else { return .null }
+        return .string(text.hasSuffix("Z") ? text : text + "Z")
+    }
 }
 
 extension ServerBlob {

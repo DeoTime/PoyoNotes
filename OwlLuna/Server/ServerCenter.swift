@@ -30,7 +30,7 @@ struct ServerVault: Sendable {
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     } remove: {
-        SecItemDelete(ServerVault.item as CFDictionary)
+        _ = SecItemDelete(ServerVault.item as CFDictionary)
     }
 
     private static var item: [String: Any] {
@@ -112,9 +112,9 @@ final class ServerCenter {
         self.defaults = defaults
         self.vault = vault
         self.send = send
+        hold = { NotebookPackage(root: root, id: $0) }
         includesRecordings = defaults.bool(forKey: SettingsKey.serverRecordings)
         lastSent = defaults.object(forKey: SettingsKey.serverLastSent) as? Date
-        hold = { NotebookPackage(root: root, id: $0) }
         // A UI test's library is never sent anywhere.
         if !LaunchOptions.usesTestStorage { pairing = vault.read().flatMap { try? JSONDecoder().decode(Pairing.self, from: $0) } }
     }

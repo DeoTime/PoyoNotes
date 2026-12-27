@@ -329,6 +329,17 @@ struct ServerClient: Sendable {
         }
         var notebooks: [Notebook]
         var libraryRev: Int?
+
+        /// The server writes 0 for what it doesn't have.
+        fileprivate func withoutZeros() -> Changes {
+            var result = self
+            if libraryRev == 0 { result.libraryRev = nil }
+            for index in notebooks.indices {
+                if notebooks[index].viewRev == 0 { result.notebooks[index].viewRev = nil }
+                if notebooks[index].backupRev == 0 { result.notebooks[index].backupRev = nil }
+            }
+            return result
+        }
     }
 
     private func path(_ id: UUID) -> String { "notebooks/\(id.uuidString.lowercased())" }
@@ -354,7 +365,7 @@ struct ServerClient: Sendable {
     }
 
     func changes(since rev: Int = 0) async throws -> Changes {
-        try await ask(request("GET", "changes", ["since": "\(rev)"]))
+        try await ask(request("GET", "changes", ["since": "\(rev)"]), for: Changes.self).withoutZeros()
     }
 
     func document(_ part: Part, of id: UUID) async throws -> JSONValue { try await ask(request("GET", "\(path(id))/\(part.rawValue)")) }
