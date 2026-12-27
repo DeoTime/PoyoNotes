@@ -65,7 +65,7 @@ final class HomeworkCheckTests: XCTestCase {
     private func picture(_ index: Int) -> Data { Data([UInt8(index), 7, 7]) }
 
     private func checker(_ marker: FakeMarker, _ pages: [HomeworkChecker.Page], _ kept: Kept) -> HomeworkChecker {
-        HomeworkChecker(client: { marker.client }, picture: { [self] page in pages.firstIndex(of: page).map(picture) }, save: { check in
+        HomeworkChecker(client: { marker.client }, picture: { [self] page in pages.firstIndex(of: page).map { picture($0) } }, save: { check in
             kept.check = check
             kept.saves += 1
         })
