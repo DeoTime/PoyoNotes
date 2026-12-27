@@ -267,6 +267,10 @@ final class InkLassoOverlay: UIView {
     private var path: [CGPoint] = []
     /// The box round what is caught, as it stands on the pages.
     private(set) var selectionBox: InkBox?
+    /// The part of a page that was circled with no ink in it, in stack points. It has no handles and can't be dragged.
+    var area: CGRect? {
+        didSet { if area != oldValue { redraw() } }
+    }
     private var lifted: [(view: UIImageView, rect: CGRect)] = []
     /// What a drag has done to the lifted ink so far, in stack points.
     private var change = CGAffineTransform.identity
@@ -346,6 +350,9 @@ final class InkLassoOverlay: UIView {
             let line = UIBezierPath()
             for (index, point) in path.enumerated() { index == 0 ? line.move(to: onScreen(point)) : line.addLine(to: onScreen(point)) }
             lasso.path = path.isEmpty ? nil : line.cgPath
+            if path.isEmpty, selectionBox == nil, let area {
+                lasso.path = UIBezierPath(roundedRect: area.scaled(by: scale), cornerRadius: Radius.plate).cgPath
+            }
             lassoUnder.path = lasso.path
             if let layout {
                 let size = layout.outline

@@ -42,11 +42,13 @@ struct DeskCards: View {
         let days = HomeworkDays(today: scenePhase == .active ? DailyJournal.dayKey(for: .now) : today)
         let homework = HomeworkCard.due(in: store.homework, days: days)
         let hasHomework = !homework.isEmpty || showsHomework
+        let mistakes = studies && !WrongFilter.questions(in: flashcards, records: records).isEmpty
         if asRows {
             todaySlot(journal, offersJournal: offersJournal).listRowBackground(Color.surface)
             if let memory { memoryCard(memory).listRowBackground(Color.surface) }
             if studies { studyCard.listRowBackground(Color.surface) }
             if hasHomework { homeworkCard(homework, days: days).listRowBackground(Color.surface) }
+            if mistakes { wrongCard.listRowBackground(Color.surface) }
         } else if journal != nil || offersJournal || memory != nil || studies || hasHomework {
             let sideBySide = sizeClass == .regular && !dynamicTypeSize.isAccessibilitySize && width >= 680
             let layout = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: Space.x4))
@@ -72,6 +74,7 @@ struct DeskCards: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 if hasHomework { homeworkCard(homework, days: days) }
+                if mistakes { wrongCard.fixedSize(horizontal: false, vertical: true).frame(maxWidth: 520, alignment: .leading) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
@@ -83,11 +86,13 @@ struct DeskCards: View {
             .keepsDayCurrent($today, scenePhase: scenePhase)
     }
 
-    private var studyCard: some View {
-        StudyCard(records: records, asRow: asRows) { notebook, page in
-            guard let record = records.first(where: { $0.id == notebook && !$0.isTrashed }) else { return }
-            onOpen(record, page, "cover-\(notebook.uuidString)")
-        }
+    private var studyCard: some View { StudyCard(records: records, asRow: asRows, onOpenPage: openPage) }
+
+    private var wrongCard: some View { WrongBookCard(records: records, asRow: asRows, onOpenPage: openPage) }
+
+    private func openPage(_ notebook: UUID, _ page: UUID) {
+        guard let record = records.first(where: { $0.id == notebook && !$0.isTrashed }) else { return }
+        onOpen(record, page, "cover-\(notebook.uuidString)")
     }
 
     @ViewBuilder

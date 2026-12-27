@@ -46,6 +46,21 @@ enum CardClipping {
         fitted(ink.bounds.insetBy(dx: -18, dy: -18), to: page)
     }
 
+    /// What a wrong question is cut from: the part of the page that was circled and the ink caught there, with a little
+    /// room round them. Nil when nothing was circled.
+    static func region(circled area: CGRect?, ink: CGRect?, on page: NotebookPage) -> CGRect? {
+        let parts = [area, ink].compactMap { $0 }.filter { !$0.isNull && !$0.isEmpty }
+        guard let first = parts.first else { return nil }
+        return fitted(parts.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -12, dy: -12), to: page)
+    }
+
+    /// `region` of the page with everything on it. As much of a whiteboard may be circled as is on the screen, so a large
+    /// piece of one is drawn smaller.
+    static func question(on page: NotebookPage, ink: PKDrawing, assets: URL, region: CGRect) -> UIImage {
+        page.isBoard && page.cut == nil ? picture(of: page, ink: ink, assets: assets, window: region)
+                                        : image(of: page, ink: ink, assets: assets, region: region)
+    }
+
     /// `rect` in whole points, and no more of it than the page has.
     static func fitted(_ rect: CGRect, to page: NotebookPage) -> CGRect {
         let cut = rect.intersection(CGRect(origin: .zero, size: page.size)).integral

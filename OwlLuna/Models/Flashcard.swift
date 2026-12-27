@@ -59,6 +59,21 @@ struct CardClip: Codable, Equatable, Sendable {
     var tapeCenterInClipping: CGPoint { CGPoint(x: tapeCenter.x - region.minX, y: tapeCenter.y - region.minY) }
 }
 
+/// What makes a card a wrong question: its front is the question as it was cut from the page, its back the right answer.
+struct WrongQuestion: Codable, Equatable, Sendable {
+    enum Reason: String, CaseIterable, Identifiable, Sendable {
+        case concept, method, careless, misread, unfinished
+        var id: String { rawValue }
+    }
+
+    /// A `Reason`, kept as it was written so that one a newer build knows survives this one.
+    var reason: String?
+    /// The question, without dollar signs, where Solve has read it.
+    var latex: String?
+    /// The part of the page the question was cut from, in page points.
+    var region: CGRect?
+}
+
 /// How well a card was remembered.
 enum CardGrade: Int, CaseIterable, Sendable {
     case again, good, easy
@@ -85,6 +100,8 @@ struct Flashcard: Codable, Identifiable, Equatable, Sendable {
     var changedAt: Date?
     /// What a tape card's clippings were cut from. Older cards have none, and an older build drops it.
     var clip: CardClip?
+    /// Set on a question that was got wrong. An older build drops it, and the card is then like any other.
+    var wrong: WrongQuestion?
 
     init(front: CardSide, back: CardSide, pageID: UUID? = nil, tapeID: UUID? = nil, now: Date = .now, calendar: Calendar = .current) {
         self.front = front
@@ -111,6 +128,7 @@ struct Flashcard: Codable, Identifiable, Equatable, Sendable {
         lastReviewed = try values.decodeIfPresent(Date.self, forKey: .lastReviewed)
         changedAt = try values.decodeIfPresent(Date.self, forKey: .changedAt)
         clip = (try? values.decodeIfPresent(CardClip.self, forKey: .clip)) ?? nil
+        wrong = (try? values.decodeIfPresent(WrongQuestion.self, forKey: .wrong)) ?? nil
     }
 
     func isDue(on day: String) -> Bool { due <= day }

@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Homework. A course's page lists what is due, soonest first, with the homework of the units inside it. Each piece can have a day it is due and the page it is done on, and a tap on its box ticks it off. What is overdue or due within a week also stands on All Notebooks, and All Homework lists everything. A notebook's title menu has Add to Homework, which links the page on show. Homework is in backups. iCloud sync doesn't carry it.
 - Settings › Server connects a server of your own. It keeps a picture and the words of every page to read on a computer, and a backup of the notebooks to restore from. Locked notebooks are never sent, and recordings only if you turn that on.
+- A book of wrong questions. Draw round a question with the lasso, printed or written, and tap Wrong Question to keep it with the reason it went wrong and the right answer. Look through them by course and by reason, retry them when they come due, and print them as a practice sheet with room to work. Solve can keep its problem there too.
+- Solve reads printed questions. Draw round one on a PDF or a photo with the lasso and tap Solve: that part of the page is sent as a picture.
 - Simplified and Traditional Chinese, in the app, its widgets, Siri phrases and permission messages. The translations have not yet been checked by native speakers.
 - Settings › About has Rate on the App Store, which opens OwlLuna's page there with the review form.
 - After a notebook has been closed on three different days, going back to the library asks once for a rating on the App Store. It asks at most once a version and not again within four months, and iOS shows it at most three times a year.
