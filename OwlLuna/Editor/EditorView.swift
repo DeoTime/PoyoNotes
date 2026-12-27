@@ -666,7 +666,21 @@ fileprivate struct EditorContent: View {
         announce(String(localized: "Pinned to the formula sheet"))
     }
 
-    /// A formula box's own buttons on the bar over it.
+    /// A box with nothing but formulas in it is edited as LaTeX, with the result in sight.
+    @ViewBuilder
+    private func editTextButton(_ box: TextBox) -> some View {
+        if let lines = box.onlyFormulas, let place = session.selection {
+            arrangeButton("Edit Formula", "function") { editingFormula = FormulaToEdit(place: place, lines: lines) }
+                .disabled(session.isEditingText)
+                .accessibilityIdentifier("editor.arrange.formula")
+        } else {
+            arrangeButton("Edit Text", "keyboard") { session.canvas?.editText() }
+                .disabled(session.isEditingText)
+                .accessibilityIdentifier("editor.arrange.edit")
+        }
+    }
+
+    /// A formula box's own button on the bar over it.
     @ViewBuilder
     private func formulaButtons(_ box: TextBox) -> some View {
         let known = Set(document.manifest.formulas.map(\.key))
@@ -1179,15 +1193,7 @@ fileprivate struct EditorContent: View {
         let item = session.selectedItem
         return HStack(spacing: 0) {
             if let box = item?.text {
-                if let lines = box.onlyFormulas, let place = session.selection {
-                    arrangeButton("Edit Formula", "function") { editingFormula = FormulaToEdit(place: place, lines: lines) }
-                        .disabled(session.isEditingText)
-                        .accessibilityIdentifier("editor.arrange.formula")
-                } else {
-                    arrangeButton("Edit Text", "keyboard") { session.canvas?.editText() }
-                        .disabled(session.isEditingText)
-                        .accessibilityIdentifier("editor.arrange.edit")
-                }
+                AnyView(editTextButton(box))
                 AnyView(TextStyleControls(session: session, box: box, roomy: textBarIsRoomy && !box.hasFormulas,
                                           shortcuts: isActivePane && !isPresentingModal))
                 if box.hasFormulas, !isCompact { AnyView(formulaButtons(box)) }
