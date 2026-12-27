@@ -24,6 +24,23 @@ table('units that differ', 'wrong', [
   '5[km]=500[m]', '1[lb]=2.2[kg]', '90[km/h]=324[m/s]',
 ])
 
+table('one amount in two units', 'ok', [
+  '90[min]=1[h]30[min]', '3[h]20[min]=200[min]', '2[h]\\,30[min]=2.5[h]', '5[ft]\\ 6[in]=66[in]', '5[ft]~6[in]=66[in]', '-5[ft]6[in]=-66[in]', '1[h]30[min]20[s]=5420[s]',
+  '\\frac{90[km]}{1[h]30[min]}=60[km/h]', '90[km]/1[h]30[min]=60[km/h]', '60[km/h]\\cdot 1[h]30[min]=90[km]', '60[km/h]1[h]30[min]=90[km]', '3[h]20[min]-1[h]30[min]=1[h]50[min]',
+  '\\frac{1}{2}[h]30[min]=60[min]', '170[cm]=5[ft]7[in]',
+  // A product all the same.
+  'A=3[m]4[m]=12[m]^2', '3[N]2[m]=6[J]',
+])
+table('one amount in two units, got wrong', 'wrong', ['1[h]30[min]=1.3[h]', '1[h]30[min]=30[m]', '1[h]\\cdot 30[min]=90[min]', '1[h]30[min]+2[m]', '90[min]=1[h]50[min]'])
+
+table('conversions that were rounded', 'unread', [
+  '20[min]\\approx 0.3[h]', '20[min]=0.3[h]', '45[min]=0.8[h]', '100[g]\\approx 0.2[lb]', '5[m]=16[ft]', '100[km]=60[mi]', '10[mi]\\approx 20[km]', '1[d]≈9\\times 10^4[s]',
+  '5[km]=5000[m]\\approx 3[mi]', 'A=2[m]50[cm]=1[m]^2',
+])
+table('conversions that are only wrong', 'wrong', [
+  '5[km]\\approx 500[m]', '124[h]\\approx 10[d]', '1[h]=60[s]', '60[s]=1[h]', '1[km]=500[m]', '1[lb]\\approx 2.2[kg]', '2[h]=100[min]', '5[m]≈3[s]', '1[h]30[min]=5400[s]=1.4[h]', '20[min]=0.3[h]=500[s]',
+])
+
 table('units left out, or that can’t be known', 'unread', [
   'v=\\frac{20}{4}=5[m/s]', '5[m]+3=8[m]', '2a=5[m]', '\\sin(5[m])', '2^{3[m]}=8', '4[J/kg·K]', '20^\\circ[C]', '5[apples]', '1/2[m]=50[cm]', '6[J]/2[kg]\\cdot[K]',
   'v_{[N]}=3[N]', '5\\%[m]', '\\int 5[m]',

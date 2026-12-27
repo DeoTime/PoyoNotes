@@ -48,10 +48,10 @@ struct WrongDraft: Identifiable {
         answer = card.back.text
     }
 
-    /// Fills in what Solve found. An answer the check says is wrong is never kept, and one it couldn't check says so.
+    /// Fills in what Solve found. An answer that this device showed to be wrong is never kept, and one it couldn't check says so.
     mutating func take(_ solved: SolvedProblem) {
         latex = solved.problem
-        leftOutAnswer = solved.check.status == .mismatch
+        leftOutAnswer = solved.isDisproved
         guard !leftOutAnswer else { return }
         answer = solved.answer.formulas.map { "$$\($0) $$" }.joined(separator: "\n")
         if solved.check.status == .unchecked { answer += "\n" + solved.check.label }

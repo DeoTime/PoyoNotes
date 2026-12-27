@@ -110,6 +110,23 @@ final class WorkTests: XCTestCase {
         let sum = SolveAnswer(kind: .expression, solutions: [], latex: "5x")
         XCTAssertTrue(sum.isGiven(by: SolveStep(text: "", latex: "2x+3x=5x")))
         XCTAssertFalse(sum.isGiven(by: SolveStep(text: "", latex: "(2+3)x")))
+
+        func root(_ latex: String) -> SolveAnswer { SolveAnswer(kind: .solutions, solutions: [.init(variable: "x", latex: latex)], latex: "") }
+        func value(_ latex: String) -> SolveAnswer { SolveAnswer(kind: .expression, solutions: [], latex: latex) }
+        let none = SolveAnswer(kind: .none, solutions: [], latex: ""), all = SolveAnswer(kind: .allReals, solutions: [], latex: "")
+        let rows: [(SolveAnswer, String, Bool)] = [
+            (root("\\frac{1}{2}"), "So x = 1/2.", true), (root("\\frac{1}{2}"), "This means x is 1/2", true), (root("\\frac{1}{2}"), "x equals \\dfrac{1}{2}", true),
+            (root("\\frac{1}{2}"), "x = 1/20", false), (root("-3"), "x = −3", true), (root("-3"), "x is 3 less than zero", false), (root("2"), "x is 20", false),
+            (root("2+\\sqrt{3}"), "x = 2 + \\sqrt{3}", true), (root("2"), "x is what you want", false),
+            (value("12"), "The answer is 12.", true), (value("12"), "This gives 12", true), (value("12"), "You get: 12", true), (value("12"), "It is 12.5", false),
+            (value("12"), "It is 12x", false), (value("12"), "Multiply by 12.", false), (value("2"), "Divide both sides by 2.", false), (value("2"), "2 is a factor of both.", false),
+            (none, "This has no real solutions.", true), (none, "There are No Real Roots", true), (none, "Look at the discriminant.", false),
+            (all, "It is true for every real number.", true), (all, "Both sides are the same, so it is always true", true), (all, "Expand both sides.", false),
+        ]
+        for (answer, text, isGiven) in rows {
+            XCTAssertEqual(answer.isGiven(by: SolveStep(text: text, latex: "")), isGiven, text)
+        }
+        XCTAssertTrue(none.isGiven(by: SolveStep(text: "", latex: "\\text{No real solutions}")))
     }
 
     // MARK: Units
@@ -126,7 +143,9 @@ final class WorkTests: XCTestCase {
         var solved = SolvedProblem(problem: "x", answer: SolveAnswer(kind: .expression, solutions: [], latex: "20\\mathrm{m}"), steps: [],
                                    check: SolveCheck(status: .checked, reason: ""))
         XCTAssertEqual(solved.label, solved.check.label)
+        XCTAssertFalse(solved.isDisproved)
         solved.units = UnitCheck(status: .wrong, reason: "")
+        XCTAssertTrue(solved.isDisproved, "so it can't be pinned as a formula")
         XCTAssertNotEqual(solved.label, solved.check.label)
         let item = PageItem.solution(solved, near: CGRect(x: 40, y: 60, width: 200, height: 40), pageSize: page)
         XCTAssertTrue(item.text?.string.hasSuffix(solved.label) == true)
@@ -150,6 +169,8 @@ final class WorkTests: XCTestCase {
         XCTAssertNil(none)
         let speed = await checker.units("v=\\frac{100\\mathrm{m}}{5\\mathrm{s}}", SolveAnswer(kind: .solutions, solutions: [.init(variable: "v", latex: "20\\mathrm{m}")], latex: ""))
         XCTAssertEqual(speed?.status, .wrong)
+        let time = await checker.units("90\\mathrm{min}=1\\mathrm{h}30\\mathrm{min}")
+        XCTAssertEqual(time?.status, .ok)
     }
 
     func testUnitsOnlyEverProveALineWrong() {

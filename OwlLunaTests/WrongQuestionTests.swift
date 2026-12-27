@@ -28,9 +28,9 @@ final class WrongQuestionTests: XCTestCase {
         }
     }
 
-    private func solved(_ status: SolveCheck.Status) -> SolvedProblem {
+    private func solved(_ status: SolveCheck.Status, units: UnitCheck.Status? = nil) -> SolvedProblem {
         SolvedProblem(problem: "x^2=4", answer: SolveAnswer(kind: .solutions, solutions: [.init(variable: "x", latex: "2")], latex: ""), steps: [],
-                      check: SolveCheck(status: status, reason: ""))
+                      check: SolveCheck(status: status, reason: ""), units: units.map { UnitCheck(status: $0, reason: "") })
     }
 
     // MARK: What is kept
@@ -96,9 +96,9 @@ final class WrongQuestionTests: XCTestCase {
     }
 
     func testAnAnswerFromSolveIsOnlyFilledInWhereItHolds() {
-        func draft(_ status: SolveCheck.Status) -> WrongDraft {
+        func draft(_ status: SolveCheck.Status, units: UnitCheck.Status? = nil) -> WrongDraft {
             var draft = WrongDraft(notebook: UUID(), pageID: UUID(), region: .zero, clip: UIImage())
-            draft.take(solved(status))
+            draft.take(solved(status, units: units))
             return draft
         }
         let checked = draft(.checked)
@@ -111,6 +111,12 @@ final class WrongQuestionTests: XCTestCase {
         XCTAssertEqual(wrong.answer, "", "one that failed its check is never kept")
         XCTAssertTrue(wrong.leftOutAnswer)
         XCTAssertEqual(wrong.latex, "x^2=4")
+        for status in [SolveCheck.Status.checked, .unchecked] {
+            let badUnits = draft(status, units: .wrong)
+            XCTAssertEqual(badUnits.answer, "", "nor is one whose units don't match")
+            XCTAssertTrue(badUnits.leftOutAnswer)
+        }
+        XCTAssertFalse(draft(.checked, units: .unread).leftOutAnswer)
     }
 
     func testAnsweringAndSyncingKeepWhatWasWrong() {

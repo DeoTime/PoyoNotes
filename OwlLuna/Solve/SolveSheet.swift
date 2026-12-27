@@ -196,7 +196,8 @@ struct SolveSheet: View {
                         Label(pinned ? "Pinned" : "Pin", systemImage: pinned ? "pin.fill" : "pin")
                     }
                     .buttonStyle(.owlLuna)
-                    .disabled(pinned)
+                    // The formula sheet has nowhere to say that a formula didn't check out.
+                    .disabled(pinned || solved.isDisproved)
                     .accessibilityIdentifier("solve.pin")
                 }
                 if canAdd {
@@ -251,7 +252,7 @@ private struct SolveHints: View {
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("solve.hint.\(hint.offset + 1)")
                     }
-                    if solved.check.status == .mismatch || solved.units?.status == .wrong {
+                    if solved.isDisproved {
                         VerdictRow(symbol: "xmark.octagon.fill", color: .tomato, title: "These hints may be wrong",
                                    reason: String(localized: "The answer they lead to didn't check out on this device."))
                     }
