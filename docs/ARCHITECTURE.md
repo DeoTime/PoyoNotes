@@ -280,6 +280,8 @@ Smart shelves are saved filters (`TagRule`) in `Library/smart-shelves.json` (`Sm
 
 ## Homework
 
+Check Homework (`HomeworkChecker`) sends the pages of a piece of homework that have writing on them to OpenAI, two pictures to a request and two requests at once, with the printed text of its other pages. What comes back is a `HomeworkCheck` in the homework's `check`: the notebook, how many questions each page has, and the mistakes, each with its kind, topic, page and region. Each answer takes the place of what was known of its own pages (`LibraryStore.addChecked`), so stopping, a lost connection or checking one page again leaves the others as they were. `MistakeAnalysis` adds up a course's homework for its page, without that of locked notebooks.
+
 `Library/homework.json` (`HomeworkFile`) is one list for the library: a title, a folder (`course`), the day it is due as a day key, when it was done, and a notebook and page. It isn't in `folders.json`, where it would go with a deleted folder, or in a notebook, which homework may not have. A folder shows the homework of every folder inside it, and a deleted folder's moves up to where the folder sat. Homework whose folder is gone keeps its ID and shows under no course. `LibraryStore` reads and writes it as it does the smart shelves. What is deleted is noted with its date in `removed`, so `HomeworkFile.merged(with:)` can settle two copies on their own, the later change winning. iCloud sync doesn't carry it.
 
 ## Two notebooks in one window

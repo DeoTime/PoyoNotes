@@ -24,8 +24,8 @@ struct HomeworkMistake: Codable, Sendable, Hashable, Identifiable {
     var region: CGRect?
     /// Set when the student says that it isn't one.
     var isDismissed: Bool?
-    /// Set once it is in the book of wrong questions.
-    var isKept: Bool?
+    /// Its card in the book of wrong questions, which may have been deleted since.
+    var keptCard: UUID?
 
     /// A kind that this build doesn't know counts as another kind of mistake.
     var known: Kind { Kind(rawValue: kind) ?? .other }
@@ -33,14 +33,35 @@ struct HomeworkMistake: Codable, Sendable, Hashable, Identifiable {
 
 /// What came of checking a piece of homework, kept with it in `homework.json`.
 struct HomeworkCheck: Codable, Sendable, Hashable {
+    /// A page that has been looked at, and how many questions were answered on it.
+    struct Page: Codable, Sendable, Hashable {
+        var id: UUID
+        var questions: Int
+    }
+
     var checkedAt: Date
-    /// The pages that have been looked at. A check that was cut short has fewer than were written on.
-    var pages: [UUID] = []
-    /// How many questions were answered on them.
-    var questions = 0
+    /// The notebook the pages are in, which the homework may have been moved out of since.
+    var notebook: UUID?
+    /// A check that was cut short has fewer than were written on.
+    var pages: [Page] = []
     var mistakes: [HomeworkMistake] = []
 
-    init(checkedAt: Date) { self.checkedAt = checkedAt }
+    init(checkedAt: Date, notebook: UUID? = nil) {
+        self.checkedAt = checkedAt
+        self.notebook = notebook
+    }
+
+    var questions: Int { pages.reduce(0) { $0 + $1.questions } }
+
+    /// Puts what was found on some pages in place of what was known of them. What is known of the others stays.
+    mutating func take(_ part: HomeworkCheck) {
+        let again = Set(part.pages.map(\.id))
+        checkedAt = part.checkedAt
+        pages.removeAll { again.contains($0.id) }
+        mistakes.removeAll { again.contains($0.pageID) }
+        pages += part.pages
+        mistakes += part.mistakes
+    }
 
     /// The mistakes, less what the student said isn't one.
     var counted: [HomeworkMistake] { mistakes.filter { $0.isDismissed != true } }
@@ -63,13 +84,15 @@ enum HomeworkPages {
         return start..<(next ?? pages.count)
     }
 
-    /// The homework of a notebook that a page belongs to, or its only one.
-    static func item(on page: UUID?, of notebook: UUID, in homework: [Homework], pages: [UUID]) -> Homework? {
+    /// The homework of a notebook that a page may belong to: what begins nearest before it, and what has no page of its own.
+    /// All of it when that says nothing.
+    static func items(on page: UUID?, of notebook: UUID, in homework: [Homework], pages: [UUID]) -> [Homework] {
         let here = homework.filter { $0.notebookID == notebook }
-        guard here.count > 1, let index = page.flatMap(pages.firstIndex(of:)) else { return here.first }
-        let holding = here.filter { range(of: $0, among: homework, pages: pages).contains(index) }
-        // One without a page of its own holds them all, so the one that begins latest is the nearest.
-        return holding.max { range(of: $0, among: homework, pages: pages).lowerBound < range(of: $1, among: homework, pages: pages).lowerBound } ?? here.first
+        guard here.count > 1, let index = page.flatMap(pages.firstIndex(of:)) else { return here }
+        let starts = here.map { item in item.pageID.flatMap(pages.firstIndex(of:)) }
+        let nearest = starts.compactMap { $0 }.filter { $0 <= index }.max()
+        let holding = zip(here, starts).filter { $0.1 == nil || $0.1 == nearest }.map { $0.0 }
+        return holding.isEmpty ? here : holding
     }
 }
 
@@ -80,9 +103,13 @@ struct MistakeAnalysis: Equatable, Sendable {
         let id: UUID
         let title: String
         let notebook: UUID?
-        let checkedAt: Date
+        /// The day it was due, or else when it was put down. Checking it again later doesn't move it.
+        let date: Date
         let questions: Int
-        let mistakes: [HomeworkMistake]
+        /// Every one that was found, those that don't count too.
+        let found: [HomeworkMistake]
+
+        var mistakes: [HomeworkMistake] { found.filter { $0.isDismissed != true } }
 
         /// The part of its questions that had a mistake, from 0 to 1. One question may hold several.
         var share: Double {
@@ -106,10 +133,13 @@ struct MistakeAnalysis: Equatable, Sendable {
     /// `isShown` leaves out the homework of a notebook that is locked.
     init(_ homework: [Homework], isShown: (UUID) -> Bool = { _ in true }) {
         pieces = homework.compactMap { item in
-            guard let check = item.check, item.notebookID.map(isShown) ?? true else { return nil }
-            return Piece(id: item.id, title: item.title, notebook: item.notebookID, checkedAt: check.checkedAt, questions: check.questions, mistakes: check.counted)
+            guard let check = item.check else { return nil }
+            let notebook = check.notebook ?? item.notebookID
+            guard notebook.map(isShown) ?? true else { return nil }
+            let due = item.due.flatMap { ActivityFile.date(forKey: $0, calendar: .current) }
+            return Piece(id: item.id, title: item.title, notebook: notebook, date: due ?? item.createdAt, questions: check.questions, found: check.mistakes)
         }
-        .sorted { $0.checkedAt < $1.checkedAt }
+        .sorted { $0.date < $1.date }
     }
 
     var questions: Int { pieces.reduce(0) { $0 + $1.questions } }

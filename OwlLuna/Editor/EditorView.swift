@@ -1096,9 +1096,13 @@ fileprivate struct EditorContent: View {
                 MoveToShelfMenu(current: document.manifest.library.folderID, move: moveToShelf)
                 Button(action: addToHomework) { Label("Add to Homework…", systemImage: "checklist") }
                     .accessibilityIdentifier("editor.addToHomework")
-                if store.homework.contains(where: { $0.notebookID == document.id }) {
-                    Button(action: checkHomework) { Label("Check Homework…", systemImage: "text.magnifyingglass") }
-                        .accessibilityIdentifier("editor.checkHomework")
+                let homework = HomeworkPages.items(on: session.shownPage?.id, of: document.id, in: store.homework, pages: document.pages.map(\.id))
+                ForEach(homework) { item in
+                    Button { checkingHomework = item } label: {
+                        // Which one, where the page may belong to several.
+                        Label { homework.count == 1 ? Text("Check Homework…") : Text("Check “\(item.title)”…") } icon: { Image(systemName: "text.magnifyingglass") }
+                    }
+                    .accessibilityIdentifier("editor.checkHomework")
                 }
             }
             if let window, pane != .secondary {
@@ -2072,11 +2076,6 @@ extension EditorContent {
     private func addToHomework() {
         homeworkDraft = HomeworkDraft(item: Homework(title: "", courseID: document.manifest.library.folderID, notebookID: document.id,
                                                      pageID: session.shownPage?.id))
-    }
-
-    /// Looks for the mistakes in the homework that the page on show belongs to.
-    private func checkHomework() {
-        checkingHomework = HomeworkPages.item(on: session.shownPage?.id, of: document.id, in: store.homework, pages: document.pages.map(\.id))
     }
 
     private func moveToShelf(_ folder: FolderRecord?) {

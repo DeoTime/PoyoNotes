@@ -135,7 +135,7 @@ struct CourseAnalysis: View {
 
     /// The mistakes of the chosen kind and topic, the latest homework first.
     private func found(_ analysis: MistakeAnalysis) -> [Found] {
-        analysis.pieces.reversed().flatMap { piece in piece.mistakes.map { Found(piece: piece, mistake: $0) } }.filter { item in
+        analysis.pieces.reversed().flatMap { piece in piece.found.map { Found(piece: piece, mistake: $0) } }.filter { item in
             (kind == nil || item.mistake.known == kind) && (topic == nil || MistakeAnalysis.key(item.mistake.topic) == topic)
         }
     }
@@ -143,7 +143,7 @@ struct CourseAnalysis: View {
     @ViewBuilder
     private func list(_ analysis: MistakeAnalysis) -> some View {
         let shown = found(analysis)
-        if !analysis.mistakes.isEmpty {
+        if analysis.pieces.contains(where: { !$0.found.isEmpty }) {
             VStack(alignment: .leading, spacing: Space.x3) {
                 Text("Every Mistake").font(.headline).foregroundStyle(Color.ink).accessibilityAddTraits(.isHeader)
                 if kind != nil || topic != nil {
@@ -162,7 +162,9 @@ struct CourseAnalysis: View {
     }
 
     private func row(_ item: Found) -> some View {
-        HomeworkMistakeRow(mistake: item.mistake, place: item.piece.title, open: { open(item) }, change: { store.changeMistake(item.id, in: item.piece.id, $0) })
+        let canOpen = item.piece.notebook.flatMap { store.record($0) }.map { !$0.isTrashed } ?? false
+        return HomeworkMistakeRow(mistake: item.mistake, place: item.piece.title, open: canOpen ? { open(item) } : nil,
+                                  change: { store.changeMistake(item.id, in: item.piece.id, $0) })
     }
 
     private func open(_ item: Found) {

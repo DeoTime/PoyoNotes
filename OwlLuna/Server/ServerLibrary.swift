@@ -66,7 +66,12 @@ struct ServerLibrary {
     private static func homework(in root: StorageRoot, hidden: Set<UUID>) -> JSONValue? {
         guard let data = try? Data(contentsOf: root.library.appending(path: "homework.json")), var object = (try? JSONValue.parse(data))?.objectValue else { return nil }
         let list = object["homework"]?.arrayValue ?? []
-        object["homework"] = .array(list.filter { entry in entry["notebook"]?.uuidValue.map { !hidden.contains($0) } ?? true })
+        object["homework"] = .array(list.filter { entry in entry["notebook"]?.uuidValue.map { !hidden.contains($0) } ?? true }.map { entry in
+            // Its mistakes may be from a notebook that it was in before.
+            guard let checked = entry["check"]?["notebook"]?.uuidValue, hidden.contains(checked), var rest = entry.objectValue else { return entry }
+            rest["check"] = nil
+            return .object(rest)
+        })
         return .object(object)
     }
 

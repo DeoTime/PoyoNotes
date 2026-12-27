@@ -205,7 +205,7 @@ struct SolveClient: Sendable {
     Name a mistake only when you are sure of it. Never name style, handwriting, an opinion, reasonable rounding, or something that is right in one fair reading of the question. \
     When the question isn't on these pages or in the printed text, name only what is wrong in itself. \
     A result that is wrong only because it carries an earlier mistake on isn't a mistake of its own. Leave out what is crossed out, and marks that a teacher or an app has put there.
-    questions is how many questions, counting each lettered part, have an answer on these pages, right or wrong. Count one that goes on over two pages once.
+    questions has one number for each page, in order: how many questions, counting each lettered part, have an answer that begins on that page, right or wrong.
     mistakes has one entry for each mistake, in the order they are on the pages, and is empty when there is none. In each entry:
     page is the number of the page, counted from 1.
     question is the question's number as it is printed or written, such as 3b, or an empty string when it has none.
@@ -427,7 +427,8 @@ struct SolveClient: Sendable {
             var right: Int
             var bottom: Int
         }
-        var questions: Int
+        /// How many were answered, page by page.
+        var questions: [Int]
         var mistakes: [Mistake]
     }
 
@@ -444,9 +445,9 @@ struct SolveClient: Sendable {
                                    "words": Self.text, "fixed": Self.text,
                                    "left": Self.integer, "top": Self.integer, "right": Self.integer, "bottom": Self.integer])
         let found: HomeworkReading = try await ask(Self.solver, effort: "medium", limit: 32000, rules: Self.homeworkRules, content: content, name: "homework",
-                                                   schema: Self.object(["questions": Self.integer, "mistakes": Self.list(of: mistake)]))
+                                                   schema: Self.object(["questions": Self.list(of: Self.integer), "mistakes": Self.list(of: mistake)]))
         // A page that isn't there is a sign that the others can't be trusted either.
-        guard found.questions >= 0, found.mistakes.allSatisfy({ (1...pages.count).contains($0.page) }) else { throw SolveError.badReply }
+        guard found.questions.count == pages.count, found.questions.allSatisfy({ $0 >= 0 }), found.mistakes.allSatisfy({ (1...pages.count).contains($0.page) }) else { throw SolveError.badReply }
         return found
     }
 

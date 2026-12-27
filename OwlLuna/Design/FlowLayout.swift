@@ -20,7 +20,9 @@ struct FlowLayout: Layout {
         var origin = CGPoint.zero
         var rowHeight: CGFloat = 0
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            var size = subview.sizeThatFits(.unspecified)
+            // One that is wider than a whole row wraps its text instead of running off the side.
+            if size.width > width { size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
             if origin.x > 0, origin.x + size.width > width {
                 origin = CGPoint(x: 0, y: origin.y + rowHeight + spacing)
                 rowHeight = 0

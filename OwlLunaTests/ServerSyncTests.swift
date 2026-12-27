@@ -519,7 +519,8 @@ final class ServerSyncTests: XCTestCase {
         """, to: CardFiles.file(in: package))
         try write("hidden clip", to: CardFiles.imageURL("clip.png", in: package))
         try write("""
-        {"homework": [{"id": "\(UUID().uuidString)", "title": "hidden homework", "notebook": "\(shut.id.uuidString)"}]}
+        {"homework": [{"id": "\(UUID().uuidString)", "title": "hidden homework", "notebook": "\(shut.id.uuidString)"},
+          {"id": "\(UUID().uuidString)", "title": "moved", "notebook": "\(open.id.uuidString)", "check": {"notebook": "\(shut.id.uuidString)", "mistakes": [{"why": "hidden mistake"}]}}]}
         """, to: root.library.appending(path: "homework.json"))
         var log = ActivityLog()
         log.days["2026-12-20"] = DayActivity(notebooks: [shut.id: [shut.pages[0].id], open.id: [open.pages[0].id]])

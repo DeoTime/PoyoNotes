@@ -26,17 +26,25 @@ private final class FakeMarker: @unchecked Sendable {
     }
 }
 
+/// Keeps what is found as the library does.
 @MainActor
 private final class Kept {
     var check: HomeworkCheck?
     var saves = 0
+
+    func take(_ part: HomeworkCheck) {
+        var whole = check ?? HomeworkCheck(checkedAt: part.checkedAt)
+        whole.take(part)
+        check = whole
+        saves += 1
+    }
 }
 
 /// Checking whole homework, what is kept of it, and what a course's mistakes add up to.
 @MainActor
 final class HomeworkCheckTests: XCTestCase {
     private func pages(_ count: Int) -> [HomeworkChecker.Page] {
-        (0..<count).map { _ in HomeworkChecker.Page(id: UUID(), size: CGSize(width: 600, height: 800)) }
+        (0..<count).map { HomeworkChecker.Page(id: UUID(), size: CGSize(width: 600, height: 800), number: $0) }
     }
 
     private func mistake(_ kind: HomeworkMistake.Kind, _ topic: String, question: String = "1", on page: UUID = UUID()) -> HomeworkMistake {
@@ -44,16 +52,18 @@ final class HomeworkCheckTests: XCTestCase {
     }
 
     private func homework(_ title: String, day: Double, questions: Int, _ mistakes: [HomeworkMistake], notebook: UUID? = nil) -> Homework {
-        var item = Homework(title: title, notebookID: notebook)
-        var check = HomeworkCheck(checkedAt: Date(timeIntervalSince1970: 1_800_000_000 + day * 86_400))
-        check.questions = questions
+        let date = Date(timeIntervalSince1970: 1_800_000_000 + day * 86_400)
+        var item = Homework(title: title, notebookID: notebook, createdAt: date)
+        // Checked in the other order, which mustn't matter.
+        var check = HomeworkCheck(checkedAt: date.addingTimeInterval(-3 * day * 86_400), notebook: notebook)
+        check.pages = [HomeworkCheck.Page(id: UUID(), questions: questions)]
         check.mistakes = mistakes
         item.check = check
         return item
     }
 
-    /// A reply with one mistake on the second page of what was sent, or none.
-    nonisolated private static func reply(questions: Int, page: Int?) -> String {
+    /// A reply with one mistake on a page of what was sent, or none.
+    nonisolated private static func reply(questions: [Int], page: Int?) -> String {
         guard let page else { return #"{"questions":\#(questions),"mistakes":[]}"# }
         return #"""
         {"questions":\#(questions),"mistakes":[{"page":\#(page),"question":"3b","kind":"calculation","topic":" Fractions ","why":"You added the bottoms.",
@@ -65,26 +75,36 @@ final class HomeworkCheckTests: XCTestCase {
     private func picture(_ index: Int) -> Data { Data([UInt8(index), 7, 7]) }
 
     private func checker(_ marker: FakeMarker, _ pages: [HomeworkChecker.Page], _ kept: Kept) -> HomeworkChecker {
-        HomeworkChecker(client: { marker.client }, picture: { [self] page in pages.firstIndex(of: page).map { picture($0) } }, save: { check in
-            kept.check = check
-            kept.saves += 1
-        })
+        HomeworkChecker(client: { marker.client }, picture: { [self] page in
+            guard let index = pages.firstIndex(of: page) else { return nil }
+            return HomeworkChecker.Picture(data: picture(index), area: CGRect(origin: .zero, size: page.size))
+        }, save: { kept.take($0) })
     }
+
+    /// Whether a request has the picture of a page in it.
+    nonisolated private static func has(_ page: Int, _ body: String) -> Bool { body.contains("base64," + Data([UInt8(page), 7, 7]).base64EncodedString()) }
 
     // MARK: Going through the pages
 
     func testEveryPageIsLookedAtAndItsMistakesAreKept() async throws {
-        let pages = pages(5), kept = Kept(), last = picture(3).base64EncodedString()
-        let marker = FakeMarker { Self.reply(questions: 2, page: $0.contains(last) ? 2 : nil) }
+        let pages = pages(5), kept = Kept()
+        let marker = FakeMarker { Self.reply(questions: Self.has(4, $0) ? [2] : [1, 1], page: Self.has(3, $0) ? 2 : nil) }
         let checker = checker(marker, pages, kept)
-        checker.start(pages, topics: ["Algebra"], printed: "Question 9 is here")
+        let prints = [HomeworkChecker.Print(pageID: pages[0].id, number: 0, text: "Question 1 is here"),
+                      HomeworkChecker.Print(pageID: UUID(), number: 5, text: "Question 9 is here")]
+        checker.start(pages, topics: ["Algebra"]) { prints }
         await waitUntil { checker.phase != .working }
         XCTAssertEqual(checker.phase, .idle)
         XCTAssertEqual(marker.sent.count, 3, "two pages at a time")
         XCTAssertTrue(marker.sent.allSatisfy { $0.contains("Algebra") && $0.contains("Question 9 is here") })
-        XCTAssertEqual(kept.saves, 2, "after each round, so that little is lost")
+        for body in marker.sent {
+            XCTAssertEqual(body.contains("Question 1 is here"), !Self.has(0, body), "print that a picture shows isn't sent as well")
+        }
+        XCTAssertEqual(kept.saves, 3, "after each answer, so that little is lost")
+        XCTAssertTrue(checker.pending.isEmpty)
+        XCTAssertEqual(checker.done, 5)
         let check = try XCTUnwrap(kept.check)
-        XCTAssertEqual(check.pages, pages.map(\.id))
+        XCTAssertEqual(check.pages.map(\.id), pages.map(\.id))
         XCTAssertEqual(check.questions, 6)
         XCTAssertEqual(check.mistakes.count, 1)
         let found = try XCTUnwrap(check.mistakes.first)
@@ -97,29 +117,71 @@ final class HomeworkCheckTests: XCTestCase {
     }
 
     func testWhatFailedCanBeCheckedLaterWithoutPayingForTheRestAgain() async throws {
-        let pages = pages(4), kept = Kept(), third = picture(2).base64EncodedString()
-        let failing = FakeMarker { $0.contains(third) ? nil : Self.reply(questions: 3, page: 1) }
+        let pages = pages(4), kept = Kept()
+        let failing = FakeMarker { Self.has(2, $0) ? nil : Self.reply(questions: [2, 1], page: 1) }
         let checker = checker(failing, pages, kept)
         checker.start(pages)
         await waitUntil { checker.phase != .working }
         XCTAssertEqual(checker.phase, .failed(.server(502)))
-        XCTAssertEqual(kept.check?.pages, Array(pages.map(\.id).prefix(2)))
+        XCTAssertEqual(kept.check?.pages.map(\.id), Array(pages.map(\.id).prefix(2)))
         XCTAssertEqual(kept.check?.mistakes.count, 1)
+        XCTAssertEqual(checker.pending, Array(pages.suffix(2)))
+        XCTAssertTrue(checker.missed.isEmpty, "nothing is wrong with the pages themselves")
 
-        let working = FakeMarker { _ in Self.reply(questions: 1, page: nil) }
+        let working = FakeMarker { _ in Self.reply(questions: [1, 0], page: nil) }
         let again = self.checker(working, pages, kept)
-        again.start(Array(pages.suffix(2)), addingTo: kept.check)
+        again.start(checker.pending)
         await waitUntil { again.phase != .working }
         XCTAssertEqual(again.phase, .idle)
         XCTAssertEqual(working.sent.count, 1)
-        XCTAssertEqual(kept.check?.pages, pages.map(\.id))
+        XCTAssertEqual(kept.check?.pages.map(\.id), pages.map(\.id))
         XCTAssertEqual(kept.check?.questions, 4)
         XCTAssertEqual(kept.check?.mistakes.count, 1)
     }
 
+    func testPagesThatOpenAIMakesNothingOfDoNotHoldUpTheRest() async throws {
+        let pages = pages(6), kept = Kept()
+        let checker = checker(FakeMarker { Self.has(0, $0) ? "What a page!" : Self.reply(questions: [1, 1], page: nil) }, pages, kept)
+        checker.start(pages)
+        await waitUntil { checker.phase != .working }
+        XCTAssertEqual(checker.phase, .idle)
+        XCTAssertEqual(checker.missed, Set(pages.prefix(2).map(\.id)))
+        XCTAssertEqual(checker.pending, Array(pages.prefix(2)))
+        XCTAssertEqual(kept.check?.pages.map(\.id), pages.suffix(4).map(\.id))
+    }
+
+    func testTheNearestPrintIsSentWhenThereIsTooMuch() {
+        let prints = (0..<10).map { HomeworkChecker.Print(pageID: UUID(), number: $0, text: "\($0)\($0)\($0)") }
+        let lot = [HomeworkChecker.Page(id: UUID(), size: .zero, number: 6), HomeworkChecker.Page(id: prints[7].pageID, size: .zero, number: 7)]
+        XCTAssertEqual(HomeworkChecker.text(prints, for: lot, limit: 7), "666\n555\n8".split(separator: "\n").sorted().joined(separator: "\n"))
+        XCTAssertEqual(HomeworkChecker.text(prints, for: [], limit: 7), "")
+    }
+
+    func testCheckingOnePageAgainLeavesTheOthersAsTheyWere() {
+        let first = UUID(), second = UUID()
+        var check = HomeworkCheck(checkedAt: .distantPast)
+        check.pages = [HomeworkCheck.Page(id: first, questions: 4), HomeworkCheck.Page(id: second, questions: 2)]
+        check.mistakes = [mistake(.fact, "Cells", on: first), mistake(.units, "Speed", on: second)]
+        var again = HomeworkCheck(checkedAt: .now)
+        again.pages = [HomeworkCheck.Page(id: second, questions: 3)]
+        check.take(again)
+        XCTAssertEqual(check.questions, 7)
+        XCTAssertEqual(check.mistakes.map(\.topic), ["Cells"])
+    }
+
+    func testAMistakeOnAWhiteboardIsWhereItWasShown() throws {
+        let area = CGRect(x: 19_000, y: 20_000, width: 2000, height: 1000)
+        let reading = try JSONDecoder().decode(SolveClient.HomeworkReading.self, from: Data(Self.reply(questions: [1], page: 1).utf8))
+        let part = HomeworkChecker.part(reading, on: pages(1), areas: [area])
+        XCTAssertEqual(part.mistakes.first?.region, CGRect(x: 19_200, y: 20_500, width: 1000, height: 250))
+        let odd = Self.reply(questions: [1], page: 1).replacingOccurrences(of: #""right":600"#, with: #""right":50"#)
+        let lost = HomeworkChecker.part(try JSONDecoder().decode(SolveClient.HomeworkReading.self, from: Data(odd.utf8)), on: pages(1), areas: [area])
+        XCTAssertEqual(lost.mistakes.first?.region, area)
+    }
+
     func testAnAnswerAboutAPageThatIsNotThereIsNotKept() async {
         let pages = pages(1), kept = Kept()
-        let checker = checker(FakeMarker { _ in Self.reply(questions: 1, page: 4) }, pages, kept)
+        let checker = checker(FakeMarker { _ in Self.reply(questions: [1], page: 4) }, pages, kept)
         checker.start(pages)
         await waitUntil { checker.phase != .working }
         XCTAssertEqual(checker.phase, .failed(.badReply))
@@ -127,8 +189,8 @@ final class HomeworkCheckTests: XCTestCase {
     }
 
     func testNothingIsSentWithoutAKeyOrOnceItIsStopped() async {
-        let pages = pages(2), kept = Kept(), marker = FakeMarker { _ in Self.reply(questions: 1, page: nil) }
-        let keyless = HomeworkChecker(client: { nil }, picture: { _ in Data([1]) }, save: { kept.check = $0 })
+        let pages = pages(2), kept = Kept(), marker = FakeMarker { _ in Self.reply(questions: [1, 0], page: nil) }
+        let keyless = HomeworkChecker(client: { nil }, picture: { _ in nil }, save: { kept.take($0) })
         keyless.start(pages)
         XCTAssertEqual(keyless.phase, .needsKey)
         let stopped = checker(marker, pages, kept)
@@ -171,9 +233,13 @@ final class HomeworkCheckTests: XCTestCase {
         let all = [second, first, Homework(title: "Elsewhere", notebookID: UUID(), pageID: pages[2])]
         XCTAssertEqual(HomeworkPages.range(of: first, among: all, pages: pages), 1..<4)
         XCTAssertEqual(HomeworkPages.range(of: second, among: all, pages: pages), 4..<6)
-        XCTAssertEqual(HomeworkPages.item(on: pages[2], of: notebook, in: all, pages: pages)?.title, "First")
-        XCTAssertEqual(HomeworkPages.item(on: pages[5], of: notebook, in: all, pages: pages)?.title, "Second")
-        XCTAssertNil(HomeworkPages.item(on: pages[0], of: UUID(), in: all, pages: pages))
+        func titles(_ page: UUID, _ homework: [Homework]) -> [String] { HomeworkPages.items(on: page, of: notebook, in: homework, pages: pages).map(\.title) }
+        XCTAssertEqual(titles(pages[2], all), ["First"])
+        XCTAssertEqual(titles(pages[5], all), ["Second"])
+        XCTAssertTrue(HomeworkPages.items(on: pages[0], of: UUID(), in: all, pages: pages).isEmpty)
+        let twin = Homework(title: "Twin", notebookID: notebook, pageID: pages[1]), loose = Homework(title: "Loose", notebookID: notebook, pageID: UUID())
+        XCTAssertEqual(titles(pages[2], all + [twin, loose]), ["First", "Twin", "Loose"], "any of them can be checked")
+        XCTAssertEqual(titles(pages[5], all + [twin, loose]), ["Second", "Loose"])
     }
 
     // MARK: The analysis

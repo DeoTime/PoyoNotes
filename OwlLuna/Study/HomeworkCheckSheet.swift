@@ -11,13 +11,15 @@ struct HomeworkCheckSheet: View {
     @Environment(FlashcardLibrary.self) private var flashcards
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \FolderRecord.sortIndex) private var folders: [FolderRecord]
+    @Query private var records: [NotebookRecord]
     @State private var checker: HomeworkChecker
     /// The first and the last page, counted from 1.
     @State private var first: Int
     @State private var last: Int
     /// The pages between them with something written on them. Nil while they are being looked for.
     @State private var answered: [HomeworkChecker.Page]?
-    @State private var isStarting = false
+    /// The mistakes on their way into the book of wrong questions, so that a second tap doesn't put one there twice.
+    @State private var keeping: Set<UUID> = []
     @State private var problem: String?
 
     init(session: EditorSession, item: Homework, openPage: @escaping (UUID) -> Void) {
@@ -28,17 +30,26 @@ struct HomeworkCheckSheet: View {
         let range = HomeworkPages.range(of: item, among: store.homework, pages: document.pages.map(\.id))
         _first = State(initialValue: range.lowerBound + 1)
         _last = State(initialValue: max(range.upperBound, range.lowerBound + 1))
-        _checker = State(initialValue: HomeworkChecker(picture: { await document.homeworkPicture($0) }, save: { store.setCheck($0, of: item.id) }))
+        _checker = State(initialValue: HomeworkChecker(picture: { await document.homeworkPicture($0) }, save: { store.addChecked($0, of: document.id, to: item.id) }))
     }
 
     private var document: NotebookDocument { session.document }
-    private var check: HomeworkCheck? { store.check(of: item.id) }
+    /// What is known of this notebook's pages. The homework may have been checked in another before it was moved here.
+    private var check: HomeworkCheck? { store.check(of: item.id).flatMap { $0.notebook == document.id ? $0 : nil } }
     private var range: Range<Int> { (first - 1)..<max(last, first) }
 
-    /// The pages that were written on and haven't been looked at yet.
+    /// The pages that were written on and haven't been looked at yet, or were to be looked at again and weren't. Those OpenAI made nothing of
+    /// come last, so that they don't hold up the others.
     private var rest: [HomeworkChecker.Page] {
-        let seen = Set(check?.pages ?? [])
-        return (answered ?? []).filter { !seen.contains($0.id) }
+        let seen = Set(check?.pages.map(\.id) ?? []), pending = Set(checker.pending.map(\.id)), missed = checker.missed
+        let left = (answered ?? []).filter { !seen.contains($0.id) || pending.contains($0.id) }
+        return left.filter { !missed.contains($0.id) } + left.filter { missed.contains($0.id) }
+    }
+
+    /// The numbers of the pages OpenAI made nothing of.
+    private var missedPages: String? {
+        let numbers = document.pages.indices.filter { checker.missed.contains(document.pages[$0].id) }.map { ($0 + 1).formatted() }
+        return numbers.isEmpty ? nil : numbers.formatted(.list(type: .and))
     }
 
     var body: some View {
@@ -61,10 +72,19 @@ struct HomeworkCheckSheet: View {
         .interactiveDismissDisabled(checker.phase == .working)
         .task(id: range) {
             answered = nil
-            answered = await document.answeredPages(range)
+            let found = await document.answeredPages(range), elsewhere = checkedElsewhere
+            guard !Task.isCancelled else { return }
+            answered = found.filter { !elsewhere.contains($0.id) }
         }
         .onDisappear { checker.cancel() }
         .notice("Something went wrong", message: Binding(get: { problem }, set: { problem = $0 }))
+    }
+
+    /// Homework that has no page of its own spans the notebook, less the pages that were checked for the others in it.
+    private var checkedElsewhere: Set<UUID> {
+        if let page = item.pageID, document.pages.contains(where: { $0.id == page }) { return [] }
+        let others = store.homework.filter { $0.id != item.id && $0.notebookID == document.id }
+        return Set(others.flatMap { $0.check?.pages.map(\.id) ?? [] })
     }
 
     private func close() {
@@ -75,7 +95,7 @@ struct HomeworkCheckSheet: View {
     private var content: some View {
         switch checker.phase {
         case .needsKey:
-            SolveKeyNeeded(why: "This uses your own OpenAI account, and each page costs a little. The pages you have written on are sent to OpenAI as pictures.") { begin(rest) }
+            SolveKeyNeeded(why: "This uses your own OpenAI account, and each page costs a little. The pages you have written on are sent to OpenAI as pictures, with the printed text of the other pages and the topics of your mistakes in this course.") { begin(checker.pending) }
         case .working: working
         case .idle, .failed: report
         }
@@ -83,8 +103,15 @@ struct HomeworkCheckSheet: View {
 
     private var working: some View {
         VStack(spacing: Space.x3) {
-            ProgressView(value: Double(checker.done), total: Double(max(checker.total, 1))) { Text("Checking your homework…").foregroundStyle(Color.ink) }
-                .frame(maxWidth: 360)
+            Group {
+                // Short homework is done in one go, so a bar would stand still until the end.
+                if checker.done == 0 {
+                    ProgressView { Text("Checking your homework…").foregroundStyle(Color.ink) }
+                } else {
+                    ProgressView(value: Double(checker.done), total: Double(max(checker.total, 1))) { Text("Checking your homework…").foregroundStyle(Color.ink) }
+                }
+            }
+            .frame(maxWidth: 360)
             Text("This can take a few minutes. Keep the app open: what has been found so far is kept if you stop.")
                 .font(.footnote).foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)
@@ -100,9 +127,13 @@ struct HomeworkCheckSheet: View {
                 Text(verbatim: item.title).displayFont(24, relativeTo: .title2).foregroundStyle(Color.ink)
                 if case .failed(let error) = checker.phase {
                     Text(error.message).foregroundStyle(Color.tomato).fixedSize(horizontal: false, vertical: true)
-                    if error == .wrongKey { SolveKeyField { begin(rest) } }
+                    if error == .wrongKey { SolveKeyField { begin(checker.pending) } }
                 }
-                if let check { HomeworkResults(check: check, pages: document.pages.map(\.id), open: open, change: change, keep: canKeep ? keep : nil) }
+                if let missedPages {
+                    Text("OpenAI couldn't check these pages: \(missedPages). You can try them again.")
+                        .foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
+                }
+                if let check { HomeworkResults(check: check, pages: document.pages.map(\.id), isPartial: !rest.isEmpty, kept: kept, open: open, change: change, keep: canKeep ? keep : nil) }
                 setup
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -121,9 +152,10 @@ struct HomeworkCheckSheet: View {
             Group {
                 if let answered {
                     if answered.isEmpty {
-                        Text("Nothing is written on these pages yet.")
+                        Text("You haven't written on these pages in this app yet. Writing that is part of a scan or a PDF can't be checked.")
                     } else {
-                        Text("Only the pages you have written on are sent to OpenAI, as pictures. Each one costs a little.") + Text(verbatim: " ") + Text("\(answered.count) pages")
+                        let count = check == nil || rest.isEmpty ? answered.count : rest.count
+                        Text("\(Text("The pages you have written on are sent to OpenAI as pictures, with the printed text of the other pages and the topics of your mistakes in this course. Each page costs a little.")) \(Text("\(count) pages"))")
                     }
                 } else {
                     Text("Looking for what you have written…")
@@ -149,30 +181,24 @@ struct HomeworkCheckSheet: View {
                         .buttonStyle(.owlLuna(.primary))
                         .accessibilityIdentifier("homework.check.rest")
                 }
-                Button("Check Again from the Start") { begin(answered ?? [], afresh: true) }
+                Button("Check These Pages Again") { begin(answered ?? []) }
                     .buttonStyle(.owlLuna)
                     .accessibilityIdentifier("homework.check.again")
             }
         }
-        .disabled(answered?.isEmpty ?? true || isStarting)
+        .disabled(answered?.isEmpty ?? true)
     }
 
-    private func begin(_ pages: [HomeworkChecker.Page], afresh: Bool = false) {
-        guard !pages.isEmpty, !isStarting else { return }
-        isStarting = true
-        let sent = Set((answered ?? []).map(\.id)), range = range
-        Task {
-            let printed = await document.printedText(range, without: sent)
-            isStarting = false
-            checker.start(pages, addingTo: afresh ? nil : check, topics: courseTopics, printed: printed)
-        }
+    private func begin(_ pages: [HomeworkChecker.Page]) {
+        let document = document, range = range
+        checker.start(pages, topics: courseTopics) { await document.printedText(range) }
     }
 
-    /// The topics that mistakes in the same course have already.
+    /// The topics that mistakes in the same course have already. What is in a locked notebook isn't told.
     private var courseTopics: [String] {
         let tree = FolderTree(folders: folders)
         guard let course = item.courseID.flatMap({ tree.course(of: $0) }) else { return [] }
-        return MistakeAnalysis(store.homework.inside(course, of: tree)).topics.prefix(40).map(\.value)
+        return MistakeAnalysis.of(course, tree: tree, store: store, records: records).topics.prefix(40).map(\.value)
     }
 
     // MARK: What was found
@@ -189,8 +215,13 @@ struct HomeworkCheckSheet: View {
 
     private var canKeep: Bool { !document.isReadOnly && flashcards.canChange(document.id) }
 
+    /// The cards of this notebook that are still there, so that a deleted one can be made again.
+    private var kept: Set<UUID> { Set(flashcards.cards(in: document.id).map(\.id)) }
+
     private func keep(_ mistake: HomeworkMistake) {
+        guard keeping.insert(mistake.id).inserted else { return }
         document.perform {
+            defer { keeping.remove(mistake.id) }
             let size = document.pages.first { $0.id == mistake.pageID }?.size ?? .zero
             let area = mistake.region ?? CGRect(origin: .zero, size: size)
             guard var draft = await session.wrongDraft(on: mistake.pageID, area: area, ink: nil) else {
@@ -199,8 +230,8 @@ struct HomeworkCheckSheet: View {
             draft.answer = mistake.answer
             draft.reason = mistake.known.reason.rawValue
             do {
-                try await flashcards.keepWrong(draft)
-                store.changeMistake(mistake.id, in: item.id) { $0.isKept = true }
+                let card = try await flashcards.keepWrong(draft).id
+                store.changeMistake(mistake.id, in: item.id) { $0.keptCard = card }
             } catch {
                 problem = error.localizedDescription
             }
@@ -213,6 +244,10 @@ private struct HomeworkResults: View {
     let check: HomeworkCheck
     /// The notebook's pages in their order.
     let pages: [UUID]
+    /// Whether there are pages that haven't been looked at.
+    let isPartial: Bool
+    /// The cards there are for the book of wrong questions.
+    let kept: Set<UUID>
     let open: (HomeworkMistake) -> Void
     let change: (UUID, (inout HomeworkMistake) -> Void) -> Void
     let keep: ((HomeworkMistake) -> Void)?
@@ -223,15 +258,24 @@ private struct HomeworkResults: View {
         let mistakes: [HomeworkMistake]
     }
 
-    /// The pages with mistakes on them. One that has been deleted since is left out.
+    /// The pages with mistakes on them.
     private var leaves: [Leaf] {
         let groups = Dictionary(grouping: check.mistakes, by: \.pageID)
         return pages.enumerated().compactMap { index, id in groups[id].map { Leaf(id: id, number: index + 1, mistakes: $0) } }
     }
 
+    /// Those on pages that have been deleted since.
+    private var lost: [HomeworkMistake] {
+        let here = Set(pages)
+        return check.mistakes.filter { !here.contains($0.pageID) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x4) {
-            if check.counted.isEmpty {
+            if check.counted.isEmpty, isPartial {
+                VerdictRow(symbol: "text.magnifyingglass", color: .textSecondary, title: "No mistakes so far",
+                           reason: String(localized: "Some of the pages you have written on haven't been checked."))
+            } else if check.counted.isEmpty {
                 VerdictRow(symbol: "checkmark.seal.fill", color: .accentColor, title: "No mistakes found", reason: String(localized: "Only OpenAI checked it."))
             } else {
                 VerdictRow(symbol: "text.magnifyingglass", color: .textSecondary, title: "Mistakes found",
@@ -242,12 +286,17 @@ private struct HomeworkResults: View {
                 Text("Page \(leaf.number)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.textSecondary).accessibilityAddTraits(.isHeader)
                 ForEach(leaf.mistakes) { mistake in row(mistake) }
             }
+            if !lost.isEmpty {
+                Text("Deleted Pages").font(.subheadline.weight(.semibold)).foregroundStyle(Color.textSecondary).accessibilityAddTraits(.isHeader)
+                ForEach(lost) { mistake in HomeworkMistakeRow(mistake: mistake, open: nil, change: { change(mistake.id, $0) }) }
+            }
         }
         .accessibilityIdentifier("homework.check.results")
     }
 
     private func row(_ mistake: HomeworkMistake) -> some View {
-        HomeworkMistakeRow(mistake: mistake, open: { open(mistake) }, change: { change(mistake.id, $0) }, keep: keep.map { keep in { keep(mistake) } })
+        HomeworkMistakeRow(mistake: mistake, open: { open(mistake) }, change: { change(mistake.id, $0) }, keep: keep.map { keep in { keep(mistake) } },
+                           isKept: mistake.keptCard.map { kept.contains($0) } ?? false)
     }
 }
 

@@ -54,10 +54,12 @@ struct HomeworkMistakeRow: View {
     let mistake: HomeworkMistake
     /// The homework it is in, where a list holds several.
     var place: String?
-    let open: () -> Void
+    /// Nil when its page is gone.
+    let open: (() -> Void)?
     let change: ((inout HomeworkMistake) -> Void) -> Void
     /// Puts it in the book of wrong questions. Nil where that can't be done.
     var keep: (() -> Void)?
+    var isKept = false
 
     private var isDismissed: Bool { mistake.isDismissed == true }
 
@@ -102,12 +104,12 @@ struct HomeworkMistakeRow: View {
     private var buttons: some View {
         FlowLayout(spacing: Space.x2) {
             if !isDismissed { kindMenu }
-            Button("Open Its Page", action: open)
+            if let open { Button("Open Its Page", action: open) }
             if !isDismissed, let keep {
                 Button { keep() } label: {
-                    if mistake.isKept == true { Label("In Wrong Questions", systemImage: "checkmark") } else { Text("Add to Wrong Questions") }
+                    if isKept { Label("In Wrong Questions", systemImage: "checkmark") } else { Text("Add to Wrong Questions") }
                 }
-                .disabled(mistake.isKept == true)
+                .disabled(isKept)
             }
             Button(isDismissed ? "Count It Again" : "Not a Mistake") { change { $0.isDismissed = isDismissed ? nil : true } }
         }
@@ -122,7 +124,7 @@ struct HomeworkMistakeRow: View {
             }
         } label: {
             HStack(spacing: Space.x1) {
-                Text(mistake.known.name).lineLimit(1)
+                Text(mistake.known.name)
                 Image(systemName: "chevron.down").font(.caption.weight(.semibold)).accessibilityHidden(true)
             }
         }
