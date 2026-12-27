@@ -143,6 +143,9 @@ table('several problems on a page', [
   ['sfuu', '2x=4', 'x=2', 'x^2-5x+6=0', 'x=2'],
   ['sfffu', 'x^2-5x+6=0', 'x=2', 'x=3', '2x=4', 'x=3'],
   ['sfufw', '2x+1=7', 'x=3', '3x=12', 'x=4', 'x=7'],
+  // Nor is an angle held to what its letter was in an earlier problem.
+  ['sfuuu', '2x+1=7', 'x=3', '\\cos x=\\frac{7^2+12^2-8^2}{2(7)(12)}', 'x=\\cos^{-1}(\\frac{43}{56})', 'x=40'],
+  ['sfuuu', 'x^2+3=0', 'x^2=-3', '\\cos x=\\frac{9^2+6^2-12^2}{2(9)(6)}', 'x=\\cos^{-1}(-\\frac{1}{4})', 'x=104'],
 ])
 
 table('what is never said to follow', [
@@ -165,6 +168,7 @@ function reasons(name: string, status: string, rows: [string, ...string[]][]) {
 
 reasons('a wrong answer isn’t a rounded one', 'wrong', [
   ['equal', '0.5\\times4=12'], ['equal', '3.5\\times2=9'], ['equal', '0.2(50)=100'], ['equal', '0.15\\times200=300'], ['equal', '0.5\\times1=1'], ['equal', '7\\times9=63.63'],
+  ['equal', '3.5\\times2=10'], ['equal', '0.34\\times1000=400'], ['equal', '23\\times17=5\\times10^2'], ['equal', '1.6\\times10^{-19}\\times3=6\\times10^{-19}'],
   ['solutions', 'x=3.5\\times2', 'x=9'], ['solutions', 'A=1000(1.05)^{10}', 'A=5'], ['solutions', '15=0.2x', 'x=15/0.2', 'x=3'], ['solutions', 'x=\\sin^{-1}(0.5)', 'x=60'],
   ['solutions', 'x=3.2\\times4', 'x=13.8'],
 ])
@@ -172,18 +176,25 @@ reasons('a wrong answer isn’t a rounded one', 'wrong', [
 reasons('rounded right', 'unchecked', [
   ...['1.3\\times1.5=2', '3.5\\times2.5=9', '1.2\\times1.3=1.6', '1.2\\times1.3=1.5', '45\\pi=141.37', '\\frac{2}{3}=0.66', '\\pi\\approx 3.14'].map((line): [string, string] => ['right once rounded', line]),
   ['right once rounded', 'V=45\\pi', 'V=141.37'], ['right once rounded', 'V=45\\pi', 'V=141'], ['right once rounded', 'V=45\\pi', 'V=141', 'V=141.4'],
+  // To one digit.
+  ['right once rounded', '3.2\\times10^8\\times1.67=5\\times10^8'], ['right once rounded', '1.6\\times10^{-19}\\times3=5\\times10^{-19}'], ['right once rounded', 'x=23\\times17', '=4\\times10^2'],
   ['right once rounded', '0.35x=12', 'x=34'], ['right once rounded', '3.9x=-2.6', 'x=-0.67'], ['one of the solutions, once rounded', 'x^2=50', 'x=7.07'],
 ])
 
 reasons('only close', 'unchecked', [
   ['close to the line above', 'V=45\\pi', 'V=141.73'], ['close to the line above', 'x=\\frac{12}{5}', 'x=2.5'], ['close to the line above', '2.5x=10', 'x=3.9'], ['close to the line above', 'V=45\\pi', 'V=141.73', 'V=141.7'],
   ['close to the line above', 'A=1000(1.05)^{10}', 'A=1600'], ['close to the line above', '\\sqrt{2}', '=1.42'], ['sides are close', '45\\pi=141.73'], ['sides are close', '2.4\\times1=2'],
+  ['sides are close', '0.34\\times1000=300'], ['close to the line above', 'x=7.16\\times51.6', 'x=400'],
 ])
 
 table('angles', [
   ['su', 'x=\\sin^{-1}(0.6)', 'x=37'],
   ['su', 'x=\\tan^{-1}(\\frac{3}{4})', 'x=37'],
   ['suu', 'x=\\sin^{-1}(\\frac{1}{2})', 'x=30', 'x=150'],
+  ['su', '\\tan x=\\frac{3}{4}', 'x=37'],
+  // An equation whose solution isn't a whole number may be answered with one.
+  ['su', '2^x=20', 'x=4'],
+  ['sw', '2^x=20', 'x=5'],
 ])
 
 test('it says which line, and what is missing', () => {

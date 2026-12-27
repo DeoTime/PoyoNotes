@@ -133,13 +133,21 @@ function casesOf(text: string): Node[][] {
 const number = (n: bigint, d = 1n): Node => (n < 0n ? { t: 'neg', a: number(-n, d) } : { t: 'num', n, d })
 const minusOne = (node: Node): Node => ({ t: 'neg', a: node })
 const less = (a: Node, b: Node): Node => ({ t: 'sub', a, b })
-const toNumber = (a: Real) => Number(a.v >> 196n) / 2 ** 60
+const toNumber = (a: Real) => Number(a.v) / 2 ** 256
 const later = (a: Rational, b: Rational) => a.n * b.d > b.n * a.d
 
 /** What a decimal's last digit is worth, for a value written as one decimal number. */
 function lastDigit(node: Node): number | undefined {
   const half = rounding(node)
   return half && 2 * Number(half.n) / Number(half.d)
+}
+
+/** The power of ten in 3 × 10⁸, which says that it has one digit. */
+function scaleOf(node: Node): number | undefined {
+  if (node.t === 'neg') return scaleOf(node.a)
+  if (node.t !== 'mul' || node.a.t !== 'num' || node.a.d !== 1n || node.b.t !== 'pow' || node.b.a.t !== 'num' || node.b.a.n !== 10n || node.b.a.d !== 1n) return undefined
+  const power = exact(node.b.b)
+  return power?.d === 1n ? 10 ** Number(power.n) : undefined
 }
 
 type Answer = 'yes' | 'no' | 'rounded' | 'close' | 'unsure'
@@ -158,8 +166,12 @@ function nearness(value: number, given: { isRational: boolean; hasDecimals: bool
   const isWhole = !digit && exact(to)?.d === 1n
   // 1.95 may be given as 2, but 0.5 isn't 1. And 1628.9 may be given as 1600.
   const wholes = isWhole && (!given.isRational || (given.wholes && gap <= 0.6 * size))
-  const zeros = isWhole && isBare(to) && (!given.isRational || given.wholes) ? 10 ** /0*$/.exec(String(Math.abs(written)))![0].length : 0
-  if (!(digit && gap <= digit * 1.000001) && !(wholes && gap <= 0.5) && !(gap <= 0.5 * zeros && gap <= 0.05 * size)
+  const scale = digit ? undefined : scaleOf(to)
+  const zeros = scale ?? (isWhole && isBare(to) && (!given.isRational || given.wholes) ? 10 ** /0*$/.exec(String(Math.abs(written)))![0].length : 0)
+  // 340 may be given as 300 and 96 as 100, but 7 isn't 10.
+  const isShort = gap <= 0.500001 * Math.min(zeros, 10 ** Math.floor(Math.log10(size)))
+  if (scale && isShort) return 'rounded'
+  if (!(digit && gap <= digit * 1.000001) && !(wholes && gap <= 0.5) && !isShort
     && !((!given.isRational || given.hasDecimals || (hasDecimal(to) && !digit)) && gap <= 0.01 * size)) return 'no'
   const last = digit ?? (isWhole ? 1 : 0), isCut = written * value >= 0 && Math.abs(written) <= size && gap < last * 0.999999
   return (gap <= last * 0.500001 || isCut) && (digit || gap <= 0.05 * size) ? 'rounded' : 'close'
@@ -383,8 +395,8 @@ function solutionsOf(cases: Equation[], letter: string): Solutions {
   if (solved) {
     const list = cases.map(c => c.right)
     if (list.some(value => typeof attempt(value, new Map()) === 'string')) return out
-    // A decimal may be rounded, so it is kept as it was written.
-    if (list.some(hasDecimal)) return { ...out, list }
+    // A decimal or 4 × 10² may be rounded, so it is kept as it was written.
+    if (list.some(value => hasDecimal(value) || scaleOf(value) !== undefined)) return { ...out, list }
     out.list = list
   }
   const parts = attemptAll(cases, letter)
@@ -499,12 +511,29 @@ function compareLists(a: Node[], b: Node[]): Relation {
   return { lost: missing(both[0]), gained: missing(both[1]), rounded: close || has('rounded', ['yes']), close }
 }
 
+/** Whether a solution may have been given as this whole number: 131° for cos⁻¹(−13/20). */
+function mayBeWhole({ left, right }: Equation, letter: string, value: Node): boolean {
+  const whole = exact(value)
+  if (whole?.d !== 1n || hasDecimal(value)) return false
+  const isAbove = (view: (node: Node) => Node, by: bigint): boolean | undefined => {
+    const at = attempt(view(less(left, right)), new Map([[letter, attempt(number(2n * whole.n + by, 2n), new Map()) as Real]]))
+    return typeof at === 'string' ? undefined : at.v > 0n
+  }
+  const crosses = (view: (node: Node) => Node) => { const a = isAbove(view, -1n), b = isAbove(view, 1n); return a !== undefined && b !== undefined && a !== b }
+  if (!hasAngle(left) && !hasAngle(right)) return crosses(node => node)
+  // Past one turn it is taken to be in degrees.
+  return crosses(inDegrees) || (whole.n < 7n && whole.n > -7n && crosses(node => node))
+}
+
 /** The solutions of b put into a, whose own aren't known. */
 function byTrying(a: Solutions, b: Solutions): Relation {
   const values = listOf(b)
   if (!values || b.all) return UNKNOWN
   const fits = values.map(value => {
-    const each = a.cases.map(c => fit(c.left, c.right, a.letter, value))
+    const each = a.cases.map(c => {
+      const own = fit(c.left, c.right, a.letter, value)
+      return own === 'no' && mayBeWhole(c, a.letter, value) ? 'unsure' : own
+    })
     return each.find(f => f === 'only') ?? each.find(f => f === 'yes') ?? each.find(f => f === 'unsure') ?? 'no'
   })
   return {
@@ -873,7 +902,12 @@ class Work {
       return this.say('unchecked', this.relation(wider, i).lost === '?' ? MAY_FIT : 'It is only some of the solutions.', wider)
     }
     const narrower = rivals.find(j => { const r = this.relation(j, i); return r.gained === 'some' && (r.lost !== 'some' || isCase(j)) })
-    if (narrower === undefined) return this.say('unchecked', 'It couldn’t be compared with the lines above.')
+    if (narrower === undefined) {
+      // An equation that nothing ties to those above is taken for a new problem once they are solved: cos x = 1/2 after x = 3, or after x² = −4.
+      const isOver = isBack || (!set.solved && !last.core && !!last.poly && countRealRoots(last.poly) === 0)
+      if (isOver && rivals.every(j => this.relation(j, i).gained === '?')) this.base = step.part = i
+      return this.say('unchecked', 'It couldn’t be compared with the lines above.')
+    }
     const extra = this.extra(narrower, i)
     return this.say('unchecked', extra ? `It lets in ${extra}, which doesn’t fit ${this.above(narrower, i)}.` : 'It lets in a value that doesn’t fit the line above.', narrower)
   }

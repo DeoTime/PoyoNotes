@@ -213,7 +213,7 @@ function inBase(node: Node, units: Unit[]): number | undefined {
       case 'pow': return work(n.a) ** work(n.b)
       default: {
         const value = attempt(n, new Map())
-        return typeof value === 'string' ? NaN : Number(value.v >> 196n) / 2 ** 60
+        return typeof value === 'string' ? NaN : Number(value.v) / 2 ** 256
       }
     }
   }
@@ -243,7 +243,9 @@ function lastDigit(side: Node, units: Unit[], zeros: boolean): number | undefine
 function isRough(x: number, y: number, side: Node, units: Unit[], about: boolean): boolean {
   const gap = Math.abs(x - y), size = Math.abs(x), last = lastDigit(side, units, false) ?? 0, zeros = lastDigit(side, units, true) ?? 0
   if (gap <= 0.500001 * last) return true
-  // 62.1 mi may be given as 60 mi.
+  // 62.1 mi may be given as 60 mi, and 32.2 km as 30 km. But 2 h is 120 min exactly, not 100.
+  const amount = size / last, isWhole = Math.abs(amount - Math.round(amount)) < 1e-9 * amount
+  if (last && !isWhole && gap <= 0.500001 * Math.min(zeros, last * 10 ** Math.floor(Math.log10(amount)))) return true
   return (gap <= 0.500001 * zeros && gap <= (about ? 0.34 : 0.05) * size) || (about && gap <= 0.1 * size)
 }
 

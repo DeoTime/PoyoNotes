@@ -35,7 +35,7 @@ table('one amount in two units, got wrong', 'wrong', ['1[h]30[min]=1.3[h]', '1[h
 
 table('conversions that were rounded', 'unread', [
   '20[min]\\approx 0.3[h]', '20[min]=0.3[h]', '45[min]=0.8[h]', '100[g]\\approx 0.2[lb]', '5[m]=16[ft]', '100[km]=60[mi]', '10[mi]\\approx 20[km]', '1[d]≈9\\times 10^4[s]',
-  '5[km]=5000[m]\\approx 3[mi]', 'A=2[m]50[cm]=1[m]^2',
+  '5[km]=5000[m]\\approx 3[mi]', '20[mi]=30[km]', '402[lb]=200000[g]', 'A=2[m]50[cm]=1[m]^2',
 ])
 table('conversions that are only wrong', 'wrong', [
   '5[km]\\approx 500[m]', '124[h]\\approx 10[d]', '1[h]=60[s]', '60[s]=1[h]', '1[km]=500[m]', '1[lb]\\approx 2.2[kg]', '2[h]=100[min]', '5[m]≈3[s]', '1[h]30[min]=5400[s]=1.4[h]', '20[min]=0.3[h]=500[s]',

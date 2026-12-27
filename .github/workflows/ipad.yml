@@ -67,6 +67,7 @@ jobs:
           same('A new problem', work('2x+1=7', 'x=3', '3x=12', 'x=4'), 'start follows unchecked follows')
           same('A wrong decimal sum', work('0.5\\times4=12'), 'wrong')
           same('A rounded one', work('1.3\\times1.5=2'), 'unchecked')
+          same('One digit', work('3.2\\times10^8\\times1.67=5\\times10^8'), 'unchecked')
           same('What can’t be read', work('\\sqrt{x}=x-2', '\\int x', '\\text{so }'), 'start unchecked unchecked')
           same('Units that differ', JSON.parse(checkUnits('5\\mathrm{m}+3\\mathrm{s}')).status, 'wrong')
           same('Units that agree', JSON.parse(checkUnits('90\\mathrm{km/h}=25\\mathrm{m/s}')).status, 'ok')
