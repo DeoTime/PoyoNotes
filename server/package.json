@@ -1,0 +1,12 @@
+{
+  "name": "notes-server",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "admin": "node src/admin.ts",
+    "sample": "node tools/fake-ipad.ts",
+    "test": "node --test"
+  }
+}

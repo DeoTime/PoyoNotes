@@ -1,0 +1,562 @@
+// Everything the server keeps: an SQLite database for the lists and words, and a folder of files named by their SHA-256.
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from 'node:fs'
+import { open } from 'node:fs/promises'
+import { join } from 'node:path'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { CHUNK, type Config } from './config.ts'
+import { full, HttpError, invalid, notFound } from './errors.ts'
+import type { Blob, Checked, Entry, EntryKind } from './shape.ts'
+
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+/** How long an old revision or a deleted notebook can be brought back. */
+export const KEEP = 30 * DAY
+/** How long a file that nothing refers to waits for the list that will name it. */
+export const GRACE = DAY
+const CODE_LIFE = 10 * 60_000
+/** Without 0, O, 1, I, L and U, which are easily misread. */
+const CODE_LETTERS = '23456789ABCDEFGHJKMNPQRSTVWXYZ'
+
+export type Kind = 'ipad' | 'viewer'
+export type Device = { id: string; name: string; kind: Kind }
+export type DocKind = 'view' | 'backup' | 'library'
+/** What a writer believes is stored: nothing yet, or this revision. */
+export type Expected = { none: true } | { none: false; rev: number }
+export type Change = { id: string; viewRev: number; backupRev: number; deleted: boolean }
+export type Segment = { text: string; hit: boolean }
+export type Found = { kind: EntryKind; id: string; notebookID: string | null; number: number | null; snippet: Segment[] }
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS codes (hash BLOB PRIMARY KEY, expires INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, token BLOB NOT NULL,
+  paired INTEGER NOT NULL, seen INTEGER NOT NULL, sent INTEGER, revoked INTEGER
+) STRICT, WITHOUT ROWID;
+-- One row for each notebook there has ever been. A revision of 0 means there is none now.
+CREATE TABLE IF NOT EXISTS notebooks (
+  id TEXT PRIMARY KEY, rev INTEGER NOT NULL, view INTEGER NOT NULL DEFAULT 0, backup INTEGER NOT NULL DEFAULT 0, deleted INTEGER
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS notebooks_rev ON notebooks (rev);
+-- Every revision of a view, a backup or the library. "ended" is when a newer one or a deletion took its place.
+CREATE TABLE IF NOT EXISTS docs (
+  rev INTEGER PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, device TEXT NOT NULL,
+  made INTEGER NOT NULL, ended INTEGER
+) STRICT;
+CREATE INDEX IF NOT EXISTS docs_id ON docs (id, kind, rev);
+CREATE INDEX IF NOT EXISTS docs_ended ON docs (ended) WHERE ended IS NOT NULL;
+CREATE TABLE IF NOT EXISTS refs (rev INTEGER NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY (rev, sha256)) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS refs_sha256 ON refs (sha256);
+CREATE TABLE IF NOT EXISTS blobs (sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, touched INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+-- What a search looks through. "owner" is the notebook, or "library", that the words came with.
+CREATE TABLE IF NOT EXISTS entries (
+  n INTEGER PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, notebook TEXT, number INTEGER, text TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS entries_owner ON entries (owner);
+CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5 (text, content = 'entries', content_rowid = 'n', tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3');
+CREATE TRIGGER IF NOT EXISTS entries_added AFTER INSERT ON entries BEGIN
+  INSERT INTO words (rowid, text) VALUES (new.n, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS entries_removed AFTER DELETE ON entries BEGIN
+  INSERT INTO words (words, rowid, text) VALUES ('delete', old.n, old.text);
+END;
+`
+
+const LIBRARY = 'library'
+const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest()
+const readable = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '')
+
+type Upload = { stop: () => void; done: Promise<void> }
+
+export class Store {
+  readonly config: Config
+  readonly db: DatabaseSync
+  private readonly now: () => number
+  private readonly uploads = new Map<string, Upload>()
+  private readonly waiting = new Set<() => void>()
+
+  constructor(config: Config, now: () => number = Date.now) {
+    this.config = config
+    this.now = now
+    mkdirSync(join(config.data, 'blobs'), { recursive: true, mode: 0o700 })
+    mkdirSync(join(config.data, 'partial'), { recursive: true, mode: 0o700 })
+    this.db = new DatabaseSync(join(config.data, 'notes.sqlite'), { timeout: 10_000 })
+    // secure_delete overwrites what is erased, which a purge promises.
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON; PRAGMA temp_store = MEMORY;')
+    this.write(() => {
+      this.db.exec(SCHEMA)
+      this.db.exec("INSERT INTO words (words, rank) VALUES ('secure-delete', 1)")
+      this.run("INSERT OR IGNORE INTO meta VALUES ('server', ?), ('rev', '0')", randomUUID())
+    })
+  }
+
+  close() {
+    this.db.close()
+  }
+
+  // MARK: The database
+
+  private all<T>(sql: string, ...values: SQLInputValue[]): T[] {
+    return this.db.prepare(sql).all(...values) as T[]
+  }
+
+  private one<T>(sql: string, ...values: SQLInputValue[]): T | undefined {
+    return this.db.prepare(sql).get(...values) as T | undefined
+  }
+
+  private run(sql: string, ...values: SQLInputValue[]) {
+    return this.db.prepare(sql).run(...values)
+  }
+
+  private write<T>(work: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = work()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  get server(): { id: string; name: string } {
+    return { id: this.one<{ value: string }>("SELECT value FROM meta WHERE key = 'server'")!.value, name: this.config.name }
+  }
+
+  get rev(): number {
+    return Number(this.one<{ value: string }>("SELECT value FROM meta WHERE key = 'rev'")!.value)
+  }
+
+  private nextRev(): number {
+    const rev = this.rev + 1
+    this.run("UPDATE meta SET value = ? WHERE key = 'rev'", String(rev))
+    return rev
+  }
+
+  // MARK: Devices
+
+  /** A code to type on a device, good once and for ten minutes. */
+  makeCode(): string {
+    let code = ''
+    // Bytes past the last whole run of letters are thrown away, so that every letter is as likely.
+    const fair = 256 - 256 % CODE_LETTERS.length
+    while (code.length < 8) {
+      for (const byte of randomBytes(16)) if (byte < fair && code.length < 8) code += CODE_LETTERS[byte % CODE_LETTERS.length]
+    }
+    this.run('DELETE FROM codes WHERE expires <= ?', this.now())
+    this.run('INSERT INTO codes VALUES (?, ?)', sha256(code), this.now() + CODE_LIFE)
+    return `${code.slice(0, 4)}-${code.slice(4)}`
+  }
+
+  /** Uses up a code and gives the device its token, which is never stored and can't be shown again. */
+  pair(code: string, device: Device): string | null {
+    return this.write(() => {
+      const used = this.run('DELETE FROM codes WHERE hash = ? AND expires > ?', sha256(readable(code)), this.now())
+      if (used.changes !== 1) return null
+      const token = randomBytes(32).toString('base64url')
+      this.run('INSERT OR REPLACE INTO devices VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)',
+        device.id, device.name, device.kind, sha256(token), this.now(), this.now())
+      return token
+    })
+  }
+
+  device(token: string): Device | null {
+    const hash = sha256(token)
+    let found: (Device & { seen: number }) | null = null
+    for (const row of this.all<Device & { token: Uint8Array; seen: number }>('SELECT id, name, kind, token, seen FROM devices WHERE revoked IS NULL')) {
+      if (timingSafeEqual(row.token, hash)) found = row
+    }
+    if (!found) return null
+    if (this.now() - found.seen > 5000) this.run('UPDATE devices SET seen = ? WHERE id = ?', this.now(), found.id)
+    return { id: found.id, name: found.name, kind: found.kind }
+  }
+
+  devices() {
+    return this.all<Device & { paired: number; seen: number; sent: number | null; revoked: number | null }>(
+      'SELECT id, name, kind, paired, seen, sent, revoked FROM devices ORDER BY paired')
+  }
+
+  revoke(id: string): boolean {
+    return this.run('UPDATE devices SET revoked = ? WHERE id = ? AND revoked IS NULL', this.now(), id).changes === 1
+  }
+
+  /** The iPad heard from last: when that was, and when it last changed something here. */
+  lastSync(): { name: string; seenAt: string; sentAt: string | null } | null {
+    const row = this.one<{ name: string; seen: number; sent: number | null }>(
+      "SELECT name, seen, sent FROM devices WHERE kind = 'ipad' AND revoked IS NULL ORDER BY seen DESC LIMIT 1")
+    if (!row) return null
+    return { name: row.name, seenAt: new Date(row.seen).toISOString(), sentAt: row.sent === null ? null : new Date(row.sent).toISOString() }
+  }
+
+  // MARK: Files
+
+  private path(hash: string): string {
+    return join(this.config.data, 'blobs', hash.slice(0, 2), hash)
+  }
+
+  private partial(hash: string): string {
+    return join(this.config.data, 'partial', hash)
+  }
+
+  private sizeOf(file: string): number {
+    return statSync(file, { throwIfNoEntry: false })?.size ?? 0
+  }
+
+  /** What is in use, in bytes: files, unfinished uploads and the database. */
+  used(): number {
+    const { blobs } = this.one<{ blobs: number }>('SELECT coalesce(sum(size), 0) AS blobs FROM blobs')!
+    const pages = this.one<{ bytes: number }>(
+      'SELECT (page_count - freelist_count) * page_size AS bytes FROM pragma_page_count, pragma_freelist_count, pragma_page_size')!.bytes
+    const partial = readdirSync(join(this.config.data, 'partial')).reduce((sum, name) => sum + this.sizeOf(this.partial(name)), 0)
+    return blobs + pages + partial
+  }
+
+  free(): number {
+    const disk = statfsSync(this.config.data)
+    return Math.max(0, Math.floor(Math.min(this.config.limit - this.used(), disk.bavail * disk.bsize - this.config.reserve)))
+  }
+
+  /** Lets go of the oldest replaced revisions while `bytes` don't fit. What is current, or was deleted, is never let go of. */
+  private makeRoom(bytes: number) {
+    while (bytes > this.free()) {
+      const old = this.all<{ rev: number }>(
+        `SELECT rev FROM docs WHERE ended IS NOT NULL AND ended < ?
+         AND (kind = 'library' OR (SELECT deleted FROM notebooks WHERE id = docs.id) IS NULL) ORDER BY ended LIMIT 20`, this.now() - GRACE)
+      if (old.length === 0) throw full()
+      this.write(() => old.forEach(({ rev }) => this.forget(rev)))
+      this.collect(this.now() - GRACE)
+    }
+  }
+
+  /** What is still to be sent of these files, and from where. Those already here are kept a while for the list to come. */
+  missing(wanted: Blob[]): { sha256: string; offset: number }[] {
+    return this.write(() => {
+      const touch = this.db.prepare('UPDATE blobs SET touched = ? WHERE sha256 = ?')
+      return wanted.filter(blob => touch.run(this.now(), blob.sha256).changes === 0)
+        .map(blob => ({ sha256: blob.sha256, offset: this.offset(blob) }))
+    })
+  }
+
+  private offset(blob: Blob): number {
+    const size = this.sizeOf(this.partial(blob.sha256))
+    return size > blob.size ? 0 : size
+  }
+
+  hasBlob(hash: string): boolean {
+    return this.one('SELECT 1 FROM blobs WHERE sha256 = ?', hash) !== undefined
+  }
+
+  /** Adds one piece to a file. What arrives before a connection drops is kept. */
+  async receive(blob: Blob, offset: number, body: AsyncIterable<Buffer>, stop: () => void): Promise<{ offset: number; done: boolean }> {
+    // A second upload of the same file is most likely the same iPad, trying again after losing the first.
+    for (let earlier = this.uploads.get(blob.sha256); earlier; earlier = this.uploads.get(blob.sha256)) {
+      earlier.stop()
+      await earlier.done
+    }
+    const { promise: done, resolve } = Promise.withResolvers<void>()
+    this.uploads.set(blob.sha256, { stop, done })
+    try {
+      return await this.append(blob, offset, body)
+    } finally {
+      this.uploads.delete(blob.sha256)
+      resolve()
+    }
+  }
+
+  private async append(blob: Blob, offset: number, body: AsyncIterable<Buffer>) {
+    const stored = this.one<{ size: number }>('SELECT size FROM blobs WHERE sha256 = ?', blob.sha256)
+    if (stored) {
+      if (stored.size !== blob.size) throw invalid('size is not the size of the file with this hash.')
+      return { offset: blob.size, done: true }
+    }
+    const file = this.partial(blob.sha256)
+    if (this.sizeOf(file) > blob.size) rmSync(file)
+    let have = this.sizeOf(file)
+    if (offset !== have) throw new HttpError(409, 'offset', 'Continue from the offset given.', { offset: have })
+    this.makeRoom(blob.size - have)
+
+    const handle = await open(file, have > 0 ? 'r+' : 'w', 0o600)
+    try {
+      for await (const piece of body) {
+        const most = Math.min(blob.size, offset + CHUNK)
+        if (have + piece.length > most) {
+          await handle.truncate(offset)
+          throw most === blob.size ? invalid('More was sent than size says.') : new HttpError(413, 'too_large', 'Send at most 4 MiB at a time.')
+        }
+        for (let written = 0; written < piece.length;) {
+          const { bytesWritten } = await handle.write(piece, written, piece.length - written, have)
+          written += bytesWritten
+          have += bytesWritten
+        }
+      }
+      if (have < blob.size) return { offset: have, done: false }
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+
+    const hash = createHash('sha256')
+    for await (const piece of createReadStream(file)) hash.update(piece)
+    if (hash.digest('hex') !== blob.sha256) {
+      rmSync(file)
+      throw new HttpError(422, 'hash', 'The file does not match its hash. Send it again from the start.')
+    }
+    mkdirSync(join(this.path(blob.sha256), '..'), { recursive: true, mode: 0o700 })
+    renameSync(file, this.path(blob.sha256))
+    this.run('INSERT INTO blobs VALUES (?, ?, ?)', blob.sha256, blob.size, this.now())
+    return { offset: blob.size, done: true }
+  }
+
+  blob(hash: string): { path: string; size: number } {
+    const row = this.one<{ size: number }>('SELECT size FROM blobs WHERE sha256 = ?', hash)
+    if (!row) throw notFound('This file is not on the server.')
+    return { path: this.path(hash), size: row.size }
+  }
+
+  // MARK: Views, backups and the library
+
+  private latest(kind: DocKind, id: string) {
+    return this.one<{ rev: number; device: string; json: string; ended: number | null }>(
+      'SELECT rev, device, json, ended FROM docs WHERE id = ? AND kind = ? ORDER BY rev DESC LIMIT 1', id, kind)
+  }
+
+  private conflict(rev: number, device: string): HttpError {
+    const name = this.one<{ name: string }>('SELECT name FROM devices WHERE id = ?', device)?.name ?? ''
+    return new HttpError(412, 'conflict', 'Something newer is stored.', { rev, device: { id: device, name } })
+  }
+
+  /** Stores a new revision once every file it names is here and nobody else got in between. */
+  commit(kind: DocKind, id: string, checked: Checked, expected: Expected, device: Device): number {
+    const json = JSON.stringify(checked.doc)
+    this.makeRoom(Buffer.byteLength(json))
+    const rev = this.write(() => {
+      const last = this.latest(kind, id)
+      const current = last && last.ended === null ? last : undefined
+      if (current) {
+        if (expected.none || expected.rev !== current.rev) {
+          // The answer to this very commit was lost on the way: it is stored already.
+          if (current.device === device.id && current.json === json) return current.rev
+          throw this.conflict(current.rev, current.device)
+        }
+      } else if (!expected.none && expected.rev !== 0 && expected.rev !== last?.rev) {
+        // Someone deleted it, or it was purged. An edit of the last revision there was still brings it back.
+        const gone = this.one<{ rev: number }>('SELECT rev FROM notebooks WHERE id = ?', id)
+        if (expected.rev !== gone?.rev) throw this.conflict(gone?.rev ?? 0, last?.device ?? '')
+      }
+      this.checkBlobs(checked.blobs)
+      return this.store(kind, id, json, checked, device.id)
+    })
+    this.wake()
+    return rev
+  }
+
+  private checkBlobs(blobs: Map<string, number>) {
+    const find = this.db.prepare('SELECT size FROM blobs WHERE sha256 = ?')
+    const missing: { sha256: string; offset: number }[] = []
+    for (const [sha256, size] of blobs) {
+      const row = find.get(sha256) as { size: number } | undefined
+      if (!row) missing.push({ sha256, offset: this.offset({ sha256, size }) })
+      else if (row.size !== size) throw invalid('A file is not the size this list says.')
+    }
+    if (missing.length > 0) throw new HttpError(409, 'missing_blobs', 'Send these files first.', { missing })
+  }
+
+  private store(kind: DocKind, id: string, json: string, checked: Checked, device: string): number {
+    const rev = this.nextRev(), now = this.now()
+    this.run('UPDATE docs SET ended = ? WHERE id = ? AND kind = ? AND ended IS NULL', now, id, kind)
+    this.run('INSERT INTO docs VALUES (?, ?, ?, ?, ?, ?, NULL)', rev, kind, id, json, device, now)
+    const refer = this.db.prepare('INSERT INTO refs VALUES (?, ?)')
+    for (const hash of checked.blobs.keys()) refer.run(rev, hash)
+    if (kind !== 'library') {
+      this.run(`INSERT INTO notebooks (id, rev, ${kind}) VALUES (?1, ?2, ?2) ON CONFLICT (id) DO UPDATE SET rev = ?2, ${kind} = ?2, deleted = NULL`, id, rev)
+    }
+    if (kind !== 'backup') this.index(id, checked.entries)
+    this.run('UPDATE devices SET sent = ?, seen = ? WHERE id = ?', now, now, device)
+    return rev
+  }
+
+  /** Changes only the entries that differ: most commits come from one page. */
+  private index(owner: string, entries: Entry[]) {
+    const key = (entry: Entry) => JSON.stringify([entry.kind, entry.item, entry.notebook, entry.number, entry.text])
+    const wanted = new Map(entries.map(entry => [key(entry), entry]))
+    const remove = this.db.prepare('DELETE FROM entries WHERE n = ?')
+    for (const row of this.all<Entry & { n: number }>('SELECT n, kind, item, notebook, number, text FROM entries WHERE owner = ?', owner)) {
+      if (!wanted.delete(key(row))) remove.run(row.n)
+    }
+    const add = this.db.prepare('INSERT INTO entries (owner, kind, item, notebook, number, text) VALUES (?, ?, ?, ?, ?, ?)')
+    for (const entry of wanted.values()) add.run(owner, entry.kind, entry.item, entry.notebook, entry.number, entry.text)
+  }
+
+  read(kind: DocKind, id: string = LIBRARY): { rev: number; json: string } {
+    const last = this.latest(kind, id)
+    if (!last || last.ended !== null) throw notFound(kind === 'library' ? 'No library has been sent yet.' : 'This notebook is not on the server.')
+    return { rev: last.rev, json: last.json }
+  }
+
+  /** Deletes a notebook. It can be brought back for 30 days, unless it is purged: then nothing of it stays. */
+  remove(id: string, expected: Expected | null, purge: boolean, device: Device): number {
+    const rev = this.write(() => {
+      const row = this.one<{ rev: number; view: number; backup: number; deleted: number | null }>('SELECT * FROM notebooks WHERE id = ?', id)
+      if (!row) throw notFound('This notebook is not on the server.')
+      if (row.deleted !== null) {
+        // Deleted already: the answer was lost on the way, or it is now to be purged as well.
+        if (!purge || this.history(id).length === 0) return row.rev
+      } else if (expected && (expected.none || expected.rev === 0 || ![row.rev, row.view, row.backup].includes(expected.rev))) {
+        throw this.conflict(row.rev, this.one<{ device: string }>('SELECT device FROM docs WHERE rev = ?', row.rev)?.device ?? '')
+      }
+      const rev = this.nextRev(), now = this.now()
+      this.run('UPDATE notebooks SET rev = ?, view = 0, backup = 0, deleted = coalesce(deleted, ?) WHERE id = ?', rev, now, id)
+      this.index(id, [])
+      if (purge) {
+        const docs = this.all<{ rev: number }>('SELECT rev FROM docs WHERE id = ?', id)
+        const hashes = this.all<{ sha256: string }>('SELECT DISTINCT sha256 FROM refs JOIN docs USING (rev) WHERE id = ?', id)
+        docs.forEach(doc => this.forget(doc.rev))
+        const age = this.db.prepare('UPDATE blobs SET touched = 0 WHERE sha256 = ?')
+        hashes.forEach(({ sha256 }) => age.run(sha256))
+      } else {
+        this.run('UPDATE docs SET ended = ? WHERE id = ? AND ended IS NULL', now, id)
+      }
+      this.run('UPDATE devices SET sent = ?, seen = ? WHERE id = ?', now, now, device.id)
+      return rev
+    })
+    if (purge) {
+      this.collect(1)
+      // The log still holds the pages as they were.
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    }
+    this.wake()
+    return rev
+  }
+
+  changes(since: number) {
+    const rev = this.rev
+    // A number from the future comes from before the server was put back from a copy. Everything is news then.
+    const from = since > rev ? 0 : since
+    const rows = this.all<{ id: string; view: number; backup: number; deleted: number | null }>(
+      'SELECT id, view, backup, deleted FROM notebooks WHERE rev > ? ORDER BY rev', from)
+    const notebooks: Change[] = rows.map(row => ({ id: row.id, viewRev: row.view, backupRev: row.backup, deleted: row.deleted !== null }))
+    const library = this.latest('library', LIBRARY)
+    return { rev, notebooks, libraryRev: library?.rev ?? 0 }
+  }
+
+  /** Waits until something changes, or for `limit` milliseconds. */
+  change(limit: number, signal: AbortSignal): Promise<void> {
+    return new Promise(resolve => {
+      const end = () => {
+        clearTimeout(timer)
+        this.waiting.delete(end)
+        signal.removeEventListener('abort', end)
+        resolve()
+      }
+      const timer = setTimeout(end, limit)
+      this.waiting.add(end)
+      signal.addEventListener('abort', end)
+    })
+  }
+
+  wake() {
+    for (const end of Array.from(this.waiting)) end()
+  }
+
+  // MARK: Search
+
+  search(query: string, most = 40): Found[] {
+    const terms = (query.normalize('NFC').match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).slice(0, 12)
+    if (terms.length === 0) return []
+    const match = terms.map(term => `"${term}"*`).join(' ')
+    const find = this.db.prepare(
+      `SELECT kind, item AS id, notebook AS notebookID, number, snippet(words, 0, char(1), char(2), '…', 18) AS snippet
+       FROM words JOIN entries ON entries.n = words.rowid WHERE words MATCH ? AND kind = ? ORDER BY rank LIMIT ?`)
+    const kinds: EntryKind[] = ['notebook', 'page', 'recording', 'mistake', 'homework']
+    return kinds.flatMap(kind => find.all(match, kind, most) as (Omit<Found, 'snippet'> & { snippet: string })[])
+      .map(row => ({ ...row, snippet: segments(row.snippet) }))
+  }
+
+  // MARK: Tidying
+
+  private forget(rev: number) {
+    this.run('DELETE FROM refs WHERE rev = ?', rev)
+    this.run('DELETE FROM docs WHERE rev = ?', rev)
+  }
+
+  /** Erases the files nothing refers to that were last asked about before `before`. */
+  private collect(before: number): number {
+    const loose = this.all<{ sha256: string }>(
+      'SELECT sha256 FROM blobs WHERE touched < ? AND NOT EXISTS (SELECT 1 FROM refs WHERE refs.sha256 = blobs.sha256)', before)
+    this.write(() => {
+      const remove = this.db.prepare('DELETE FROM blobs WHERE sha256 = ?')
+      loose.forEach(({ sha256 }) => remove.run(sha256))
+    })
+    loose.forEach(({ sha256 }) => rmSync(this.path(sha256), { force: true }))
+    return loose.length
+  }
+
+  /** Done at the start and every hour: lets go of what is past its time, and of files a crash left behind. */
+  clean(): { revisions: number; files: number } {
+    const now = this.now()
+    const old = this.all<{ rev: number }>('SELECT rev FROM docs WHERE ended < ?', now - KEEP)
+    this.write(() => {
+      old.forEach(({ rev }) => this.forget(rev))
+      this.run('DELETE FROM codes WHERE expires <= ?', now)
+      this.run('DELETE FROM devices WHERE revoked < ?', now - KEEP)
+    })
+    let files = this.collect(now - GRACE)
+    const stale = (path: string) => (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? now) < now - 2 * DAY
+    for (const name of readdirSync(join(this.config.data, 'partial'))) {
+      if (!this.uploads.has(name) && stale(this.partial(name))) rmSync(this.partial(name), { force: true }), files++
+    }
+    for (const folder of readdirSync(join(this.config.data, 'blobs'))) {
+      for (const name of readdirSync(join(this.config.data, 'blobs', folder))) {
+        if (!this.hasBlob(name) && stale(this.path(name))) rmSync(this.path(name), { force: true }), files++
+      }
+    }
+    this.db.exec('PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE)')
+    return { revisions: old.length, files }
+  }
+
+  // MARK: For the admin command
+
+  history(id: string) {
+    return this.all<{ rev: number; kind: DocKind; made: number; ended: number | null; bytes: number }>(
+      'SELECT rev, kind, made, ended, length(json) AS bytes FROM docs WHERE id = ? ORDER BY rev DESC', id)
+  }
+
+  titles(): { id: string; title: string; rev: number; deleted: number | null }[] {
+    return this.all(`SELECT id, rev, deleted, coalesce((SELECT json ->> '$.title' FROM docs
+      WHERE docs.id = notebooks.id AND kind = 'view' ORDER BY docs.rev DESC LIMIT 1), '') AS title FROM notebooks ORDER BY title`)
+  }
+
+  /** Makes old revisions current again, as new ones: one of them, or the last view and backup of a deleted notebook. */
+  restore(id: string, revs: number[], check: (kind: DocKind, value: unknown, id: string) => Checked): number[] {
+    return this.write(() => revs.map(rev => {
+      const row = this.one<{ kind: DocKind; json: string; device: string }>('SELECT kind, json, device FROM docs WHERE rev = ? AND id = ?', rev, id)
+      if (!row) throw notFound('There is no such revision.')
+      return this.store(row.kind, id, row.json, check(row.kind, JSON.parse(row.json), id), row.device)
+    }))
+  }
+
+  /** The files that are gone from the disk or no longer match their hash. */
+  async damaged(): Promise<string[]> {
+    const bad: string[] = []
+    for (const { sha256: name } of this.all<{ sha256: string }>('SELECT sha256 FROM blobs')) {
+      const hash = createHash('sha256')
+      if (existsSync(this.path(name))) for await (const piece of createReadStream(this.path(name))) hash.update(piece)
+      if (hash.digest('hex') !== name) bad.push(name)
+    }
+    return bad
+  }
+
+  /** Forgets that files are here, so that the iPad sends them again with its next change that names them. */
+  drop(hashes: string[]) {
+    this.write(() => hashes.forEach(hash => this.run('DELETE FROM blobs WHERE sha256 = ?', hash)))
+    hashes.forEach(hash => rmSync(this.path(hash), { force: true }))
+  }
+}
+
+/** A snippet with its matches between the characters 1 and 2, as pieces that can be shown without reading any markup. */
+export function segments(marked: string): Segment[] {
+  return marked.split(/(\u0001[^\u0002]*\u0002)/).filter(part => part !== '')
+    .map(part => part.startsWith('\u0001') ? { text: part.slice(1, -1), hit: true } : { text: part, hit: false })
+}
