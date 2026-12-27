@@ -223,11 +223,11 @@ private struct WorkActions: View {
             switch model.explaining.phase {
             case .working where model.isAsking:
                 ProgressView { Text(isWrong ? "Looking for the mistake…" : "Checking with OpenAI…").foregroundStyle(Color.ink) }.accessibilityIdentifier("work.explaining")
-            case .failed, .needsKey:
+            case .failed where model.askingFailed, .needsKey where model.askingFailed:
                 Text(model.explaining.failure?.message ?? String(localized: "Add your OpenAI key in Settings first."))
                     .font(.footnote).foregroundStyle(Color.tomato)
                     .fixedSize(horizontal: false, vertical: true)
-            case .idle, .working: EmptyView()
+            default: EmptyView()
             }
             (dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Space.x3)) : AnyLayout(HStackLayout(spacing: Space.x3))) {
                 if let unmark {

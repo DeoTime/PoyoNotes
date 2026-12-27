@@ -258,6 +258,7 @@ final class WorkTests: XCTestCase {
             [("2x+3=7", ""), ("", "divide both sides by 2"), ("x=2", "")],
             [("", "Find the integral"), ("\\int 2x\\,dx", "")],
             [("\\sum_{n=1}^{5}n", "")],
+            [("\\begin{cases}x+y=3\\\\x-y=1\\end{cases}", "")],
         ]
         for lines in cases {
             let openAI = FakeOpenAI(try reading(lines))
@@ -282,12 +283,33 @@ final class WorkTests: XCTestCase {
         XCTAssertFalse(model.isWording(2))
     }
 
+    func testWordsThatOpenAINamesAreShownAsTheMistake() async throws {
+        let lines = [integralLines[0], (latex: "", words: "raise the power, no need to divide"), integralLines[1]]
+        let openAI = FakeOpenAI(try reading(lines), #"{"line":2,"why":"You do need to divide.","fixed":""}"#)
+        let model = WorkModel(ink: [written()], client: { openAI.client })
+        model.read()
+        await waitUntil { model.isExplained }
+        XCTAssertEqual(model.mistake?.line, 1)
+        XCTAssertEqual([0, 1, 2].map { model.opinion(of: $0) }, [.fine, .wrong, .afterMistake])
+    }
+
+    func testAFailureIsOnlyShownForTheLinesItWasAbout() async throws {
+        let openAI = FakeOpenAI(try reading(integralLines))
+        let model = WorkModel(ink: [written()], client: { openAI.client })
+        model.read()
+        await waitUntil { model.askingFailed }
+        model.edit(model.lines[1].id, "=x^{2}+D")
+        XCTAssertFalse(model.askingFailed)
+    }
+
     func testAQuestionAboutChangedLinesIsReplaced() async throws {
         let openAI = FakeOpenAI(try reading(integralLines), #"{"line":0,"why":"","fixed":""}"#), isOpen = Box(false)
         let plain = openAI.client
         let held = SolveClient(key: plain.key) { request in
             if String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("mistake in their working") {
                 while await !isOpen.value { try await Task.sleep(for: .milliseconds(10)) }
+                // Called off between two looks, it would be sent all the same.
+                try Task.checkCancellation()
             }
             return try await plain.send(request)
         }

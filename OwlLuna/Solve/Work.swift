@@ -172,9 +172,11 @@ final class WorkModel {
     /// Whether a line has only words on it.
     func isWording(_ index: Int) -> Bool { lines.indices.contains(index) && !hasMaths(index) && !lines[index].text.words.isEmpty }
 
-    /// Whether it is the first mathematics there is and says nothing that could be wrong, such as an integral with no answer.
+    /// Whether it is the first mathematics there is and says nothing that could be wrong, such as an integral with no answer or a system to solve.
     func isQuestion(_ index: Int) -> Bool {
-        hasMaths(index) && index == lines.indices.first { hasMaths($0) } && !Self.saysEqual(lines[index].text.latex)
+        guard hasMaths(index), index == lines.indices.first(where: { hasMaths($0) }) else { return false }
+        let latex = lines[index].text.latex
+        return latex.contains("\\begin{cases}") || !Self.saysEqual(latex)
     }
 
     /// Whether it has an equals sign that isn't in braces, as the one under a sum is.
@@ -194,19 +196,23 @@ final class WorkModel {
     }
 
     /// Whether OpenAI is looking at the lines as they are now.
-    var isAsking: Bool {
-        guard explaining.phase == .working, let asked else { return false }
-        return asked.texts == texts && asked.checks == checks
-    }
+    var isAsking: Bool { explaining.phase == .working && isAboutThese }
+
+    /// Whether OpenAI couldn't be asked about the lines as they are now.
+    var askingFailed: Bool { [.failed, .needsKey].contains(explaining.phase) && isAboutThese }
+
+    /// Whether what OpenAI was last asked was about the lines as they are now.
+    private var isAboutThese: Bool { asked.map { $0.texts == texts && $0.checks == checks } ?? false }
 
     /// What OpenAI made of a line that this device couldn't check.
     enum Opinion { case fine, wrong, afterMistake }
 
     func opinion(of index: Int) -> Opinion? {
-        guard isExplained, let reply = explained?.reply, checks.indices.contains(index), checks[index].status == .unchecked, hasMaths(index) else { return nil }
+        guard isExplained, let reply = explained?.reply, checks.indices.contains(index), checks[index].status == .unchecked else { return nil }
         // An answer about a line that this device proved right, or that isn't there, says nothing about the others.
         guard reply.line == 0 || reply.line - 1 == mistake?.line else { return nil }
-        guard let mistake, index >= mistake.line else { return .fine }
+        // Nobody has looked at words, or at what couldn't be read, unless OpenAI names that very line.
+        guard let mistake, index >= mistake.line else { return hasMaths(index) ? .fine : nil }
         return index == mistake.line ? .wrong : .afterMistake
     }
 
