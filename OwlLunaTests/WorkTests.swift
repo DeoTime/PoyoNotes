@@ -227,6 +227,16 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(lines.map(\.picture), [0, 0, 0])
     }
 
+    func testChemistryIsNotCheckedAsMaths() async throws {
+        for reply in [#"{"status":"chemistry","lines":[]}"#,
+                      #"{"status":"math","lines":[{"latex":"H-O-H","words":"","picture":1,"left":0,"top":0,"right":500,"bottom":400}]}"#] {
+            do {
+                _ = try await FakeOpenAI(reply).client.readWork([Data([1])])
+                XCTFail("read as working")
+            } catch { XCTAssertEqual(error as? SolveError, .chemistry) }
+        }
+    }
+
     // MARK: From ink to marks
 
     func testWorkingIsReadCheckedExplainedAndMarked() async throws {

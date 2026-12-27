@@ -24,9 +24,7 @@ final class PencilGestureUITests: XCTestCase {
         let scribble = app.switches["settings.pencil.scribble"]
         for _ in 0..<6 where !scribble.exists || !scribble.isHittable { app.scrollSettings() }
         XCTAssertTrue(scribble.waitForExistence(timeout: 5))
-        XCTAssertEqual(scribble.value as? String, "0", "scribble erasing starts off")
-        scribble.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        XCTAssertEqual(scribble.value as? String, "1", "the gesture can be enabled explicitly")
+        XCTAssertEqual(scribble.value as? String, "1", "scribble erasing starts on")
         app.buttons["Done"].firstMatch.tap()
         notebook.tap()
         let canvas = app.descendants(matching: .any)["page.canvas.1"]

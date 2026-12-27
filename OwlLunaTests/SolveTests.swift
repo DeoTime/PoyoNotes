@@ -46,9 +46,11 @@ final class SolveTests: XCTestCase {
 
     func testWrittenLinesComeBackForEachPicture() async throws {
         let two = [Data([1]), Data([2])]
-        let lines = try await client(reply(#"{"pieces":[{"lines":["$x^2=4$"," "]},{"lines":[]}]}"#)).transcribe(two)
+        let lines = try await client(reply(#"{"pieces":[{"kind":"math","lines":["$x^2=4$"," "]},{"kind":"math","lines":[]}]}"#)).transcribe(two)
         XCTAssertEqual(lines, [["x^2=4"], []])
-        let short = try client(reply(#"{"pieces":[{"lines":["x"]}]}"#))
+        let chemistry = try await client(reply(#"{"pieces":[{"kind":"drawing","lines":["C-C"]},{"kind":"math","lines":["H-O-H"]}]}"#)).transcribe(two)
+        XCTAssertEqual(chemistry, [nil, nil], "a structure is a drawing, even one read as maths")
+        let short = try client(reply(#"{"pieces":[{"kind":"math","lines":["x"]}]}"#))
         let found = await failure { _ = try await short.transcribe(two) }
         XCTAssertEqual(found, .badReply, "there is no telling which picture it is about")
         let none = try await short.transcribe([])
@@ -87,6 +89,11 @@ final class SolveTests: XCTestCase {
         XCTAssertEqual(found, .badReply)
         found = await failure { _ = try await none.read([Data([1])]) }
         XCTAssertEqual(found, .noMath)
+        for text in [#"{"status":"chemistry","latex":""}"#, #"{"status":"math","latex":"O=C=O"}"#] {
+            let chemistry = try client(reply(text))
+            found = await failure { _ = try await chemistry.read([Data([1])]) }
+            XCTAssertEqual(found, .chemistry)
+        }
     }
 
     func testTheAnswerStaysOnThePageAndLosesItsCheckWhenEdited() throws {

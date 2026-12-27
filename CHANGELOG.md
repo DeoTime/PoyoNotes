@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Scribbling over a formula or typed text with a pen deletes it, as it does ink. One Undo brings everything back.
+- Math Pen, Solve, Turn into Formula and Check My Work tell chemistry from maths. Lewis structures and other drawings stay as ink, and a reaction written along a line is set with its arrow and upright symbols.
 - In LiveContainer the app updates itself. It looks for a newer released build a few times a day, fetches it over Wi-Fi, and puts it in its own place once it has been out of sight for a moment. A build that stops twice as it opens is replaced by the one before it, and Settings › Updates can go back by hand. Only a build released from `ipad.yml` does this; no other build of the app looks for updates.
 - Homework. A course's page lists what is due, soonest first, with the homework of the units inside it. Each piece can have a day it is due and the page it is done on, and a tap on its box ticks it off. What is overdue or due within a week also stands on All Notebooks, and All Homework lists everything. A notebook's title menu has Add to Homework, which links the page on show. Homework is in backups. iCloud sync doesn't carry it.
 - Settings › Server connects a server of your own. It keeps a picture and the words of every page to read on a computer, and a backup of the notebooks to restore from. Locked notebooks are never sent, and recordings only if you turn that on.
@@ -25,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- Scribble to Erase is on unless you turn it off in Settings › Apple Pencil.
 - The sidebar's Shelves are now Courses: a folder at the top level is a course and one inside it is a unit. New Course is also in the New menu and on an empty library.
 - A new logo: an owl in round glasses on a red pencil, in front of a full moon. The app icon has it in all six colours, each with its own pencil, and Settings › About shows it too.
 

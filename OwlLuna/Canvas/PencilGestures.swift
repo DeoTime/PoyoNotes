@@ -58,18 +58,34 @@ enum ScribbleRecognizer {
 
     /// Whether an earlier stroke is shading is read the standard way whatever the setting.
     static func covered(by scribble: [CGPoint], in strokes: [[CGPoint]], _ thresholds: Thresholds = .standard) -> [Int] {
-        let hull = InkVectors.convexHull(scribble)
-        let box = ShapeRecognizer.bounds(of: scribble).insetBy(dx: -reach, dy: -reach)
-        func isUnder(_ point: CGPoint) -> Bool {
-            guard box.contains(point) else { return false }
-            if InkLasso.contains(hull, point) { return true }
-            return zip(scribble, scribble.dropFirst()).contains { ShapeRecognizer.distance(point, toSegment: $0, $1) <= reach }
-        }
+        let isUnder = under(scribble)
         return strokes.indices.filter { index in
             let points = strokes[index]
             guard !points.isEmpty, Double(points.count(where: isUnder)) >= thresholds.cover * Double(points.count), !isZigzag(points) else { return false }
             guard LoopRecognizer.outline(points) != nil else { return true }
             return Double(scribble.count(where: { InkLasso.contains(points, $0) })) < 0.7 * Double(scribble.count)
+        }
+    }
+
+    /// Whether the scribble goes over most of a line of type standing in `frame`: over the middle of its height, so that
+    /// scratching along the line is enough, and one line of two or an end of one is not.
+    static func covers(_ scribble: [CGPoint], _ frame: CGRect) -> Bool {
+        let isUnder = under(scribble), across = 12, down = 5
+        let places = (0..<across).flatMap { x in (0..<down).map { y in
+            CGPoint(x: frame.minX + frame.width * (CGFloat(x) + 0.5) / CGFloat(across),
+                    y: frame.minY + frame.height * (0.25 + 0.5 * (CGFloat(y) + 0.5) / CGFloat(down)))
+        } }
+        return Double(places.count(where: isUnder)) >= 0.6 * Double(places.count)
+    }
+
+    /// Whether a point lies in what the scribble goes over, or as good as on its line.
+    private static func under(_ scribble: [CGPoint]) -> (CGPoint) -> Bool {
+        let hull = InkVectors.convexHull(scribble)
+        let box = ShapeRecognizer.bounds(of: scribble).insetBy(dx: -reach, dy: -reach)
+        return { point in
+            guard box.contains(point) else { return false }
+            if InkLasso.contains(hull, point) { return true }
+            return zip(scribble, scribble.dropFirst()).contains { ShapeRecognizer.distance(point, toSegment: $0, $1) <= reach }
         }
     }
 }
@@ -96,7 +112,7 @@ enum LoopRecognizer {
 
 /// Scribble to erase and circle and hold to select: the two recognisers applied to PencilKit strokes.
 enum PencilGestures {
-    static var scribbleErases: Bool { UserDefaults.standard.bool(forKey: SettingsKey.scribbleErases, default: false) }
+    static var scribbleErases: Bool { UserDefaults.standard.bool(forKey: SettingsKey.scribbleErases, default: true) }
     static var circleSelects: Bool { UserDefaults.standard.bool(forKey: SettingsKey.circleSelects, default: true) }
 
     /// `-fakePencilGestures` lets a UI test, which can only drag in straight lines, stand in for both gestures:
@@ -138,6 +154,20 @@ enum PencilGestures {
         let hit = Set(ScribbleRecognizer.covered(by: path, in: near.map { points(of: drawing.strokes[$0]) }, thresholds).map { near[$0] })
         guard !hit.isEmpty else { return nil }
         return (drawing.removingStrokes(at: hit), hit.count)
+    }
+
+    /// The formulas and other text boxes `scribble` scratches out. Pictures, graphs and tape are drawn on and shaded, so they stay.
+    static func scratchedOut(by scribble: PKStroke, among items: [PageItem], _ thresholds: ScribbleRecognizer.Thresholds = .standard) -> Set<UUID> {
+        let boxes = items.filter { $0.text != nil }
+        guard !boxes.isEmpty else { return [] }
+        let path = points(of: scribble)
+        guard isScripted || ScribbleRecognizer.isZigzag(path, thresholds) else { return [] }
+        return Set(boxes.filter { item in
+            // A box may be wider than its words, which only stand at its left when nothing else was chosen.
+            let frame = item.text?.alignment == .leading ? InkMath.frame(of: item)
+                : CGRect(x: item.center.x - item.size.width / 2, y: item.center.y - item.size.height / 2, width: item.size.width, height: item.size.height)
+            return ScribbleRecognizer.covers(path.map { ShapeRecognizer.rotate($0, about: item.center, by: -item.rotation) }, frame)
+        }.map(\.id))
     }
 
     /// The outline `stroke` draws, in the page's points, if it is a loop with ink of `drawing` inside it.

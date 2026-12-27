@@ -186,7 +186,11 @@ struct InkFormulaSheet: View {
         phase = .reading
         do {
             let pictures = await SolveInk.pictures(of: ink)
-            let lines = try await SolveClient(key: key).transcribe(pictures).flatMap { $0 }
+            let lines = try await SolveClient(key: key).transcribe(pictures).flatMap { lines -> [String] in
+                // The formulas take the place of all that was circled, so a drawing among it would be lost.
+                guard let lines else { throw SolveError.drawing }
+                return lines
+            }
             text = lines.joined(separator: "\n")
             phase = lines.isEmpty ? .nothing : .ready
         } catch {

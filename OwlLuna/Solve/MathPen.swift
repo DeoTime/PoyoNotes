@@ -22,8 +22,8 @@ final class MathPen {
         var after: Shown?
     }
 
-    /// Reads each drawing as lines of LaTeX. A test puts its own in.
-    var read: @MainActor ([PKDrawing]) async throws -> [[String]] = { try await MathPen.readWithOpenAI($0) }
+    /// Reads each drawing as lines of LaTeX, or nil for one that is no writing but a drawing. A test puts its own in.
+    var read: @MainActor ([PKDrawing]) async throws -> [[String]?] = { try await MathPen.readWithOpenAI($0) }
     var pause = InkMath.pause
 
     private let document: NotebookDocument
@@ -33,10 +33,13 @@ final class MathPen {
     private var unread: [UUID: Set<Date>] = [:]
     /// Strokes whose reading failed after it may have been paid for. They wait for something new to be written.
     private var held: [UUID: Set<Date>] = [:]
+    /// Strokes of what was read as a drawing, such as a Lewis structure. They stay ink, and are looked at again with what is
+    /// drawn on them: a bond added alone would look like a minus sign.
+    private var drawn: [UUID: Set<Date>] = [:]
     private var rest: Task<Void, Never>?
     private var isReading = false
     /// Readings that came back and wait for the pen to rest.
-    private var landed: [(piece: Piece, lines: [String])] = []
+    private var landed: [(piece: Piece, lines: [String]?)] = []
     /// The formulas set last, the newest at the end.
     private var shown: [Shown] = []
     private var isAway = false
@@ -120,7 +123,7 @@ final class MathPen {
         }
     }
 
-    private static func readWithOpenAI(_ ink: [PKDrawing]) async throws -> [[String]] {
+    private static func readWithOpenAI(_ ink: [PKDrawing]) async throws -> [[String]?] {
         guard let key = SolveKey.shared.value else { throw SolveError.wrongKey }
         let pictures = await SolveInk.pictures(of: ink)
         guard pictures.count == ink.count else { throw SolveError.badReply }
@@ -130,17 +133,23 @@ final class MathPen {
     /// The unread strokes still on their pages, as separate pieces of maths.
     private func waiting() -> [Piece] {
         var pieces: [Piece] = []
-        for (pageID, stamps) in unread {
+        for (pageID, fresh) in unread {
             guard let page = document.pages.first(where: { $0.id == pageID }) else {
                 unread[pageID] = nil
                 continue
             }
             // The ink of a page far off may be out of memory. It is read once it is back.
             guard let ink = document.loadedInk(pageID) else { continue }
-            let written = ink.strokes.filter { stamps.contains($0.path.creationDate) }
+            let written = ink.strokes.filter { fresh.contains($0.path.creationDate) }
             unread[pageID] = written.isEmpty ? nil : Set(written.map(\.path.creationDate))
-            for group in InkMath.groups(written) {
+            let sketched = drawn[pageID] ?? [], together = sketched.isEmpty ? written
+                : ink.strokes.filter { fresh.contains($0.path.creationDate) || sketched.contains($0.path.creationDate) }
+            for group in InkMath.groups(together) {
                 let stamps = Set(group.map(\.path.creationDate))
+                if !stamps.isDisjoint(with: sketched) {
+                    if !stamps.isDisjoint(with: fresh) { pieces.append(Piece(pageID: pageID, stamps: stamps, ink: PKDrawing(strokes: group))) }
+                    continue
+                }
                 guard let before = formula(carriedOnBy: group, on: page) else {
                     pieces.append(Piece(pageID: pageID, stamps: stamps, ink: PKDrawing(strokes: group)))
                     continue
@@ -175,7 +184,7 @@ final class MathPen {
 
     // MARK: What comes back
 
-    private func finish(_ pieces: [Piece], _ lines: [[String]]) {
+    private func finish(_ pieces: [Piece], _ lines: [[String]?]) {
         isReading = false
         if document.notices.contains(where: { $0.kind == .mathPenTrouble }) { document.dismissNotices(.mathPenTrouble) }
         for (piece, lines) in zip(pieces, lines) { landed.append((piece: piece, lines: lines)) }
@@ -222,7 +231,7 @@ final class MathPen {
 
     /// Takes the ink off the page and sets what it read as where it stood, as one undo step: Undo gives the ink back,
     /// and it then stays ink.
-    private func setType(_ lines: [String], for piece: Piece) {
+    private func setType(_ lines: [String]?, for piece: Piece) {
         guard let page = document.pages.first(where: { $0.id == piece.pageID }), !document.isReadOnly else { return }
         guard let ink = document.loadedInk(page.id) else { return landed.append((piece: piece, lines: lines)) }
         let written = ink.strokes.filter { piece.stamps.contains($0.path.creationDate) }, left = Set(written.map(\.path.creationDate))
@@ -234,6 +243,9 @@ final class MathPen {
             if !left.isEmpty { readAgain([now]) }
             return
         }
+        // Read again only once more is drawn on it, and then as a whole.
+        guard let lines, !InkMath.mayBeginStructure(lines) else { return keepDrawn(piece, over: before) }
+        drawn[page.id]?.subtract(piece.stamps)
         guard !lines.isEmpty, let first = written.first else { return }
         let bounds = PKDrawing(strokes: written).bounds, place = before.map { InkMath.frame(of: $0).union(bounds) } ?? bounds
         guard var new = InkMath.box(for: lines, replacing: place, tint: InkTyping.tint(for: first.ink.color), like: before?.text, pageSize: page.size) else {
@@ -253,6 +265,17 @@ final class MathPen {
         if shown.count > InkMath.mostPieces { shown.removeFirst() }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         AccessibilityNotification.Announcement(String(localized: "Set as a formula: \(MathRun.spoken(string))")).post()
+    }
+
+    /// Leaves a drawing as ink. What was set as a formula before more was drawn on it was the first of the drawing, so its ink comes back.
+    private func keepDrawn(_ piece: Piece, over formula: PageItem?) {
+        drawn[piece.pageID, default: []].formUnion(piece.stamps)
+        guard let formula, let ink = document.loadedInk(piece.pageID) else { return }
+        let first = piece.ink.strokes.filter { !piece.stamps.contains($0.path.creationDate) }, action = String(localized: "Math Pen")
+        guard document.updateInk([piece.pageID: PKDrawing(strokes: ink.strokes + first)], actionName: action) else { return }
+        document.updateItems(onPage: piece.pageID, actionName: action) { $0.removeAll { $0.id == formula.id } }
+        shown.removeAll { $0.itemID == formula.id }
+        drawn[piece.pageID, default: []].formUnion(first.map(\.path.creationDate))
     }
 
     /// Whether strokes that aren't read yet have joined these, as a denominator written during the reading has.

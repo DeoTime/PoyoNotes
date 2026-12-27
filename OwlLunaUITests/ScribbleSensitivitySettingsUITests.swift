@@ -46,8 +46,9 @@ final class ScribbleSensitivitySettingsUITests: XCTestCase {
         let app = XCUIApplication()
         launch(app, reset: true)
         let scribble = openScribble(app), strip = app.element("settings.pencil.scribbleSensitivity")
-        XCTAssertEqual(scribble.value as? String, "0")
-        XCTAssertFalse(strip.exists, "no strip while Scribble to Erase is off")
+        XCTAssertEqual(scribble.value as? String, "1", "it starts on")
+        scribble.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(strip.waitForNonExistence(timeout: 5), "no strip while Scribble to Erase is off")
 
         scribble.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         XCTAssertTrue(strip.waitForExistence(timeout: 5), "turning it on shows the strip under it")

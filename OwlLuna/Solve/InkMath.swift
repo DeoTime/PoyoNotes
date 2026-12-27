@@ -29,6 +29,50 @@ enum InkMath {
             .map { $0.strokes.sorted { $0.place < $1.place }.map { $0.stroke } }
     }
 
+    // MARK: Chemistry
+
+    private static let element = "(?:Cl|Br|Si|H|B|C|N|O|F|P|S|I)", bond = "[-=≡:.⋅]"
+
+    /// Whether lines read as maths are really atoms with their bonds and electrons, as in "H-O-H" or "O=C=O", whatever the reader
+    /// made of them.
+    static func isStructure(_ lines: [String]) -> Bool {
+        let plain = bare(lines), all = plain.joined(separator: " ")
+        // A bond that stands upright is a line of its own. On one line alone, |C| is an absolute value.
+        let upright = plain.count > 1 ? "|[|:.⋅]+" : ""
+        guard isAll(plain, "\(bond)*\(element)(?:\(bond)+\(element))*\(bond)*\(upright)") else { return false }
+        let marks = all.filter { "-=≡:.⋅|".contains($0) }, atoms = all.split { " -=≡:.⋅|".contains($0) }
+        guard atoms.count > 1, marks.count > 1 else { return false }
+        // With one equals sign and otherwise only minus signs it may be an equation, as P=S-C is, unless a hydrogen has its one bond.
+        return marks.filter { $0 == "=" }.count != 1 || marks.contains { !"-=".contains($0) } || all.contains("H-") || all.contains("-H")
+    }
+
+    /// Whether lines may be the first of a structure: one atom, "CH_3", "H-", or a bond alone. What is written next tells, and it
+    /// is read again with that, so maths that begins like this is only set later.
+    static func mayBeginStructure(_ lines: [String]) -> Bool {
+        if isStructure(lines) { return true }
+        let plain = bare(lines), all = plain.joined(separator: " ")
+        // No atom comes with a 1 below it, but F_1 is a common name in maths.
+        let group = "(?:\(element)(?:_?(?:[2-9]|1[0-9]))?)+"
+        guard isAll(plain, "\(bond)*\(group)(?:\(bond)+\(group))*\(bond)*|[-=≡:.⋅|]+") else { return false }
+        guard all.contains("=") else { return true }
+        // An equals sign is more likely an equation, unless nothing is written round it or it says that something equals itself.
+        let sides = all.split(separator: "=", omittingEmptySubsequences: false)
+        return sides.allSatisfy(\.isEmpty) || sides.count == 2 && sides[0] == sides[1]
+    }
+
+    /// The lines without what LaTeX needs round them, with one character for each kind of bond.
+    private static func bare(_ lines: [String]) -> [String] {
+        let signs = [("\\cdots", "⋅⋅⋅"), ("\\cdot", "⋅"), ("\\ddot", "⋅⋅"), ("\\equiv", "≡"), ("\\colon", ":"), ("\\vert", "|"), ("\\mid", "|"), ("−", "-"), ("–", "-")]
+        return lines.map { line in
+            signs.reduce(line) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+                .replacingOccurrences(of: "\\\\(?:mathrm|text)|[{}\\s]", with: "", options: .regularExpression)
+        }.filter { !$0.isEmpty }
+    }
+
+    private static func isAll(_ lines: [String], _ pattern: String) -> Bool {
+        !lines.isEmpty && lines.allSatisfy { $0.range(of: "^(?:\(pattern))$", options: .regularExpression) != nil }
+    }
+
     /// Whether ink at `new` carries on the formula `shown`: further along its last line, or close against it, as a
     /// power or a late denominator is. A line below starts a formula of its own.
     static func continues(_ new: CGRect, after shown: CGRect, lineHeight: CGFloat) -> Bool {

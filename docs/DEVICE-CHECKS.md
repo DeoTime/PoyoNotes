@@ -280,14 +280,16 @@ Expect: each two-finger tap undoes one step and each three-finger tap redoes one
 
 ### Scribble and loop
 
-Only test strokes have been recognised so far. Scribble to Erase is off by default. Before turning it on, draw repeated narrow, tilted oval loops over earlier ink, lifting and starting again several times: all the ink should stay. Check that the regular eraser still removes ink and Undo restores it. Then turn on Settings › Apple Pencil › Scribble to Erase and Circle and Hold to Select for the checks below.
+Only test strokes have been recognised so far. Scribble to Erase is on by default. Turn it off first and draw repeated narrow, tilted oval loops over earlier ink, lifting and starting again several times: all the ink should stay. Check that the regular eraser still removes ink and Undo restores it. Then turn on Settings › Apple Pencil › Scribble to Erase and Circle and Hold to Select for the checks below.
 
 1. Scribble back and forth about six times over a word. Do it on 20 words, undoing each.
 2. Loop round two words, hold half a second, lift and drag. Do it 20 times. Then loop once more and tap Undo in the bar.
 3. Holding each time, box a formula and draw a triangle round a word, 20 of each. Loop a word as roundly as you can and tap Keep Circle, then Undo twice.
 4. Write "mmm", "www", loops and cross-hatching, and loop a word without holding. Scribble with the highlighter, crayon and watercolour.
 
-Expect: a scribble erases only what it covers, and Undo brings it back. A held loop selects, the bar counts the strokes, and the loop leaves no ink. Undo gives the loop back as drawn and leaves Select Ink. A held box or triangle round ink straightens instead of selecting. Keep Circle leaves a circle; Undo gives back the loop, a second Undo removes it. Step 4 never erases or selects. Count hits per 20, and whether misses were too strict or too loose.
+Then set a formula with Math Pen and scribble over it, on a page with no ink and beside writing. Shade a picture and a graph with the pen.
+
+Expect: a scribble erases only what it covers, ink, formula or text, and Undo brings it back. A held loop selects, the bar counts the strokes, and the loop leaves no ink. Undo gives the loop back as drawn and leaves Select Ink. A held box or triangle round ink straightens instead of selecting. Keep Circle leaves a circle; Undo gives back the loop, a second Undo removes it. Step 4 never erases or selects. Count hits per 20, and whether misses were too strict or too loose.
 
 Tunable (`ScribbleRecognizer`, `LoopRecognizer`, `PencilGestures.keepsFigure`): a scribble needs 5 turns, a length of 4 times its diagonal, and half a stroke under it. A loop's ends meet within 30% of its size or 20 pt, then rest 0.45 s. One that straightens into three or four sides is kept as a shape.
 

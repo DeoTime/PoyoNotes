@@ -1367,7 +1367,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// selection starts, so Undo gives it back; a box or triangle round ink is left to Draw and Hold. The scribble
     /// never reaches the document: the erasing is one undo step that brings the ink back without it.
     private func pencilGesture(on canvas: PageCanvasView, pageID: UUID, before: PKDrawing?, rest: TimeInterval?) -> Bool {
-        guard let before, !before.strokes.isEmpty, let drawn = addedStroke(on: canvas, since: before),
+        guard let before, let drawn = addedStroke(on: canvas, since: before),
               PencilGestures.writes(canvas.tool), !canvas.rulerIsOut, !document.isReadOnly else { return false }
         if let rest, rest >= ShapeSnap.holdDuration, PencilGestures.circleSelects, let frame = stackFrames[pageID],
            let outline = PencilGestures.outline(of: drawn, roundInkIn: before) {
@@ -1389,13 +1389,24 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             }
             return true
         }
-        guard PencilGestures.scribbleErases, let erased = PencilGestures.erasing(drawn, from: before, ScribbleSensitivity.current.thresholds) else { return false }
-        document.canvasDidChangeInk(pageID, to: erased.drawing)
-        document.undoManager.setActionName(String(localized: "Scribble Erase"))
-        applyingDrawing { canvas.ink = erased.drawing }
+        guard PencilGestures.scribbleErases else { return false }
+        let thresholds = ScribbleSensitivity.current.thresholds, erased = PencilGestures.erasing(drawn, from: before, thresholds)
+        let boxes = PencilGestures.scratchedOut(by: drawn, among: document.pages.first { $0.id == pageID }?.items ?? [], thresholds)
+        guard erased != nil || !boxes.isEmpty else { return false }
+        let action = String(localized: "Scribble Erase")
+        if let erased {
+            document.canvasDidChangeInk(pageID, to: erased.drawing)
+            document.undoManager.setActionName(action)
+        }
+        // A copy: given back a drawing it has seen, PencilKit would bring the scribble back with the next stroke.
+        applyingDrawing { canvas.ink = erased?.drawing ?? PKDrawing(strokes: before.strokes) }
         mirrorInk(from: canvas, pageID: pageID)
+        if !boxes.isEmpty {
+            if let selection = session.selection, boxes.contains(selection.itemID) { select(nil) }
+            document.updateItems(onPage: pageID, actionName: action) { $0.removeAll { boxes.contains($0.id) } }
+        }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        AccessibilityNotification.Announcement(String(localized: "\(erased.count) strokes erased")).post()
+        AccessibilityNotification.Announcement(erased.map { String(localized: "\($0.count) strokes erased") } ?? String(localized: "Text erased")).post()
         return true
     }
 

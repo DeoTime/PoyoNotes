@@ -261,17 +261,15 @@ final class PencilGestureTests: XCTestCase {
         XCTAssertTrue(PencilGestures.circleSelects, "circle and hold remains on until it is turned off")
     }
 
-    func testScribbleErasingIsOptInAndHonorsSavedPreferences() {
+    func testScribbleErasingIsOnUntilItIsTurnedOff() {
         setScribbleErasing(nil)
-        XCTAssertFalse(PencilGestures.scribbleErases, "an unset preference must not erase a drawing gesture")
-        UserDefaults.standard.set(true, forKey: SettingsKey.scribbleErases)
-        XCTAssertTrue(PencilGestures.scribbleErases, "an existing opt-in is preserved")
+        XCTAssertTrue(PencilGestures.scribbleErases)
         UserDefaults.standard.set(false, forKey: SettingsKey.scribbleErases)
         XCTAssertFalse(PencilGestures.scribbleErases, "an explicit opt-out is preserved")
     }
 
     func testOvalDoodlesStayOnTheCanvasAndUndoRedoWithScribbleErasingOff() async throws {
-        setScribbleErasing(nil)
+        setScribbleErasing(false)
         let turn = { (point: CGPoint) in ShapeRecognizer.rotate(point, about: CGPoint(x: 160, y: 112), by: -1.1) }
         let earlier = pen(coils(turns: 1.8).map(turn))
         let doodle = pen(coils().map(turn))
@@ -290,11 +288,69 @@ final class PencilGestureTests: XCTestCase {
         await pause(0.2)
         XCTAssertEqual(open.ink.count, 2)
         XCTAssertEqual(open.canvas.drawing.strokes.count, 2)
+    }
 
-        UserDefaults.standard.set(false, forKey: SettingsKey.scribbleErases)
-        await open.draw(doodle)
-        XCTAssertEqual(open.ink.count, 3, "explicitly turning the gesture off also keeps the ink")
-        XCTAssertEqual(open.canvas.drawing.strokes.count, 3)
+    // MARK: Formulas and text
+
+    /// A formula where `scratch()` goes, `down` the page from there.
+    private func formula(_ latex: String = "x^2=4", down: CGFloat = 0) throws -> PageItem {
+        try XCTUnwrap(InkMath.box(for: [latex], replacing: CGRect(x: 100, y: 100 + down, width: 120, height: 24), pageSize: CGSize(width: 612, height: 792)))
+    }
+
+    func testAScribbleTakesTheFormulaUnderItAndNoOther() throws {
+        let under = try formula(), below = try formula(down: 60)
+        XCTAssertEqual(PencilGestures.scratchedOut(by: pen(scratch()), among: [below, under]), [under.id])
+        XCTAssertEqual(PencilGestures.scratchedOut(by: pen(mmm), among: [under]), [], "writing over it is writing")
+        XCTAssertEqual(PencilGestures.scratchedOut(by: pen(scratch(top: 400)), among: [under, below]), [])
+        let long = try formula("a+b+c+d+e+f+g+h+i+j+k")
+        XCTAssertEqual(PencilGestures.scratchedOut(by: pen(scratch()), among: [long]), [], "only the start of it is scratched")
+
+        var turned = under
+        turned.rotation = .pi / 2
+        let frame = InkMath.frame(of: under), across = scratch(left: frame.minX - 4, right: frame.maxX + 4, top: frame.minY, drift: frame.height)
+        XCTAssertEqual(PencilGestures.scratchedOut(by: pen(across.map { ShapeRecognizer.rotate($0, about: turned.center, by: .pi / 2) }), among: [turned]), [turned.id])
+    }
+
+    func testScribblingOverAFormulaDeletesItOnAPageWithNoInk() async throws {
+        setScribbleErasing(nil)
+        setScribbleSensitivity(nil)
+        let open = try await OpenPage.open(self, ink: []), item = try formula()
+        open.document.updateItems(onPage: open.page, actionName: "Add") { $0.append(item) }
+        await pause(0.2)
+        await open.draw(pen(mmm))
+        XCTAssertEqual(open.ink.count, 1, "writing stays")
+        XCTAssertEqual(open.document.pages[0].items.count, 1)
+        open.document.undoManager.undo()
+        await pause(0.2)
+
+        await open.draw(pen(scratch()))
+        XCTAssertTrue(open.document.pages[0].items.isEmpty)
+        XCTAssertTrue(open.ink.isEmpty, "the scribble itself is not kept")
+        XCTAssertTrue(open.canvas.drawing.strokes.isEmpty)
+        XCTAssertEqual(open.document.undoManager.undoActionName, "Scribble Erase")
+        open.document.undoManager.undo()
+        await pause(0.2)
+        XCTAssertEqual(open.document.pages[0].items.map(\.id), [item.id])
+        XCTAssertTrue(open.ink.isEmpty)
+
+        await open.draw(pen(along([CGPoint(x: 100, y: 500), CGPoint(x: 200, y: 520)])))
+        XCTAssertEqual(open.ink.count, 1, "writing on doesn't bring the scribble back")
+    }
+
+    func testOneUndoBringsBackInkAndFormula() async throws {
+        setScribbleErasing(true)
+        setScribbleSensitivity(nil)
+        let open = try await OpenPage.open(self, ink: [pen(along([CGPoint(x: 110, y: 104), CGPoint(x: 200, y: 118)]))]), item = try formula()
+        open.document.updateItems(onPage: open.page, actionName: "Add") { $0.append(item) }
+        await pause(0.2)
+        await open.draw(pen(scratch()))
+        XCTAssertTrue(open.document.pages[0].items.isEmpty)
+        XCTAssertTrue(open.ink.isEmpty)
+        open.document.undoManager.undo()
+        await pause(0.2)
+        XCTAssertEqual(open.document.pages[0].items.map(\.id), [item.id])
+        XCTAssertEqual(open.ink.count, 1)
+        XCTAssertEqual(open.canvas.drawing.strokes.count, 1)
     }
 
     func testALoopRoundInkSelectsItAndAnEmptyOneIsLeftToBecomeACircle() throws {
