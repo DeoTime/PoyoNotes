@@ -432,7 +432,7 @@ struct SolveSettingsSection: View {
     @State private var isReplacing = false
 
     var body: some View {
-        SettingsSection("Solve", note: "Circle maths with the lasso to solve it, check your work, graph it, turn it into a formula or read a table. The ink you circled, or a picture of that part of the page where it is printed, is sent to OpenAI with your own key. While Math Pen is on, everything you write with a pen is sent too, each time you pause. An answer or working that this device can't check itself is sent once more, to be checked. Each of these costs a little, and nothing is sent otherwise. The key stays in this device's Keychain. Use a separate key with a monthly spending limit, set on OpenAI's website.") {
+        SettingsSection("Solve", note: "Circle maths with the lasso to solve it, graph it, turn it into a formula or read a table, or circle work in any subject to check it. The ink you circled, or a picture of that part of the page where something is printed there, is sent to OpenAI with your own key. While Math Pen is on, everything you write with a pen is sent too, each time you pause. An answer or work that this device can't check itself is sent once more, to be checked. Each of these costs a little, and nothing is sent otherwise. The key stays in this device's Keychain. Use a separate key with a monthly spending limit, set on OpenAI's website.") {
             if key.value != nil, !isReplacing {
                 HStack(spacing: Space.x3) {
                     VStack(alignment: .leading, spacing: Space.x1) {
