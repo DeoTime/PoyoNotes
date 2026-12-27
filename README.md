@@ -166,6 +166,8 @@ On a device that has never synced, iCloud sync copies nothing until you allow it
 
 This fork can solve maths you circle with the lasso. When you tap Solve, that ink is sent as a picture to OpenAI with the key you typed in Settings › Solve, and the problem you confirmed is sent to be solved. Check My Work and Table to Stats send the circled ink the same way, and explaining a mistake sends the lines as they were read; nothing is sent otherwise. The key is kept in the device's Keychain. Answers are checked on the device by the code in `math/`: after changing it, run `node --test` and `node build.ts` there.
 
+It can also keep a copy of your notebooks on a server you run yourself, whose code is in `server/`. Nothing is sent until you connect one in Settings › Server. It then gets a picture and the recognised words of every page, transcripts, flashcards, courses, homework, wrong questions and the notebooks' files, which whoever runs the server can read; the sound of recordings goes only with Include Recordings on. Locked notebooks are never sent, and locking one erases its copy there. The connection has to be HTTPS, and the key to it stays in the device's Keychain.
+
 The widgets read a small snapshot the app writes to its shared container on the device. A locked notebook's title and cover are never in it, nor in Spotlight, and its name isn't offered to Siri. A lock keeps a notebook closed in the app but doesn't encrypt it beyond what the system does for every app, so a backup or iCloud copy holds it like any other.
 
 The full [Privacy Policy](https://owaisazmal.github.io/OwlLuna/privacy/) is on the website.
@@ -214,6 +216,7 @@ OwlLuna/
 ├── Study/        Flashcards, review and the study guide
 ├── Design/       Colour tokens, typography, shared controls, cover renderer
 ├── Services/     Export, backup, iCloud sync, recognition, scanning, locks, Spotlight
+├── Server/       Sending the library to a server of your own, and restoring from it
 ├── Settings/     Settings and acknowledgements
 └── Resources/    Fonts and their licences, privacy manifest, string catalogs
 OwlLunaWidgets/   Widgets and Control Center buttons

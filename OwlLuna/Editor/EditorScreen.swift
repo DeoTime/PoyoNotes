@@ -130,11 +130,14 @@ struct EditorScreen: View {
         }
         BenchProbes.phase("documentOpening")
         do {
-            let sync = app?.sync
-            let opened = try await DocumentRegistry.shared.open(notebookID, root: store.root, scene: sceneID) { [weak store, weak activity, weak sync] document in
+            let sync = app?.sync, server = app?.server
+            let opened = try await DocumentRegistry.shared.open(notebookID, root: store.root, scene: sceneID) { [weak store, weak activity, weak sync, weak server] document in
                 let id = document.id
                 document.onSaved = { manifest in store?.index(manifest) }
-                document.onWritten = { sync?.sendSoon(id) }
+                document.onWritten = {
+                    sync?.sendSoon(id)
+                    server?.sendSoon()
+                }
                 document.onInkSaved = { pages, date in activity?.record(notebook: id, pages: pages, at: date) }
             }
             opened.noteOpened()

@@ -102,6 +102,7 @@ struct OwlLunaRoot: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 app.sync.schedule(after: .seconds(1))
+                app.server.schedule(after: .seconds(1))
                 app.takeControlAction()
                 Task { await app.sync.catchUp(open: .shared) }
             }

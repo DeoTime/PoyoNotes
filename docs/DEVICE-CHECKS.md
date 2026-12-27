@@ -164,6 +164,18 @@ Expect: shelves, renames and deletes reach both, none doubles or comes back, and
 
 To finish, compare the two libraries notebook by notebook.
 
+## Server
+
+Setup: a server of your own from `server/`, on a test address with a real certificate, and a test library.
+
+1. In Settings › Server, connect with a new code. Then try the same code again, a wrong address and an `http://` one.
+2. Write on a page and wait half a minute, then go to the Home Screen while writing in another.
+3. Turn the network off during the first sync of a large notebook, and on again.
+4. Lock a notebook the server has, and tap Sync Now.
+5. Delete the app, install it, connect again and use Restore from Server.
+
+Expect: 1 connects once and says in words why the others fail. In 2 both pages are on the server within a minute. 3 carries on without starting over. After 4 the notebook is gone from the server. 5 brings every unlocked notebook back, and none of yours is replaced.
+
 ## Tool tray
 
 1. Tap New Pen at the end of the tray.
