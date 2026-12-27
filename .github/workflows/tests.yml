@@ -27,23 +27,12 @@ jobs:
             if [ -d "$folder" ]; then (cd "$folder" && npx --yes node@24 --test); fi
           done
 
-  swift:
-    name: App (${{ matrix.part }})
+  build:
+    name: Build the tests
     runs-on: xcode-27
-    timeout-minutes: 60
-    env:
-      NSUnbufferedIO: 'YES'
-    strategy:
-      fail-fast: false
-      matrix:
-        # With the .ipa's, five Macs at once, which is as many as GitHub runs for a free account.
-        part: ['1/4', '2/4', '3/4', '4/4']
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Its first boot takes minutes, so it goes on while the app is built.
-      - name: Boot the simulator
-        run: python3 .github/scripts/boot-simulator.py ipad
 
       - name: Build
         run: |
@@ -57,10 +46,65 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             2>&1 | tee "$RUNNER_TEMP/build.log" \
             | xcbeautify --renderer github-actions
-          echo "XCTESTRUN=$(ls "$RUNNER_TEMP"/DerivedData/Build/Products/*.xctestrun)" >> "$GITHUB_ENV"
+
+      # Artifacts drop file modes, so the products travel as a tar.
+      - name: Pack the products
+        run: tar -czf "$RUNNER_TEMP/products.tar.gz" -C "$RUNNER_TEMP/DerivedData/Build" Products
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: products
+          path: ${{ runner.temp }}/products.tar.gz
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  # These don't need the build: they start beside it, as the simulator takes minutes to boot and settle. Booting it on the
+  # Mac that builds made the build four times as long.
+  swift:
+    name: App (${{ matrix.part }})
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      NSUnbufferedIO: 'YES'
+    strategy:
+      fail-fast: false
+      matrix:
+        # With the build and the .ipa's, five Macs at once, which is as many as GitHub runs for a free account.
+        part: ['1/3', '2/3', '3/3']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Boot the simulator
+        run: python3 .github/scripts/boot-simulator.py ipad
 
       - name: Wait for the simulator
         run: python3 .github/scripts/simctl.py bootstatus "$SIMULATOR_UDID"
+
+      - name: Wait for the build
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          while true; do
+            found=$(gh api "$RUN/artifacts?name=products" --jq .total_count || true)
+            if [ "${found:-0}" != 0 ]; then break; fi
+            built=$(gh api "$RUN/jobs?per_page=100" --jq '.jobs[] | select(.name | endswith("Build the tests")) | .conclusion // ""' || true)
+            case "$built" in failure|cancelled|timed_out) echo "::error::The tests didn't build."; exit 1;; esac
+            sleep 10
+          done
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: products
+          path: ${{ runner.temp }}
+
+      - name: Unpack the products
+        run: |
+          tar -xzf "$RUNNER_TEMP/products.tar.gz" -C "$RUNNER_TEMP"
+          echo "XCTESTRUN=$(ls "$RUNNER_TEMP"/Products/*.xctestrun)" >> "$GITHUB_ENV"
 
       # Without the diagnostics of the whole simulator, which take minutes to gather after a failure and aren't kept.
       - name: Unit tests
