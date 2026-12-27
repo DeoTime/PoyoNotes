@@ -57,7 +57,7 @@ The whole list, area by area:
 <summary><b>Writing</b>: pens, shapes, the lasso, Pencil gestures, handwriting to text, whiteboards</summary>
 
 - Apple Pencil writing with palm rejection, pressure and tilt.
-- A tool tray of up to eight pens (pen, fineliner, fountain, calligraphy, pencil, highlighter, crayon, watercolour), an eraser for whole or partial strokes that can be kept to the highlighter, a lasso, and the shortcuts you pick: Picture, Text Box, Sticker, Link, Study Tape, Ruler, Zoom Window, Handwriting to Text and Shapes.
+- A tool tray of up to eight pens (pen, fineliner, fountain, calligraphy, pencil, highlighter, crayon, watercolour), an eraser for whole or partial strokes that can be kept to the highlighter, a lasso, and the shortcuts you pick: Picture, Text Box, Sticker, Link, Study Tape, Ruler, Zoom Window, Handwriting to Text and Shapes. Math Pen stands there from the start.
 - Draw and hold: rest the pen at the end of a line, circle, rectangle or other straight-sided shape and it straightens. A hooked or barbed line becomes an arrow.
 - Line Smoothness: a setting that squares or rounds the corners of what the pen and fineliner write, with a slip of paper in Settings to try it on.
 - Shapes: drag out a line, arrow, circle, rectangle or triangle in the current pen's ink.
@@ -65,6 +65,9 @@ The whole list, area by area:
 - Finger taps: two fingers undo and three redo, or choose another action for each, and for a one-finger double-tap.
 - Lasso ink, resize, stretch and turn it, change its colour and line width, carry it to another page, and cut, copy and paste it, also to and from Notes.
 - Handwriting to text, read on the device: convert a selection, or have writing set as type as you go. Translate it with Apple's translator.
+- Math Pen: what you write with a pen is read by OpenAI when you pause and set as a formula in its place, and what you add to it is read with it. It is off until you turn it on, a line over the page says so while it is on, and it turns itself off after 10 minutes without writing. Or circle ink you have written and choose Turn into Formula. One Undo gives the ink back.
+- Formula sheet: pin a formula or an answer, and it is on hand in every notebook of the same course (its top-level folder), under Add and Study.
+- Equation search: `x^2`, `x^{2}`, `x²` and "x squared" all find the same formulas, in text boxes and in ink that Solve or Math Pen has read.
 - A zoom window for writing small and neat.
 - Whiteboards: a page with no edges, for diagrams and brainstorming.
 - Zoom up to 5× with sharp ink, Fit Width (⌘0) and Fit Page (⌘9).
@@ -164,7 +167,7 @@ OwlLuna has no accounts and no analytics. Handwriting, speech and printed text a
 
 On a device that has never synced, iCloud sync copies nothing until you allow it in Settings › iCloud. With it on, your library goes to the app's private container in your own iCloud. The writing history (`Library/activity.json`) is never synced, though your backups include it; Settings › Writing History turns it off or clears it.
 
-This fork can solve maths you circle with the lasso. When you tap Solve, that ink is sent as a picture to OpenAI (or, for a printed question, that part of the page and any writing on it) with the key you typed in Settings › Solve, and the problem you confirmed is sent to be solved. Check My Work and Table to Stats send the circled ink the same way, and explaining a mistake sends the lines as they were read; nothing is sent otherwise. The key is kept in the device's Keychain. Answers are checked on the device by the code in `math/`: after changing it, run `node --test` and `node build.ts` there.
+This fork sends maths to OpenAI in two cases, with the key you typed in Settings › Solve. When you circle ink with the lasso and choose Solve or one of the Maths tools (checking your work, graphs, tables, formulas), that ink is sent as a picture (or, for a printed question, that part of the page and any writing on it), and what was read in it may be sent again to be worked on. And while Math Pen is on, whatever you write with a pen is sent as a picture each time you pause, without asking; it is off until you turn it on, and turns itself off after 10 minutes without writing. No other ink is sent, and requests ask OpenAI not to store them. The key is kept in the device's Keychain. Answers are checked on the device by the code in `math/`: after changing it, run `node --test` and `node build.ts` there.
 
 It can also keep a copy of your notebooks on a server you run yourself, whose code is in `server/`. Nothing is sent until you connect one in Settings › Server. It then gets a picture and the recognised words of every page, transcripts, flashcards, courses, homework, wrong questions and the notebooks' files, which whoever runs the server can read; the sound of recordings goes only with Include Recordings on. Locked notebooks are never sent, and locking one erases its copy there. The connection has to be HTTPS, and the key to it stays in the device's Keychain.
 

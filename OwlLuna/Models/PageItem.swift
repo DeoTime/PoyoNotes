@@ -607,11 +607,11 @@ extension NotebookPage {
 
     var hasItems: Bool { extra["items"] != nil }
 
-    /// Everything typed on the page or in its presenter notes, for search.
+    /// Everything typed on the page or in its presenter notes, for search, with formulas as plain text.
     var typedText: String {
         let notes = notes
         guard hasItems else { return notes }
-        let boxes = items.compactMap { $0.text?.string.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let boxes = items.compactMap { $0.text.map { MathRun.searchable($0.string).trimmingCharacters(in: .whitespacesAndNewlines) } }.filter { !$0.isEmpty }
         return (boxes + (notes.isEmpty ? [] : [notes])).joined(separator: "\n")
     }
 }

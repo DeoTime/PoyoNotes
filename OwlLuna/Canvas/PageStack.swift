@@ -82,6 +82,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// The wait for the pen to rest and the reading after it. Writing that goes on cancels it.
     private var typingTimer: Task<Void, Never>?
     private var lastTyped: InkTyping.Last?
+    private var saysMathPen = false
+    /// The Math Pen's side of the same: what was written for it, and its readings.
+    lazy var mathPen = MathPen(document: session.document, toolbox: toolbox) { [weak self] in self?.holdsInk ?? true }
     private let laser = LaserTrailView()
     private lazy var laserGesture = UILongPressGestureRecognizer(target: self, action: #selector(pointLaser))
     private(set) var isPresenting = false
@@ -352,6 +355,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         shapePan.maximumNumberOfTouches = 1
         shapePan.delegate = self
         NotificationCenter.default.addObserver(self, selector: #selector(toolChanged), name: Toolbox.didChange, object: toolbox)
+        NotificationCenter.default.addObserver(self, selector: #selector(mathPenRested), name: Toolbox.mathPenRested, object: toolbox)
+        sayMathPen()
         setDrawingPolicy(session.drawingInput.policy)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (self: Self, _) in
             self.updatePageEdges()
@@ -382,6 +387,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hasAppeared = true
+        mathPen.setAway(false)
         BenchProbes.shownSomething()
         opening = nil
         keepsAnchor = true
@@ -410,6 +416,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         endTextEditing()
         dropInkTrial()
         typingTimer?.cancel()
+        mathPen.setAway(true)
         session.dish = nil
         if !isModalShowing { leaveSecondScreen() }
         anchor.resignFirstResponder()
@@ -1223,6 +1230,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if pencilGesture(on: canvas, pageID: id, before: before, rest: rest) {
             // What a scribble left of handwriting that was waiting to be read still is.
             if !unreadWriting.isEmpty { readWritingAfterARest() }
+            mathPen.stir()
             return
         }
         // Writing that is to become type isn't straightened into shapes on the way, and is read as it was written.
@@ -1274,13 +1282,23 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     // MARK: Handwriting to Text
 
-    /// With Handwriting to Text on, a stroke of a pen waits to be read once the pen has rested. Returns whether it does.
+    /// With Handwriting to Text or the Math Pen on, a stroke of a pen waits to be read once the pen has rested. Returns whether it does.
     private func noteWriting(on canvas: PageCanvasView, pageID: UUID, before: PKDrawing?) -> Bool {
-        guard toolbox.typesHandwriting, PencilGestures.writes(canvas.tool), !canvas.rulerIsOut, !document.isReadOnly,
+        guard let reading = toolbox.inkReading, PencilGestures.writes(canvas.tool), !canvas.rulerIsOut, !document.isReadOnly,
               let drawn = addedStroke(on: canvas, since: before) else { return false }
+        if reading == .math {
+            mathPen.note(drawn, onPage: pageID)
+            return true
+        }
         unreadWriting[pageID, default: []].insert(drawn.path.creationDate)
         readWritingAfterARest()
         return true
+    }
+
+    /// Whether the ink is being written, caught, looked back on or typed over, so that nothing may be put in its place now.
+    private var holdsInk: Bool {
+        allCanvases.contains(where: \.isInUse) || !inkSelection.isEmpty || inkTrial != nil || textView != nil
+            || session.mode == .selecting || session.mode == .replaying
     }
 
     private func readWritingAfterARest() {
@@ -1355,7 +1373,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
            let outline = PencilGestures.outline(of: drawn, roundInkIn: before) {
             let snapped = ShapeSnap.isEnabled ? ShapeSnap.snapped(drawn) : nil
             // Writing that is to become type isn't straightened, so then a box selects too.
-            if !toolbox.typesHandwriting, PencilGestures.keepsFigure(snapped?.shape) { return false }
+            if toolbox.inkReading == nil, PencilGestures.keepsFigure(snapped?.shape) { return false }
             document.canvasDidChangeInk(pageID, to: canvas.ink)
             mirrorInk(from: canvas, pageID: pageID)
             let stack = outline.map { CGPoint(x: $0.x + frame.minX, y: $0.y + frame.minY) }
@@ -1429,7 +1447,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// What a stroke through `points`, in the page's points, turns into if the pen lifts from a hold now, judged as it is on landing.
     func heldStroke(through points: [CGPoint], on canvas: PageCanvasView) -> HeldStroke? {
         let points = ShapeRecognizer.evenly(points), writes = PencilGestures.writes(canvas.tool)
-        let shape = straightensHeld(on: canvas) && !(toolbox.typesHandwriting && writes) ? ShapeRecognizer.recognize(points) : nil
+        let shape = straightensHeld(on: canvas) && !(toolbox.inkReading != nil && writes) ? ShapeRecognizer.recognize(points) : nil
         if writes, PencilGestures.circleSelects, !canvas.rulerIsOut, !PencilGestures.keepsFigure(shape), let ink = canvas.pageID.flatMap(document.loadedInk),
            PencilGestures.outline(through: points, roundInkIn: ink) != nil { return .selects }
         return shape.map(HeldStroke.straightens)
@@ -1513,10 +1531,13 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         for canvas in canvas?.both ?? [] { canvas.tileChecks = 0 }
         if session.selection != nil { select(nil) }
         if !unreadWriting.isEmpty { typingTimer?.cancel() }
+        mathPen.stir()
         guard let canvas, canvas === zoomCanvas else { return }
         zoomAdvance?.cancel()
         session.onTouchDown?()
     }
+
+    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) { mathPen.stir() }
 
     func canvasViewDidFinishRendering(_ canvasView: PKCanvasView) {
         guard let drawn = canvasView as? PageCanvasView else { return }
@@ -3596,12 +3617,24 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
 
     /// Takes the selected ink off its pages and types `text` where the first of it was, as one undo step.
     func replaceInkSelection(with text: String) -> ItemSelection? {
-        settleInkTrial()
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let page = pages.first(where: { inkSelection[$0.id]?.isEmpty == false }),
-              let bounds = selectedInk().first?.bounds, !bounds.isNull else { return nil }
-        let item = InkText.box(for: trimmed, replacing: bounds, pageSize: page.size)
-        let action = String(localized: "Turn Ink into Text")
+        guard !trimmed.isEmpty else { return nil }
+        return replaceInkSelection(actionName: String(localized: "Turn Ink into Text")) { ink, page in
+            InkText.box(for: trimmed, replacing: ink.bounds, pageSize: page.size)
+        }
+    }
+
+    /// The same with formulas, one to a line. nil when one of them can't be set.
+    func replaceInkSelection(withFormulas lines: [String]) -> ItemSelection? {
+        replaceInkSelection(actionName: String(localized: "Turn into Formula")) { ink, page in
+            InkMath.box(for: lines, replacing: ink.bounds, tint: ink.strokes.first.map { InkTyping.tint(for: $0.ink.color) } ?? .ink, pageSize: page.size)
+        }
+    }
+
+    private func replaceInkSelection(actionName action: String, with made: (PKDrawing, NotebookPage) -> PageItem?) -> ItemSelection? {
+        settleInkTrial()
+        guard let page = pages.first(where: { inkSelection[$0.id]?.isEmpty == false }),
+              let ink = selectedInk().first, !ink.bounds.isNull, let item = made(ink, page) else { return nil }
         isMovingInk = true
         let done = document.updateInk(InkLasso.removing(inkSelection, from: liveInk), actionName: action)
         isMovingInk = false
@@ -4599,6 +4632,22 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         if toolbox.typesHandwriting { InkText.warmUp() }
         // Handwriting still waiting when the pen is put down, or the helper turned off, is read there and then.
         if !unreadWriting.isEmpty, !(toolbox.typesHandwriting && PencilGestures.writes(toolbox.tool)) { typeUnreadWriting() }
+        mathPen.toolChanged()
+        sayMathPen()
+    }
+
+    /// A line over the page says that ink is sent away for as long as the Math Pen is on.
+    private func sayMathPen() {
+        guard saysMathPen != toolbox.typesMath, !document.isReadOnly else { return }
+        saysMathPen = toolbox.typesMath
+        document.dismissNotices(saysMathPen ? .mathPenTrouble : .mathPen)
+        if saysMathPen { document.noteMathPen() }
+    }
+
+    @objc private func mathPenRested() {
+        let message = String(localized: "Math Pen turned itself off after 10 minutes without writing.")
+        document.noteMathPenTrouble(message)
+        AccessibilityNotification.Announcement(message).post()
     }
 
     // MARK: UIPencilInteractionDelegate

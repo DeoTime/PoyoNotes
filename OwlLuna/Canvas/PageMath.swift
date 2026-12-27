@@ -1486,3 +1486,171 @@ private enum MathSpeech {
         return String(localized: "\(said) to the power \(above)") + (sup.count > 1 ? "," : "")
     }
 }
+
+extension MathRun {
+    /// A formula as plain text that is the same however it was typed: `x^{2}`, `x ^ 2` and `x²` are all "x^2", and
+    /// `\dfrac{a+b}{2}` is "(a+b)/2". It is what search compares. nil when the formula can't be read.
+    static func key(_ latex: String) -> String? {
+        var parser = MathParser(plainScripts(SolveAnswer.clean(latex)))
+        guard let nodes = try? parser.parse() else { return nil }
+        let key = MathKey.key(nodes).trimmingCharacters(in: .whitespaces)
+        return key.isEmpty ? nil : key
+    }
+
+    /// The text with each formula in place of its source as its key, for search. One that can't be read stays as typed.
+    static func searchable(_ text: String) -> String {
+        let source = text as NSString, runs = find(in: source)
+        guard !runs.isEmpty else { return text }
+        var plain = "", from = 0
+        for run in runs {
+            plain += source.substring(with: NSRange(location: from, length: run.range.location - from))
+            plain += run.isEscape ? "$" : key(run.source) ?? source.substring(with: run.range)
+            from = NSMaxRange(run.range)
+        }
+        return plain + source.substring(from: from)
+    }
+
+    private static let superscripts: [Character: Character] = [
+        "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "⁺": "+", "⁻": "-", "ⁿ": "n", "ⁱ": "i",
+    ]
+
+    /// Powers typed as raised characters, and comparisons as two, the way TeX has them.
+    private static func plainScripts(_ source: String) -> String {
+        var plain = "", raised = ""
+        for character in source {
+            if let digit = superscripts[character] {
+                raised.append(digit)
+                continue
+            }
+            if !raised.isEmpty { plain += "^{\(raised)}" }
+            raised = ""
+            plain.append(character)
+        }
+        if !raised.isEmpty { plain += "^{\(raised)}" }
+        return plain.replacingOccurrences(of: "<=", with: "≤").replacingOccurrences(of: ">=", with: "≥")
+    }
+}
+
+/// Formulas as plain text without spaces or styles, with brackets only where leaving them out would say something else.
+private enum MathKey {
+    static func key(_ nodes: [MathNode]) -> String { nodes.map { key($0) }.joined() }
+
+    private static func key(_ node: MathNode) -> String {
+        switch node {
+        case .symbol(let symbol, _), .middle(let symbol), .big(let symbol, _, _), .largeOp(let symbol, _):
+            return fold(symbol)
+        case .word(let word, _), .text(let word, _, _):
+            return word
+        case .function(let name, _):
+            return name.replacingOccurrences(of: "\u{2006}", with: "")
+        case .group(let nodes), .boxed(let nodes):
+            return key(nodes)
+        case .scripts(let base, let sub, let sup):
+            return scripts(base, sub: sub, sup: sup)
+        case .fraction(let top, let bottom, let rule, _, _):
+            let (a, b) = (key(top), key(bottom))
+            return rule ? (isSum(a) ? "(\(a))" : a) + "/" + (isFactor(b) ? b : "(\(b))") : "binom(\(a),\(b))"
+        case .radical(let body, let degree):
+            return "√" + (degree.map { "[\(key($0))]" } ?? "") + argument(body)
+        case .fenced(let left, let body, let right):
+            return left + key(body) + right
+        case .accent(let mark, let body, _):
+            return key(body) + mark
+        case .bar(let body, let over):
+            return key(body) + (over ? "\u{0305}" : "")
+        case .stretchy(let body, _, _, _):
+            return key(body)
+        case .stack(let base, _, _):
+            return key(base)
+        case .table(let rows, let table):
+            return table.left + rows.map { $0.map { key($0) }.joined(separator: table.pairs ? "" : ",") }.joined(separator: ";") + table.right
+        case .space, .style:
+            return ""
+        }
+    }
+
+    /// Letters of every alphabet as plain ones, and the signs that are typed more than one way as one.
+    private static func fold(_ symbol: String) -> String {
+        switch symbol {
+        case "\u{2212}": "-"
+        case "\u{2217}", "\u{22C5}", "\u{00B7}", "\u{00D7}": "*"
+        case "\u{2032}": "'"
+        default: symbol.precomposedStringWithCompatibilityMapping
+        }
+    }
+
+    private static func scripts(_ base: MathNode, sub: [MathNode]?, sup: [MathNode]?) -> String {
+        var said = key(base)
+        if case .group(let nodes) = base, nodes.count > 1, !isFactor(said) { said = "(\(said))" }
+        if let sub { said += "_" + argument(sub) }
+        guard let sup else { return said }
+        let primes = sup.prefix(while: \.isPrime), power = Array(sup.dropFirst(primes.count))
+        return said + String(repeating: "'", count: primes.count) + (power.isEmpty ? "" : "^" + argument(power))
+    }
+
+    /// What a power, a subscript or a root applies to: bare when it is one symbol or a number, else in brackets.
+    private static func argument(_ nodes: [MathNode]) -> String {
+        let key = Self.key(nodes)
+        let number = key.hasPrefix("-") || key.hasPrefix("+") ? key.dropFirst() : key[...]
+        let isNumber = !number.isEmpty && number.allSatisfy { $0.isNumber || $0 == "." }
+        return key.count == 1 || isNumber || isBracketed(key) ? key : "(\(key))"
+    }
+
+    private static func isBracketed(_ key: String) -> Bool {
+        guard key.first == "(" else { return false }
+        return closing(Array(key), from: 0) == key.count - 1
+    }
+
+    private static func closing(_ key: [Character], from open: Int) -> Int? {
+        var depth = 0
+        for index in open..<key.count {
+            if key[index] == "(" { depth += 1 }
+            if key[index] == ")" {
+                depth -= 1
+                if depth == 0 { return index }
+            }
+        }
+        return nil
+    }
+
+    /// Whether anything in it, outside brackets, would be taken apart by a division sign after it. A sign in front wouldn't.
+    private static func isSum(_ key: String) -> Bool {
+        var depth = 0, last: Character = "^"
+        for character in key {
+            if character == "(" { depth += 1 } else if character == ")" { depth -= 1 }
+            if depth == 0, last != "^", last != "_", "+-±=<>≤≥,".contains(character) { return true }
+            last = character
+        }
+        return false
+    }
+
+    /// Whether it is one number, letter, root or bracket, with its power, so that it can follow a division sign as it is.
+    private static func isFactor(_ key: String) -> Bool {
+        let characters = Array(key)
+        func piece(_ start: Int) -> Int? {
+            guard start < characters.count else { return nil }
+            switch characters[start] {
+            case "√": return piece(start + 1)
+            case "(": return closing(characters, from: start).map { $0 + 1 }
+            case let first where first.isNumber:
+                var end = start
+                while end < characters.count, characters[end].isNumber || characters[end] == "." { end += 1 }
+                return end
+            case let first where first.isLetter: return start + 1
+            default: return nil
+            }
+        }
+        guard var end = piece(0) else { return false }
+        while end < characters.count {
+            switch characters[end] {
+            case "'": end += 1
+            case "^", "_":
+                let signed = end + 1 < characters.count && characters[end + 1] == "-"
+                guard let next = piece(end + (signed ? 2 : 1)) else { return false }
+                end = next
+            default: return false
+            }
+        }
+        return true
+    }
+}

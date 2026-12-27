@@ -110,7 +110,12 @@ actor HandwritingIndexer {
 
     private nonisolated static func stamp(for page: NotebookPage, mark: String) -> String {
         let typed = page.typedText, pictures = Set(page.placedPictures.compactMap(\.readingKey)).sorted()
-        let mark = pictures.isEmpty ? mark : mark + "+pic" + hash(pictures.joined(separator: "\n"))
+        var mark = pictures.isEmpty ? mark : mark + "+pic" + hash(pictures.joined(separator: "\n"))
+        // What ink says as maths joins it the same way.
+        if page.extra["math"] != nil {
+            let math = page.inkMath.map { "\($0.latex) \($0.strokes)" }
+            mark += "+math" + hash(math.joined(separator: "\n"))
+        }
         guard !typed.isEmpty else { return "#ink:\(page.inkHash ?? "none")\(mark)\n" }
         return "#ink:\(page.inkHash ?? "none")+\(hash(typed))\(mark)\n"
     }
@@ -155,6 +160,7 @@ actor HandwritingIndexer {
             let image = PageRenderer.image(of: piece, ink: drawing, assets: package.assetsDirectory, width: Whiteboard.readingWidth(for: piece), includeBackground: false)
             guard !Task.isCancelled, let lines = await Self.recognizeTextInBackground(in: image) else { return }
             chunks += lines
+            chunks += page.livingMath(in: drawing).map { $0.text }
         }
         guard !Task.isCancelled else { return }
         try? await package.writeText(Self.header(for: page) + chunks.joined(separator: "\n"), pageID: page.id)

@@ -52,6 +52,7 @@ protocol EditorCanvasControlling: AnyObject {
     func selectedInk() -> [PKDrawing]
     func selectedInkByPage() -> [(pageID: UUID, ink: PKDrawing)]
     func replaceInkSelection(with text: String) -> ItemSelection?
+    func replaceInkSelection(withFormulas lines: [String]) -> ItemSelection?
     func tapesDidChange()
     func setFinding(_ finding: Bool)
     func showFind(_ matches: [FindMatch], current: FindMatch?)

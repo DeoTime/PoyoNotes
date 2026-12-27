@@ -47,6 +47,23 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertTrue(LibraryIndex.notebookIDs(matching: "zebra", in: context).isEmpty)
     }
 
+    func testAnEquationIsFoundHoweverItIsTyped() async throws {
+        for typed in ["x^2", "x^{2}", "x²", "x ^ 2", "x squared", "$x^2$"] { XCTAssertEqual(SearchQuery(typed).terms, ["x^2"], typed) }
+        XCTAssertEqual(SearchQuery("x^2 - 5x + 6 = 0").terms, ["x^2-5x+6=0"])
+        XCTAssertEqual(SearchQuery("vertex x^{2}").terms, ["vertex", "x^2"], "words beside it are looked for as words")
+        // Ordinary searches are as they were.
+        XCTAssertEqual(SearchQuery("x=2").terms, ["x=2"])
+        XCTAssertEqual(SearchQuery("squared paper").terms, ["squared", "paper"])
+        XCTAssertEqual(SearchQuery("10²³").terms, ["10²³"])
+        XCTAssertEqual(SearchQuery("“x^{2}”").terms, ["x^{2}"], "quoted, it is looked for as typed")
+
+        let store = try makeStore(), algebra = try await makeNotebook("Algebra", in: store), poems = try await makeNotebook("Poems", in: store)
+        store.updateSearchText(MathRun.searchable("Solve $$x^{2}-5x+6=0$$"), for: algebra.id)
+        store.updateSearchText("exit two", for: poems.id)
+        XCTAssertEqual(try found("x²"), [algebra.id])
+        XCTAssertEqual(try found("x^2 - 5x + 6 = 0"), [algebra.id])
+    }
+
     func testSearchTextIsOneRowPerNotebook() async throws {
         let store = try makeStore()
         let manifest = try await makeNotebook("Physics", in: store)

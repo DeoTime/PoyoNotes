@@ -381,20 +381,21 @@ extension Eraser {
 
 /// Something from the Add menu or the page's helpers that can be kept in the tray, beside the tools.
 enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
-    case picture, text, sticker, link, voice, tape, ruler, zoomWindow, typing, shapes
+    case math, picture, text, sticker, link, voice, tape, ruler, zoomWindow, typing, shapes
     var id: String { rawValue }
 
-    static let starters: [ToolExtra] = [.picture, .text]
+    static let starters: [ToolExtra] = [.math, .picture, .text]
     /// The Tools card's first run: helpers that stay on until they are turned off.
-    static let helpers: [ToolExtra] = [.ruler, .shapes, .typing, .zoomWindow]
+    static let helpers: [ToolExtra] = [.math, .ruler, .shapes, .typing, .zoomWindow]
     /// Its second run: things put on the page.
     static let additions: [ToolExtra] = [.picture, .text, .sticker, .link, .voice, .tape]
 
-    /// The ruler, the shapes and Handwriting to Text change what the pen does while they are on.
-    var changesThePen: Bool { self == .ruler || self == .shapes || self == .typing }
+    /// The Math Pen, the ruler, the shapes and Handwriting to Text change what the pen does while they are on.
+    var changesThePen: Bool { self == .math || self == .ruler || self == .shapes || self == .typing }
 
     var title: String {
         switch self {
+        case .math: String(localized: "Math Pen")
         case .picture: String(localized: "Picture")
         case .text: String(localized: "Text Box")
         case .sticker: String(localized: "Sticker")
@@ -410,6 +411,7 @@ enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var symbol: String {
         switch self {
+        case .math: "function"
         case .picture: "photo"
         case .text: "character.textbox"
         case .sticker: "seal"
@@ -424,6 +426,9 @@ enum ToolExtra: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// What handwriting is read as while it is written: words, by the iPad itself, or maths, by OpenAI.
+enum InkReading: Sendable { case words, math }
+
 /// The tools at the foot of the editor, the same in every notebook and window: the pens on the shelf, the eraser
 /// and the lasso, which of them is in hand, and the shortcuts kept beside them.
 @MainActor
@@ -432,11 +437,15 @@ final class Toolbox {
     static let shared = Toolbox()
     /// Posted when the tool in hand or the ruler changes, so every open page takes it.
     static let didChange = Notification.Name("owlluna.toolbox.changed")
+    /// Posted when the Math Pen turned itself off, so the open page can say so.
+    static let mathPenRested = Notification.Name("owlluna.toolbox.mathPenRested")
 
     private struct Saved: Codable {
         var choice: ToolChoice?
         var eraser: Eraser?
         var extras: [String]?
+        /// Whether the build that saved this had the Math Pen. One that didn't is given it once.
+        var knowsMath: Bool?
     }
 
     let shelf: ToolShelf
@@ -452,11 +461,27 @@ final class Toolbox {
             post()
         }
     }
-    /// While this is on, what a pen writes is read after a pause and set as typed text in its place. Like the ruler,
-    /// it lasts as long as the app does.
-    var typesHandwriting = false {
-        didSet { if typesHandwriting != oldValue { post() } }
+    /// What a pen writes is read as this after a pause, and set as type in its place; nil while it stays ink. Like the
+    /// ruler, it lasts as long as the app does.
+    var inkReading: InkReading? {
+        didSet {
+            guard inkReading != oldValue else { return }
+            keepMathOn()
+            post()
+        }
     }
+    /// Handwriting to Text and the Math Pen both take what a pen writes, so turning one on turns the other off.
+    var typesHandwriting: Bool {
+        get { inkReading == .words }
+        set { read(.words, newValue) }
+    }
+    var typesMath: Bool {
+        get { inkReading == .math }
+        set { read(.math, newValue) }
+    }
+    /// How long the Math Pen stays on with nothing written. Each reading is paid for, so it isn't left on by accident.
+    @ObservationIgnored var mathIdle = Duration.seconds(600)
+    @ObservationIgnored private var mathTimer: Task<Void, Never>?
     /// What a drag on the page draws while the strip of shapes is out over the tray; nil while it is put away. Like
     /// the ruler, it lasts as long as the app does.
     private(set) var shape: ShapeKind? {
@@ -482,7 +507,9 @@ final class Toolbox {
         shelf.restock()
         let saved = store?.data(forKey: SettingsKey.toolbox).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
         eraser = saved?.eraser ?? Eraser()
-        extras = saved?.extras.map { Set($0.compactMap(ToolExtra.init(rawValue:))) } ?? Set(ToolExtra.starters)
+        var shown = saved?.extras.map { Set($0.compactMap(ToolExtra.init(rawValue:))) } ?? Set(ToolExtra.starters)
+        if saved?.knowsMath != true { shown.insert(.math) }
+        extras = shown
         unknownExtras = saved?.extras?.filter { ToolExtra(rawValue: $0) == nil } ?? []
         let pens = shelf.usable
         switch saved?.choice {
@@ -576,6 +603,7 @@ final class Toolbox {
     /// Whether a helper is on. The zoom window and a voice note being recorded are the editor's, so they are asked about.
     func isOn(_ extra: ToolExtra, zoomWindowOpen: Bool = false, recordingNote: Bool = false) -> Bool {
         switch extra {
+        case .math: typesMath
         case .ruler: isRulerActive
         case .shapes: shape != nil
         case .typing: typesHandwriting
@@ -594,6 +622,7 @@ final class Toolbox {
         // A helper taken off the tray is put away, or it would stay on with nothing to turn it off.
         if !shown, extra == .ruler { isRulerActive = false }
         if !shown, extra == .typing { typesHandwriting = false }
+        if !shown, extra == .math { typesMath = false }
         if !shown, extra == .shapes { shape = nil }
         save()
     }
@@ -648,12 +677,31 @@ final class Toolbox {
         if pen == nil, let id = (pens.first { $0.id == lastPen } ?? pens.first)?.id { take(.pen(id)) }
     }
 
+    private func read(_ reading: InkReading, _ on: Bool) {
+        if on { inkReading = reading } else if inkReading == reading { inkReading = nil }
+    }
+
+    /// Something was written with the Math Pen, or it has just been turned on: its time without writing begins again.
+    func keepMathOn() {
+        mathTimer?.cancel()
+        mathTimer = nil
+        guard typesMath else { return }
+        let idle = mathIdle
+        mathTimer = Task { [weak self] in
+            try? await Task.sleep(for: idle)
+            guard !Task.isCancelled, let self, self.typesMath else { return }
+            typesMath = false
+            NotificationCenter.default.post(name: Self.mathPenRested, object: self)
+        }
+    }
+
     private func post() {
         NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 
     private func save() {
-        let saved = Saved(choice: choice, eraser: eraser, extras: ToolExtra.allCases.filter(extras.contains).map(\.rawValue) + unknownExtras)
+        let saved = Saved(choice: choice, eraser: eraser, extras: ToolExtra.allCases.filter(extras.contains).map(\.rawValue) + unknownExtras,
+                          knowsMath: true)
         guard let defaults, let data = try? JSONEncoder().encode(saved) else { return }
         defaults.set(data, forKey: SettingsKey.toolbox)
     }

@@ -206,6 +206,10 @@ The status bar's tap is the page stack's `scrollsToTop`, off unless `SettingsKey
 
 Handwriting to Text tracks strokes by their path's creation date, PencilKit's only lasting identity for a stroke (`PageStackController.noteWriting`). Reading starts after `InkTyping.lookAhead` (0.4 s) of rest and the text is placed at `InkTyping.pause` (1 s), so recognition overlaps the pause. `InkText.warmUp` runs when the helper turns on, because a cold Vision read took 0.8 s against 0.37 s warm. `-scriptedInkText` and `-inkTypingPause` stand in for the recogniser in UI tests.
 
+The Math Pen (`MathPen`) takes strokes the same way but reads them with OpenAI, so its wait and its reading are apart: writing on starts the wait (`InkMath.pause`, 1.8 s) again and never drops a request that is out, which is paid for. Requests go one at a time, with every piece that waits in one. A reply is set only while the pen rests and only if its strokes are all still there. `Toolbox.inkReading` lets one of the two helpers on at a time, and `Toolbox.mathIdle` turns the Math Pen off after 10 minutes without a stroke. Ink that stays ink but was read by it or by Solve is kept in the page's `math` key with its strokes' creation dates, so it counts for search only while all of them are on the page.
+
+Formulas are compared for search by `MathRun.key`, the formula as plain text, both in what is indexed and in what is looked for (`SearchQuery`). The formula sheet is each notebook's own `formulas` key in its manifest; the sheet gathers them from the notebooks of a course when it opens.
+
 ## Whiteboards
 
 A whiteboard is a `NotebookPage` marked `board`, 40,000 points square. Ink and items are in the board's own points and never move, so undo, replay, links and saved ink need nothing special. Nothing is backed at that size: the canvas is already a viewport window, paper is tiles near the viewport, and the overlays are layers without a backing store. PencilKit was checked at this size on the iPadOS 27 simulator at 1× and zoomed out; 5× has only been laid out.

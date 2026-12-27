@@ -218,7 +218,7 @@ final class ToolPresetTests: XCTestCase {
         let again = Toolbox(defaults: defaults)
         XCTAssertEqual(again.choice, .eraser)
         XCTAssertEqual(again.eraser, Eraser(kind: .part, width: 40))
-        XCTAssertEqual(again.extras, [.picture, .ruler])
+        XCTAssertEqual(again.extras, [.math, .picture, .ruler])
         XCTAssertFalse(again.isRulerActive, "the ruler is put away between launches")
     }
 

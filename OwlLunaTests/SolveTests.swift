@@ -44,6 +44,17 @@ final class SolveTests: XCTestCase {
         XCTAssertEqual(found.steps.count, 1)
     }
 
+    func testWrittenLinesComeBackForEachPicture() async throws {
+        let two = [Data([1]), Data([2])]
+        let lines = try await client(reply(#"{"pieces":[{"lines":["$x^2=4$"," "]},{"lines":[]}]}"#)).transcribe(two)
+        XCTAssertEqual(lines, [["x^2=4"], []])
+        let short = try client(reply(#"{"pieces":[{"lines":["x"]}]}"#))
+        let found = await failure { _ = try await short.transcribe(two) }
+        XCTAssertEqual(found, .badReply, "there is no telling which picture it is about")
+        let none = try await short.transcribe([])
+        XCTAssertTrue(none.isEmpty)
+    }
+
     func testTheKeyIsOnlyInTheHeader() async throws {
         let sent = expectation(description: "sent")
         let client = client(try reply(#"{"status":"math","latex":"x"}"#)) { request in

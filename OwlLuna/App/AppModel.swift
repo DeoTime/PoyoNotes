@@ -69,6 +69,7 @@ final class AppModel {
             sync.schedule()
             server.schedule()
         }
+        library.onHomeworkSaved = { [server] in server.schedule() }
         Toolbox.shared.shelf.onChanged = { [sync] in sync.schedule() }
         // What a sync brought in (a lock, a deletion) reaches Spotlight and the widgets as a change made here would.
         sync.onLibraryChanged = { [weak self, library, flashcards, spotlight, server] report in

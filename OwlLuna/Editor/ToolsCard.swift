@@ -20,7 +20,7 @@ struct ToolsCard: View {
         }
         .buttonStyle(TrayIconStyle(mustard: !changing.isEmpty))
         .accessibilityValue(Text(changing.map(\.title).formatted(.list(type: .and))))
-        .accessibilityHint(Text("Opens the ruler, shapes, Handwriting to Text and things to add to the page"))
+        .accessibilityHint(Text("Opens Math Pen, the ruler, shapes, Handwriting to Text and things to add to the page"))
         .accessibilityAddTraits(changing.isEmpty ? [] : .isSelected)
         .accessibilityIdentifier("editor.tools.card")
         .anchorPreference(key: ToolsPlateKey.self, value: .bounds) { $0 }
