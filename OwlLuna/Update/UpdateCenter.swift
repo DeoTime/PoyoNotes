@@ -39,6 +39,9 @@ final class UpdateCenter {
     @ObservationIgnored private let fetch: @Sendable (URLRequest) async throws -> Data
     @ObservationIgnored private let download: @Sendable (URLRequest) async throws -> URL
     @ObservationIgnored private var offering: Task<Void, Never>?
+    /// The pen has been down since the app was opened or come back to.
+    @ObservationIgnored private var hasWritten = false
+    @ObservationIgnored private weak var curtain: LaunchCurtain?
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var proving: Task<Void, Never>?
     @ObservationIgnored private var started = false
@@ -80,9 +83,10 @@ final class UpdateCenter {
     }
 
     /// The library is up. Every window says so; the first is enough.
-    func start() {
+    func start(under curtain: LaunchCurtain) {
         guard isAvailable, !started, let slot else { return }
         started = true
+        self.curtain = curtain
         failedBuild = slot.record.failed
         canGoBack = slot.canGoBack
         isListedTwice = Self.isListedTwice(slot.live)
@@ -99,8 +103,7 @@ final class UpdateCenter {
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.cameBack() }
         }
-        lookIfDue()
-        offerSoon(overNotebook: true)
+        askOrLook()
     }
 
     /// This version works: it has run for a while, or it was left in the ordinary way.
@@ -218,9 +221,17 @@ final class UpdateCenter {
     // MARK: Taking the app's place
 
     private func cameBack() {
-        lookIfDue()
+        hasWritten = false
+        askOrLook()
+    }
+
+    /// A build that waits is asked about before another is looked for, or it would never be its turn where they come often.
+    private func askOrLook() {
+        if toOffer() == nil { lookIfDue() }
         offerSoon(overNotebook: true)
     }
+
+    func noteWriting() { hasWritten = true }
 
     /// Anything that closing now would cut short.
     private var isBusy: Bool {
@@ -245,29 +256,35 @@ final class UpdateCenter {
     }
 
     /// Asks once the screen has settled and nothing is in the way. An open notebook is only asked over as the app is opened
-    /// or come back to, never while it is being written in.
+    /// or come back to, until the pen is first down.
     func offerSoon(overNotebook: Bool = false) {
         guard started, offering == nil || overNotebook else { return }
         offering?.cancel()
         offering = Task { [weak self] in
-            for turn in 0..<10 {
+            var asked = false
+            for _ in 0..<10 where !asked {
                 try? await Task.sleep(for: .seconds(1.5))
                 guard let self, !Task.isCancelled else { return }
-                // By then the pen may be down.
-                if offer(overNotebook: overNotebook && turn < 3) || toOffer() == nil && looking == nil { break }
+                asked = offer(overNotebook: overNotebook && !hasWritten)
+                if toOffer() == nil, looking == nil { break }
             }
-            self?.offering = nil
+            guard let self else { return }
+            offering = nil
+            // Not while it asks, as nothing is put in place during a look.
+            if !asked { lookIfDue() }
         }
     }
 
     private func offer(overNotebook: Bool) -> Bool {
-        guard let build = toOffer(), looking == nil, !isBusy, UIApplication.shared.applicationState == .active,
+        guard let build = toOffer(), looking == nil, !isBusy, UIApplication.shared.applicationState == .active, curtain?.isUp != true, !isTyping,
               let place = placeToAsk(overNotebook: overNotebook) else { return false }
-        place.view.window?.endEditing(true)
         var words = String(localized: "Build \(build.formatted(.number.grouping(.never))) is ready. The app closes to update. Then open it from LiveContainer's own list. Your notebooks stay as they are.")
         if isListedTwice { words += "\n\n" + String(localized: "Another LiveContainer lists this app too. Close it in the app switcher before you update.") }
         let alert = UIAlertController(title: String(localized: "Update Available"), message: words, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { [weak self] _ in self?.putOff(build) })
+        alert.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { [weak self] _ in
+            self?.putOff(build)
+            self?.lookIfDue()
+        })
         let update = UIAlertAction(title: String(localized: "Close and Update"), style: .default) { [weak self] _ in
             Task {
                 guard let problem = await self?.installNow() else { return }
@@ -280,6 +297,12 @@ final class UpdateCenter {
         alert.preferredAction = update
         place.present(alert, animated: true)
         return true
+    }
+
+    /// Something is being typed, on a page or in a field.
+    private var isTyping: Bool {
+        func holdsTyping(_ view: UIView) -> Bool { view.isFirstResponder && view is UITextInput || view.subviews.contains(where: holdsTyping) }
+        return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).contains(where: holdsTyping)
     }
 
     /// The library or the open notebook of the window in front. Nil while something stands over one in any window, as closing

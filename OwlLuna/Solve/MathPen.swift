@@ -247,14 +247,12 @@ final class MathPen {
         let written = ink.strokes.filter { piece.stamps.contains($0.path.creationDate) }, left = Set(written.map(\.path.creationDate))
         let before = piece.after.flatMap { item(of: $0) }
         // Erased in part, written on since, or on the end of a formula that isn't what it was: what is there now is read instead.
-        guard left == piece.stamps, piece.after == nil || before != nil, !isWrittenOn(written, among: ink.strokes, onPage: page.id) else {
-            var now = piece
-            now.stamps = left
-            if !left.isEmpty { readAgain([now]) }
-            return
-        }
-        // Read again only once more is drawn on it, and then as a whole.
+        var now = piece
+        now.stamps = left
+        guard left == piece.stamps, piece.after == nil || before != nil else { return left.isEmpty ? () : readAgain([now]) }
+        // Read again only once more is drawn on it, and then as a whole. Maths written near it meanwhile is read alone.
         guard let lines, !InkMath.isStructure(lines) else { return keepDrawn(piece, over: before) }
+        guard !isWrittenOn(written, among: ink.strokes, onPage: page.id) else { return readAgain([now]) }
         guard !lines.isEmpty, let first = written.first else { return stayDrawn(piece) }
         // What was a formula already is maths, whatever it looks like now.
         if before == nil, InkMath.mayBeginStructure(lines) { return setDrawn(piece.pageID, piece.stamps, reach: InkMath.reach) }

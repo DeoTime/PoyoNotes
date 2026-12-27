@@ -93,7 +93,7 @@ struct OwlLunaRoot: View {
             BenchProbes.phase("startBegins")
             await app.start()
             BenchProbes.shownSomething()
-            UpdateCenter.shared.start()
+            UpdateCenter.shared.start(under: curtain)
             app.takeControlAction()
             await WidgetBridge.update(app)
         }

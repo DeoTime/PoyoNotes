@@ -1391,7 +1391,9 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         }
         guard PencilGestures.scribbleErases else { return false }
         let thresholds = ScribbleSensitivity.current.thresholds, erased = PencilGestures.erasing(drawn, from: before, thresholds)
-        let boxes = PencilGestures.scratchedOut(by: drawn, among: document.pages.first { $0.id == pageID }?.items ?? [], thresholds)
+        // Tape that was lifted hides nothing.
+        let items = (document.pages.first { $0.id == pageID }?.items ?? []).filter { !session.liftedTapes.contains($0.id) }
+        let boxes = PencilGestures.scratchedOut(by: drawn, among: items, thresholds)
         guard erased != nil || !boxes.isEmpty else { return false }
         let action = String(localized: "Scribble Erase")
         if let erased {
@@ -1538,6 +1540,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     /// Writing anywhere puts a selected picture down.
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         BenchProbes.touchDown()
+        UpdateCenter.shared.noteWriting()
         let canvas = (canvasView as? PageCanvasView)?.owner
         for canvas in canvas?.both ?? [] { canvas.tileChecks = 0 }
         if session.selection != nil { select(nil) }
