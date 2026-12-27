@@ -31,6 +31,8 @@ final class MathPen {
     /// Whether the page is being written on or its ink moved about, so that nothing on it may be replaced now.
     private let isBusy: () -> Bool
     private var unread: [UUID: Set<Date>] = [:]
+    /// Strokes whose reading failed after it may have been paid for. They wait for something new to be written.
+    private var held: [UUID: Set<Date>] = [:]
     private var rest: Task<Void, Never>?
     private var isReading = false
     /// Readings that came back and wait for the pen to rest.
@@ -49,6 +51,8 @@ final class MathPen {
 
     /// A stroke landed that is to become part of a formula.
     func note(_ stroke: PKStroke, onPage pageID: UUID) {
+        unread.merge(held) { $0.union($1) }
+        held = [:]
         unread[pageID, default: []].insert(stroke.path.creationDate)
         toolbox.keepMathOn()
         stir()
@@ -70,7 +74,9 @@ final class MathPen {
 
     /// Turned off, nothing more is sent: what wasn't read yet stays ink. What was already sent is still set.
     func toolChanged() {
-        guard !toolbox.typesMath, !unread.isEmpty else { return }
+        guard !toolbox.typesMath else { return }
+        held = [:]
+        guard !unread.isEmpty else { return }
         unread = [:]
         stir()
     }
@@ -183,8 +189,7 @@ final class MathPen {
         let failure = error as? SolveError ?? .badReply
         switch failure {
         case .offline, .timedOut, .lost, .busy, .server:
-            // Sent with the next thing written, not by itself: it may have been paid for already.
-            readAgain(pieces)
+            hold(pieces)
             document.noteMathPenTrouble(String(localized: "\(failure.message) What you wrote stays as ink, and is read with what you write next."))
         case .wrongKey, .noCredit, .spendLimit, .noModel, .noAccess, .rejected:
             toolbox.typesMath = false
@@ -193,6 +198,20 @@ final class MathPen {
             document.noteMathPenTrouble(String(localized: "Math Pen couldn't read that, so it stays as ink."))
             // What was written meanwhile is another matter.
             if rest == nil { settle() }
+        }
+    }
+
+    /// Sent with the next thing written, not by itself: it may have been paid for already. What was written on it during
+    /// the reading is such a thing, and would make no sense read alone.
+    private func hold(_ pieces: [Piece]) {
+        guard toolbox.typesMath else { return }
+        for piece in pieces {
+            let strokes = document.loadedInk(piece.pageID)?.strokes ?? [], written = strokes.filter { piece.stamps.contains($0.path.creationDate) }
+            if isWrittenOn(written, among: strokes, onPage: piece.pageID) {
+                readAgain([piece])
+            } else {
+                held[piece.pageID, default: []].formUnion(piece.stamps)
+            }
         }
     }
 

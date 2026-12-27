@@ -12,9 +12,9 @@ struct IncomingPDFList: View {
 
     var body: some View {
         let byID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let terms = SearchQuery(search).terms
+        let query = SearchQuery(search)
         let shown = IncomingPDFDesk.offer(records, store: store).all.compactMap { byID[$0] }
-            .filter { record in terms.allSatisfy { record.title.localizedStandardContains($0) } }
+            .filter { query.isEmpty || query.matches($0.title) }
         NavigationStack {
             Ledger {
                 ForEach(shown) { record in

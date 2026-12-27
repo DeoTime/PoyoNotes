@@ -8,16 +8,28 @@ struct SearchQuery: Sendable, Hashable {
     /// Whether a term may also be found a letter or two off, the way handwriting is often misread. Searches go nearly
     /// only when they would show nothing otherwise.
     private(set) var isNear = false
+    /// An equation as it was typed. Only formulas are kept for search as `terms` has it; other text is as it was written,
+    /// so it is looked for both ways. Empty for any other search.
+    private var typed: [SearchQuery] = []
 
     private static let quotes: Set<Character> = ["\"", "“", "”", "„", "«", "»"]
 
     init(_ query: String) {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let maths = Self.maths(in: trimmed) {
-            terms = maths
-            phrase = maths.joined(separator: " ")
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines), typed = SearchQuery(asTyped: trimmed)
+        guard let maths = Self.maths(in: trimmed), !maths.isEmpty, maths != typed.terms else {
+            self = typed
             return
         }
+        self = SearchQuery(terms: maths, phrase: maths.joined(separator: " "), typed: typed.isEmpty ? [] : [typed])
+    }
+
+    private init(terms: [String], phrase: String, typed: [SearchQuery] = []) {
+        self.terms = terms
+        self.phrase = phrase
+        self.typed = typed
+    }
+
+    private init(asTyped trimmed: String) {
         phrase = Self.collapsed(trimmed.filter { !Self.quotes.contains($0) })
         // Typed the way a tag is written, the query is one tag name, spaces and all.
         guard !trimmed.hasPrefix("#") else {
@@ -62,15 +74,29 @@ struct SearchQuery: Sendable, Hashable {
 
     var isEmpty: Bool { terms.isEmpty }
 
+    /// Each way to look for it, any one of which is enough: an equation as formulas are kept, then as it was typed. The
+    /// terms of two ways are never mixed. Any other search has only itself.
+    var ways: [SearchQuery] {
+        guard !typed.isEmpty else { return [self] }
+        var maths = self
+        maths.typed = []
+        return [maths] + typed
+    }
+
+    /// The query exactly as one phrase. Where an equation is found one way, the other is marked only where it stands
+    /// whole, as its letters and signs apart are all over a page of maths.
+    var whole: SearchQuery { SearchQuery(terms: [phrase], phrase: phrase) }
+
     /// The same search, letting a term of five letters or more be one letter off and of eight or more two.
     var nearly: SearchQuery {
         var search = self
         search.isNear = true
+        search.typed = typed.map(\.nearly)
         return search
     }
 
     /// A term too short to be any letters off is found nearly only where it is exactly.
-    var canBeNear: Bool { terms.contains { NearText.allowance(for: $0) > 0 } }
+    var canBeNear: Bool { ways.contains { $0.terms.contains { NearText.allowance(for: $0) > 0 } } }
 
     /// Runs of white space and line breaks as one space.
     static func collapsed(_ text: some StringProtocol) -> String {
@@ -83,7 +109,12 @@ struct SearchQuery: Sendable, Hashable {
     }
 
     func matches(_ text: String) -> Bool {
-        !terms.isEmpty && terms.allSatisfy { contains($0, in: text) }
+        isMet { contains($0, in: text) }
+    }
+
+    /// Whether every term of one of its ways is held, for what has more than one text to look in.
+    func isMet(by holds: (String) -> Bool) -> Bool {
+        ways.contains { !$0.terms.isEmpty && $0.terms.allSatisfy(holds) }
     }
 
     /// Searched nearly, a term found exactly is also found nearly, so the text is read once.
@@ -94,6 +125,7 @@ struct SearchQuery: Sendable, Hashable {
 
     /// The whole query where the text has it, or else the first place its longest term is.
     func focus(in text: String) -> Range<String.Index>? {
+        if !typed.isEmpty, let way = ways.first(where: { $0.matches(text) }) { return way.focus(in: text) }
         if !phrase.isEmpty, let range = text.localizedStandardRange(of: phrase) { return range }
         guard let longest = terms.max(by: { $0.count < $1.count }) else { return nil }
         if let range = text.localizedStandardRange(of: longest) { return range }
@@ -103,6 +135,12 @@ struct SearchQuery: Sendable, Hashable {
     /// The whole query wherever it is, and each term where it begins a word, in reading order. Searched nearly, a term
     /// the text doesn't have exactly is marked where it nearly is.
     func highlights(in text: String) -> [Range<String.Index>] {
+        guard typed.isEmpty else {
+            let held = ways.filter { $0.matches(text) }
+            // A snippet may be cut short of some of the words, so with no way whole in it any of them is marked.
+            let marked = held.isEmpty ? ways : Array(held.prefix(1)) + held.dropFirst().map(\.whole)
+            return marked.flatMap { $0.highlights(in: text) }.sorted { $0.lowerBound < $1.lowerBound }
+        }
         var starts = Set<String.Index>()
         text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: [.byWords, .substringNotRequired]) { _, word, _, _ in
             starts.insert(word.lowerBound)

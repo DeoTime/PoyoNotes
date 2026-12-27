@@ -38,7 +38,7 @@ final class FormulaSheetTests: XCTestCase {
         let document = try await NotebookDocument.open(open, root: store.root)
         let found = await store.formulas(around: document)
         XCTAssertEqual(found.map(\.formula.latex), ["x^{2}=4", "\\sin^2 x+\\cos^2 x=1"], "each once, the notebook's own first, none from elsewhere or behind a lock")
-        XCTAssertEqual(found.map(\.notebook), [open, notes])
+        XCTAssertEqual(found.map(\.notebooks), [[open, notes], [notes]])
 
         await store.rename(found[1], to: " Pythagoras ").value
         var again = await store.formulas(around: document)
@@ -46,6 +46,36 @@ final class FormulaSheetTests: XCTestCase {
         await store.unpin(found[1]).value
         again = await store.formulas(around: document)
         XCTAssertEqual(again.count, 1)
+    }
+
+    func testAFormulaPinnedInTwoNotebooksIsNamedAndRemovedInBoth() async throws {
+        let store = try makeStore(), course = try XCTUnwrap(store.createFolder(name: "Functions", cloth: .jade))
+        let homework = try await makeNotebook("Homework", in: store, folder: course), notes = try await makeNotebook("Notes", in: store, folder: course)
+        await store.pin(["x^{2}=4", "a+b"], in: homework).value
+        await store.pin(["x^2 = 4"], in: notes).value
+        let document = try await DocumentRegistry.shared.open(homework, root: store.root, scene: nil) { _ in }
+        addTeardownBlock { @MainActor in DocumentRegistry.shared.unregister(homework, document: document) }
+        let package = NotebookPackage(root: store.root, id: notes)
+
+        var found = await store.formulas(around: document)
+        XCTAssertEqual(found.count, 2)
+        var shared = try XCTUnwrap(found.first { $0.notebooks.count == 2 })
+        XCTAssertEqual(shared.notebooks, [homework, notes], "the one that is shown first")
+        await store.rename(CourseFormula(notebooks: [notes], formula: shared.formula), to: "Roots").value
+        found = await store.formulas(around: document)
+        shared = try XCTUnwrap(found.first { $0.notebooks.count == 2 })
+        XCTAssertEqual(shared.formula.name, "Roots", "a name given in the other notebook shows")
+
+        await store.rename(shared, to: "Square roots").value
+        XCTAssertEqual(document.manifest.formulas.first { $0.key == shared.formula.key }?.name, "Square roots")
+        var there = try await package.readManifest().manifest
+        XCTAssertEqual(there.formulas.map(\.name), ["Square roots"])
+
+        await store.unpin(shared).value
+        found = await store.formulas(around: document)
+        XCTAssertEqual(found.map(\.formula.latex), ["a+b"], "the other notebook's pin doesn't take its place")
+        there = try await package.readManifest().manifest
+        XCTAssertTrue(there.formulas.isEmpty)
     }
 
     func testANotebookInNoFolderHasOnlyItsOwn() async throws {

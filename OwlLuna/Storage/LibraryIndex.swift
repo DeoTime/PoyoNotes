@@ -320,9 +320,13 @@ enum LibraryIndex {
 
     /// The notebooks with every term of `query` somewhere in their title, tags or text. Only IDs are read, so PDF text stays on disk.
     nonisolated static func notebookIDs(matching query: String, in context: ModelContext) -> Set<UUID> {
+        SearchQuery(query).ways.reduce(into: Set<UUID>()) { $0.formUnion(notebookIDs(holding: $1.terms, in: context)) }
+    }
+
+    nonisolated private static func notebookIDs(holding terms: [String], in context: ModelContext) -> Set<UUID> {
         var found: Set<UUID>?
         // The longest term first, as it matches the fewest; each term after it looks only among the notebooks still in.
-        for term in SearchQuery(query).terms.sorted(by: { $0.count > $1.count }) {
+        for term in terms.sorted(by: { $0.count > $1.count }) {
             let tag = Tags.normalized(term) ?? term
             let anywhere = found == nil, among = Array(found ?? [])
             var titles = FetchDescriptor<NotebookRecord>(predicate: #Predicate {
