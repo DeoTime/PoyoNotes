@@ -46,4 +46,8 @@ struct CircledPage {
     let room: (CGSize) -> CGPoint
     /// Adds items as one undo step and selects the last. False when the page is gone.
     let add: ([PageItem], String) -> Bool
+    /// Keeps a PNG in the notebook, for an item of `add` to show, and gives its file's name.
+    var keep: (@MainActor (Data) async throws -> String)?
+    /// Takes away the marks an earlier check left on this ink. Nil when there are none.
+    var unmark: (() -> Void)?
 }

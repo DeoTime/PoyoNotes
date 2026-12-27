@@ -16,6 +16,8 @@ final class SolveModel {
     private(set) var failure: SolveError?
     /// The last answer. It is kept while its problem is looked at again, so that going back to it costs nothing.
     private(set) var solved: SolvedProblem?
+    /// How many hints are shown in place of the answer. Nil once the answer may be seen.
+    private(set) var hintsShown: Int?
     /// The problem as it was read, and then as it was put right.
     var problem = ""
 
@@ -24,6 +26,7 @@ final class SolveModel {
     @ObservationIgnored private var task: Task<Void, Never>?
     /// What to do again after it failed.
     @ObservationIgnored private var last = Phase.reading
+    @ObservationIgnored private var hinting = false
 
     init(ink: [PKDrawing], client: @escaping @MainActor () -> SolveClient? = { SolveKey.shared.value.map { SolveClient(key: $0) } }) {
         self.ink = ink
@@ -52,19 +55,30 @@ final class SolveModel {
         }
     }
 
-    func solve() {
+    /// Hints come with every answer, so asking for them first is the same one request. `hinting` only keeps the answer back.
+    func solve(hinting: Bool = false) {
         let asked = SolveAnswer.clean(problem)
         guard phase != .reading, phase != .solving, !asked.isEmpty else { return }
         last = .solving
+        self.hinting = hinting
         guard let client = client() else { return phase = .needsKey }
         run(.solving) { model in
             let found = try await client.solve(asked)
             let check = await SolveChecker.shared.check(asked, found.answer)
+            let units = await SolveChecker.shared.units(asked, found.answer)
             try Task.checkCancellation()
-            model.solved = SolvedProblem(problem: asked, answer: found.answer, steps: found.steps, check: check)
+            let hints = found.hints.filter { !found.answer.isGiven(by: $0) }
+            model.solved = SolvedProblem(problem: asked, answer: found.answer, steps: found.steps, check: check, hints: hints, units: units)
+            model.hintsShown = hinting ? min(hints.count, 1) : nil
             model.phase = .solved
         }
     }
+
+    func nextHint() {
+        if let shown = hintsShown, let solved { hintsShown = min(shown + 1, solved.hints.count) }
+    }
+
+    func showAnswer() { hintsShown = nil }
 
     func editProblem() {
         guard phase == .solved || phase == .failed else { return }
@@ -73,7 +87,7 @@ final class SolveModel {
     }
 
     func tryAgain() {
-        if last == .solving { solve() } else { read() }
+        if last == .solving { solve(hinting: hinting) } else { read() }
     }
 
     func cancel() {

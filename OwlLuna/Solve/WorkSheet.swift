@@ -1,9 +1,239 @@
+import PencilKit
 import SwiftUI
 
-/// Not made yet.
+/// Reads circled working, checks every line of it on this device, and explains the first mistake with OpenAI when that is asked for.
 struct WorkSheet: View {
     let circled: CircledInk
     let page: CircledPage
+    @State private var model: WorkModel
+    @State private var pageGone = false
+    @Environment(\.dismiss) private var dismiss
 
-    var body: some View { EmptyView() }
+    init(circled: CircledInk, page: CircledPage) {
+        self.circled = circled
+        self.page = page
+        _model = State(initialValue: WorkModel(ink: circled.ink))
+    }
+
+    var body: some View {
+        NavigationStack {
+            InkAskStage(ask: model.reading, waiting: "Reading your working…", failed: "Couldn't Read It") {
+                VStack(spacing: 0) {
+                    ScrollView { WorkLines(model: model).padding(Space.x4) }
+                    WorkActions(model: model, canMark: page.canAdd, mark: mark, unmark: page.unmark)
+                }
+            }
+            .background(Color.surface)
+            .navigationTitle("Check My Work")
+            .barGround(.surface)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { CancelToolbarItem { dismiss() } }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(Color.surface)
+        .interactiveDismissDisabled(model.holdsWork)
+        .onAppear { if model.lines.isEmpty, model.reading.phase == .idle { model.read() } }
+        .onDisappear { model.cancel() }
+        .notice("Couldn't Mark the Page", message: Binding(get: { pageGone ? String(localized: "The page it belongs to can't be changed any more.") : nil },
+                                                           set: { if $0 == nil { pageGone = false } }))
+    }
+
+    private func mark() {
+        guard page.add(model.marks(circled: circled.bounds, on: page), String(localized: "Mark Work")) else { return pageGone = true }
+        AccessibilityNotification.Announcement(String(localized: "Marks added to the page")).post()
+        dismiss()
+    }
+}
+
+/// The verdict on the whole, what went wrong first, and every line.
+private struct WorkLines: View {
+    let model: WorkModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x4) {
+            if model.lines.isEmpty {
+                if model.reading.phase == .idle { Text("There are no lines left to check.").foregroundStyle(Color.textSecondary) }
+            } else {
+                WorkSummary(checks: model.checks, isChecking: model.isChecking)
+                if let mistake = model.mistake, model.isExplained { WorkMistake(mistake: mistake) } else if model.isExplained {
+                    Text("OpenAI found no mistake either.").foregroundStyle(Color.textSecondary)
+                }
+                ForEach(Array(model.lines.enumerated()), id: \.element.id) { line in
+                    WorkRow(model: model, line: line.element, number: line.offset + 1)
+                }
+                Text("Line 1 is taken as you wrote it, so compare it with the question. If a line was read wrongly, fix it here: checking again costs nothing.")
+                    .font(.footnote).foregroundStyle(Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct WorkSummary: View {
+    let checks: [LineCheck]
+    let isChecking: Bool
+
+    var body: some View {
+        Group {
+            if isChecking {
+                VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking…")
+            } else if let wrong = checks.firstIndex(where: { $0.status == .wrong }) {
+                VerdictRow(symbol: "xmark.octagon.fill", color: .tomato, title: "Line \(wrong + 1) doesn't follow")
+            } else if checks.contains(where: { $0.status == .unchecked }) {
+                VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "No mistake found",
+                           reason: String(localized: "Some lines couldn't be checked, so one of them may still be wrong."))
+            } else if checks.count < 2 {
+                VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "There's only one line, so nothing to compare it with")
+            } else {
+                VerdictRow(symbol: "checkmark.seal.fill", color: .accentColor, title: "Every line follows from the one before")
+            }
+        }
+        .accessibilityIdentifier("work.summary")
+    }
+}
+
+/// What OpenAI says went wrong. The line put right stays folded away, so that it can be tried again first.
+private struct WorkMistake: View {
+    let mistake: WorkModel.Mistake
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x3) {
+            Text(mistake.isCertain ? "What went wrong in line \(mistake.line + 1)" : "OpenAI thinks line \(mistake.line + 1) is wrong")
+                .font(.headline).foregroundStyle(Color.ink)
+            if mistake.isExplained {
+                Text(verbatim: mistake.why).foregroundStyle(Color.ink)
+            } else {
+                Text("OpenAI couldn't say what went wrong here. The reason this device gives is by the line.").foregroundStyle(Color.textSecondary)
+            }
+            if !mistake.fixed.isEmpty {
+                DisclosureGroup("Show the Line Put Right") {
+                    SolveFormula(latex: mistake.fixed, size: 22)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, Space.x2)
+                }
+                .tint(Color.accentColor)
+            }
+            if mistake.isExplained {
+                Text("The explanation is OpenAI's and isn't checked.").font(.footnote).foregroundStyle(Color.textSecondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Space.x4)
+        .plate(in: RoundedRectangle.plate, fill: .board)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.mistake")
+    }
+}
+
+/// One line: the ink it was read from, the reading, and what the check made of it.
+private struct WorkRow: View {
+    let model: WorkModel
+    let line: WorkModel.Line
+    let number: Int
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x3) {
+            HStack {
+                Text("Line \(number)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.textSecondary)
+                Spacer()
+                Button { editing = false; model.remove(line.id) } label: { Label("Leave Out Line \(number)", systemImage: "trash") }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.barIcon)
+            }
+            if let picture = line.picture {
+                // Drawn black on white, like the picture OpenAI was sent.
+                Image(uiImage: picture).resizable().scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 88)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle.plate)
+                    .accessibilityLabel(Text("What you wrote"))
+            }
+            if line.text.latex.isEmpty, line.text.words.isEmpty {
+                Text("This line couldn't be read. Type it here:").font(.footnote).foregroundStyle(Color.textSecondary)
+            }
+            if !line.text.words.isEmpty { Text(verbatim: line.text.words).foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true) }
+            SolveFormula(latex: SolveAnswer.clean(line.text.latex), size: 22)
+            TextField("LaTeX", text: Binding(get: { model.latex(of: line.id) }, set: { model.edit(line.id, $0) }), axis: .vertical)
+                .font(.footnote.monospaced())
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.asciiCapable)
+                .focused($editing)
+                .owlLunaField(focused: editing) { editing = true }
+                .accessibilityLabel(Text("Line \(number) in LaTeX"))
+                .accessibilityIdentifier("work.line.\(number)")
+            if let check = line.check { verdict(check) }
+        }
+        .padding(Space.x3)
+        .plate(in: RoundedRectangle.plate, fill: .board)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func verdict(_ check: LineCheck) -> some View {
+        VStack(alignment: .leading, spacing: Space.x1) {
+            switch check.status {
+            case .start: VerdictRow(symbol: "flag", color: .textSecondary, title: "Taken as written")
+            case .follows: VerdictRow(symbol: "checkmark.circle.fill", color: .accentColor, title: "Follows", reason: check.reason)
+            case .wrong: VerdictRow(symbol: "xmark.octagon.fill", color: .tomato, title: "Doesn't follow", reason: check.reason)
+            case .unchecked: VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Not checked", reason: check.reason)
+            }
+            // The line before is what anyone would expect.
+            if let from = check.from, from != number - 2, check.status == .wrong || check.status == .follows {
+                Text("Compared with line \(from + 1)").font(.footnote).foregroundStyle(Color.textSecondary)
+            }
+        }
+    }
+}
+
+/// What can be done about the verdicts: ask for words about the mistake, or put marks on the page.
+private struct WorkActions: View {
+    let model: WorkModel
+    let canMark: Bool
+    let mark: () -> Void
+    let unmark: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.x3) {
+            switch model.explaining.phase {
+            case .working:
+                ProgressView { Text("Looking for the mistake…").foregroundStyle(Color.ink) }.accessibilityIdentifier("work.explaining")
+            case .failed, .needsKey:
+                Text(model.explaining.failure?.message ?? String(localized: "Add your OpenAI key in Settings first."))
+                    .font(.footnote).foregroundStyle(Color.tomato)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .idle: EmptyView()
+            }
+            (dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Space.x3)) : AnyLayout(HStackLayout(spacing: Space.x3))) {
+                if let unmark {
+                    Button("Remove Old Marks", action: unmark)
+                        .buttonStyle(.owlLuna)
+                        .accessibilityIdentifier("work.unmark")
+                }
+                if canExplain {
+                    Button { model.explain() } label: { Label(isWrong ? "Explain the Mistake" : "Ask OpenAI to Look", systemImage: "text.magnifyingglass") }
+                        .buttonStyle(.owlLuna)
+                        .accessibilityHint(Text("Uses your OpenAI account and costs a little"))
+                        .accessibilityIdentifier("work.explain")
+                }
+                if canMark, model.isChecked, model.mistake != nil {
+                    Button(action: mark) { Label("Mark on Page", systemImage: "xmark") }
+                        .buttonStyle(.owlLuna(.primary))
+                        .accessibilityIdentifier("work.mark")
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(Space.x4)
+    }
+
+    private var isWrong: Bool { model.checks.contains { $0.status == .wrong } }
+
+    /// Only when there is something this device couldn't settle, since asking costs money.
+    private var canExplain: Bool {
+        model.isChecked && !model.isExplained && model.explaining.phase != .working && (isWrong || model.checks.dropFirst().contains { $0.status == .unchecked })
+    }
 }
