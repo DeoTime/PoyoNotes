@@ -153,7 +153,7 @@ final class HomeworkCheckTests: XCTestCase {
     func testTheNearestPrintIsSentWhenThereIsTooMuch() {
         let prints = (0..<10).map { HomeworkChecker.Print(pageID: UUID(), number: $0, text: "\($0)\($0)\($0)") }
         let lot = [HomeworkChecker.Page(id: UUID(), size: .zero, number: 6), HomeworkChecker.Page(id: prints[7].pageID, size: .zero, number: 7)]
-        XCTAssertEqual(HomeworkChecker.text(prints, for: lot, limit: 7), "666\n555\n8".split(separator: "\n").sorted().joined(separator: "\n"))
+        XCTAssertEqual(HomeworkChecker.text(prints, for: lot, limit: 7), "555\n666\n8")
         XCTAssertEqual(HomeworkChecker.text(prints, for: [], limit: 7), "")
     }
 
