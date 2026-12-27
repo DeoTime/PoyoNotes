@@ -22,7 +22,7 @@ struct FindRects: Sendable {
 
     /// Every term is on the page, each within one source's text.
     func holds(_ search: SearchQuery) -> Bool {
-        search.terms.allSatisfy { term in texts.contains { search.contains(term, in: $0) } }
+        search.isMet { term in texts.contains { search.contains(term, in: $0) } }
     }
 
     static func += (found: inout FindRects, more: FindRects) {
@@ -73,6 +73,7 @@ struct FlatText {
 }
 
 /// Where words are on a page: in what was typed, in a PDF's own text, and in what the recogniser reads of ink, scans and pictures.
+/// Places are found for a search's `terms`, so one with more than one way is given one of its `ways` at a time.
 enum NotebookFind {
     static func contains(_ text: String, anyOf search: SearchQuery) -> Bool {
         search.terms.contains { search.contains($0, in: text) }
@@ -319,8 +320,25 @@ final class NotebookFinder {
         return true
     }
 
-    /// Marks only a page that has every term somewhere on it.
+    /// An equation is looked for each way: one page may have it as a formula and in plain text.
     private func rects(for search: SearchQuery, on page: NotebookPage) async -> [CGRect] {
+        var marked: [CGRect] = []
+        for way in search.ways {
+            let found = await rects(forOneWay: marked.isEmpty ? way : way.whole, on: page)
+            // A place found both ways is one match, the larger: a formula read in ink over its words, or the whole equation over one of them.
+            let new = found.filter { !Self.isInside($0, marked) }
+            marked = marked.filter { !Self.isInside($0, new) } + new
+        }
+        return NotebookFind.inReadingOrder(marked)
+    }
+
+    /// To within a point, as the same words measured twice may differ by less.
+    private static func isInside(_ rect: CGRect, _ others: [CGRect]) -> Bool {
+        others.contains { $0.insetBy(dx: -1, dy: -1).contains(rect) }
+    }
+
+    /// Marks only a page that has every term somewhere on it.
+    private func rects(forOneWay search: SearchQuery, on page: NotebookPage) async -> [CGRect] {
         let package = document.package, unsaved = document.hasUnsavedInk(page.id)
         // What the page was last read as, while that is still what is on it, says whether it is worth reading again.
         if !unsaved, let text = await package.readText(page.id), text.hasPrefix(HandwritingIndexer.header(for: page)),
@@ -347,7 +365,7 @@ final class NotebookFinder {
             let math = page.livingMath(in: ink)
             found += FindRects(texts: math.map { $0.text }, rects: math.filter { NotebookFind.contains($0.text, anyOf: search) }.map { $0.frame })
         }
-        return found.holds(search) ? NotebookFind.inReadingOrder(found.rects) : []
+        return found.holds(search) ? found.rects : []
     }
 
     /// The next match, or the one before; past either end it comes round again.

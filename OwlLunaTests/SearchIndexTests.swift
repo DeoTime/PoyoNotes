@@ -64,6 +64,42 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertEqual(try found("x^2 - 5x + 6 = 0"), [algebra.id])
     }
 
+    func testAnEquationIsAlsoFoundInOrdinaryTextAsItWasTyped() async throws {
+        let store = try makeStore(), notes = try await makeNotebook("Notes", in: store), other = try await makeNotebook("Other", in: store)
+        try await write(["nothing to see"], in: other, store: store)
+        for (typed, text) in [("R squared", "the R squared of the fit"), ("x squared", "say x squared aloud"), ("r²", "area = πr² here"),
+                              ("25 m²", "a room of 25 m² or so"), ("y = x^2", "draw y = x^2 + 1")] {
+            XCTAssertTrue(SearchQuery(typed).matches(text), typed)
+            try await write([text], in: notes, store: store)
+            XCTAssertEqual(try found(typed), [notes.id], typed)
+            let hits = await PageSearch.hits(for: typed, in: [notes.id, other.id], root: store.root)
+            XCTAssertEqual(hits.pages.mapValues { $0.map(\.snippet) }, [notes.id: [text]], typed)
+        }
+        for typed in ["x squared", "x²", "x^{2}"] { XCTAssertTrue(SearchQuery(typed).matches("so x^2-4=0"), "\(typed) still finds the formula") }
+        XCTAssertTrue(SearchQuery("R squared").canBeNear, "its words may be read a letter off")
+        XCTAssertTrue(SearchQuery("R squared").nearly.matches("the R squored of the fit"))
+    }
+
+    func testTheTwoWaysToFindAnEquationAreNotMixed() {
+        let query = SearchQuery("vertex r² h²")
+        XCTAssertEqual(query.ways.map(\.terms), [["vertex", "r^2", "h^2"], ["vertex", "r²", "h²"]])
+        XCTAssertTrue(query.matches("vertex r^2+h^2"))
+        XCTAssertTrue(query.matches("vertex r² + h²"))
+        XCTAssertFalse(query.matches("vertex r^2 + h²"))
+        // A locked notebook's title and tags, or a notebook's title and shelf, are looked in the same way.
+        XCTAssertTrue(query.isMet { term in ["Vertex", "r² and h²"].contains { query.contains(term, in: $0) } })
+        XCTAssertFalse(query.isMet { term in ["Vertex", "r²", "h^2"].contains { query.contains(term, in: $0) } })
+        XCTAssertFalse(SearchQuery("").isMet { _ in true })
+    }
+
+    func testAnOrdinarySearchHasOnlyOneWay() {
+        for typed in ["cell membrane", "“x squared”", "#x²", "squared paper", "10²³", "x=2", "x^2"] {
+            let query = SearchQuery(typed)
+            XCTAssertEqual(query.ways, [query], typed)
+            XCTAssertEqual(query.nearly.ways, [query.nearly], typed)
+        }
+    }
+
     func testSearchTextIsOneRowPerNotebook() async throws {
         let store = try makeStore()
         let manifest = try await makeNotebook("Physics", in: store)
@@ -251,6 +287,8 @@ final class SearchIndexTests: XCTestCase {
         XCTAssertEqual(marked("Café and cafe", "CAFE"), ["Café", "cafe"])
         XCTAssertEqual(marked("Two cells divide", "cell"), ["cell"], "the start of a longer word")
         XCTAssertEqual(marked("The membrane is a barrier", "a membrane"), ["membrane", "a"], "not the a inside other words")
+        XCTAssertEqual(marked("The R squared of the fit", "R squared"), ["R squared"])
+        XCTAssertEqual(marked("For x^2, say x squared, not x", "x squared"), ["x^2", "x squared"], "both ways, and not every x")
     }
 
     func testASnippetShowsTheWholeQueryOrElseItsLongestTerm() {
@@ -259,6 +297,7 @@ final class SearchIndexTests: XCTestCase {
         let krebs = "#ink:none\nThe first stage is glycolysis; then the cycle named after Krebs runs in the matrix."
         XCTAssertEqual(PageSearch.snippet(in: krebs, for: "the krebs cycle", radius: 12), "…named after Krebs runs in the…")
         XCTAssertEqual(PageSearch.snippet(in: "#ink:none\nthe cell\nmembrane", for: "“cell membrane”"), "the cell membrane")
+        XCTAssertEqual(PageSearch.snippet(in: "#ink:none\nx marks it, and further on the x squared term", for: "x squared", radius: 4), "…the x squared ter…")
     }
 
     func testTextIndexedWithLineBreaksIsRewrittenOnOneLine() async throws {

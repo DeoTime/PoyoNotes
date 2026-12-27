@@ -47,10 +47,10 @@ extension NotebookManifest {
     }
 }
 
-/// A formula on a course's sheet, and the notebook that holds it.
+/// A formula on a course's sheet, and every notebook it is pinned in, the one whose pin is shown first.
 struct CourseFormula: Identifiable, Hashable, Sendable {
-    let notebook: UUID
-    let formula: PinnedFormula
+    var notebooks: [UUID]
+    var formula: PinnedFormula
     var id: UUID { formula.id }
 }
 
@@ -65,17 +65,25 @@ extension LibraryStore {
         }
     }
 
+    /// Taken out of every notebook it is pinned in, or another's pin would show in its place.
     @discardableResult
     func unpin(_ formula: CourseFormula) -> Task<Void, Never> {
-        changeFormulas(in: formula.notebook) { $0.removeAll { $0.id == formula.id } }
+        let key = formula.formula.key
+        return changeFormulas(in: formula.notebooks) { formulas in formulas.removeAll { $0.key == key } }
     }
 
     @discardableResult
     func rename(_ formula: CourseFormula, to name: String) -> Task<Void, Never> {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return changeFormulas(in: formula.notebook) { formulas in
-            for index in formulas.indices where formulas[index].id == formula.id { formulas[index].name = name }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines), key = formula.formula.key
+        return changeFormulas(in: formula.notebooks) { formulas in
+            for index in formulas.indices where formulas[index].key == key { formulas[index].name = name }
         }
+    }
+
+    /// Done when every notebook is written, so that the sheet isn't read again before.
+    private func changeFormulas(in notebooks: [UUID], _ change: @escaping @Sendable (inout [PinnedFormula]) -> Void) -> Task<Void, Never> {
+        let writes = notebooks.map { changeFormulas(in: $0, change) }
+        return Task { for write in writes { await write.value } }
     }
 
     /// The date goes up with it, so that a sync takes the change to the other devices.
@@ -96,10 +104,10 @@ extension LibraryStore {
         return tree.course(of: document.manifest.library.folderID).map { (id: $0, name: tree.name(of: $0)) }
     }
 
-    /// Every formula pinned in the notebooks of this one's course, its own first and then the newest, each once. A notebook in
-    /// no folder has only its own. The trash and notebooks still locked are left out.
+    /// Every formula pinned in the notebooks of this one's course, its own first and then the newest, each once and under
+    /// the first name it has. A notebook in no folder has only its own. The trash and notebooks still locked are left out.
     func formulas(around document: NotebookDocument) async -> [CourseFormula] {
-        var found = document.manifest.formulas.sorted { $0.pinnedAt > $1.pinnedAt }.map { CourseFormula(notebook: document.id, formula: $0) }
+        var found = document.manifest.formulas.sorted { $0.pinnedAt > $1.pinnedAt }.map { CourseFormula(notebooks: [document.id], formula: $0) }
         if let course = course(of: document) {
             let folders = folderTree().subtree(course.id), open = document.id
             let records = (try? context.fetch(FetchDescriptor<NotebookRecord>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
@@ -111,12 +119,22 @@ extension LibraryStore {
                 // One that is open may hold a pin that isn't on disk yet.
                 var formulas = DocumentRegistry.shared.document(for: id)?.manifest.formulas
                 if formulas == nil { formulas = try? await NotebookPackage(root: root, id: id).readManifest().manifest.formulas }
-                others += (formulas ?? []).map { CourseFormula(notebook: id, formula: $0) }
+                others += (formulas ?? []).map { CourseFormula(notebooks: [id], formula: $0) }
             }
             found += others.sorted { $0.formula.pinnedAt > $1.formula.pinnedAt }
         }
-        var known = Set<String>()
-        return found.filter { known.insert($0.formula.key).inserted }
+        var sheet: [CourseFormula] = [], places: [String: Int] = [:]
+        for pin in found {
+            guard let place = places[pin.formula.key] else {
+                places[pin.formula.key] = sheet.count
+                sheet.append(pin)
+                continue
+            }
+            let known = sheet[place].notebooks
+            sheet[place].notebooks += pin.notebooks.filter { !known.contains($0) }
+            if sheet[place].formula.name.isEmpty { sheet[place].formula.name = pin.formula.name }
+        }
+        return sheet
     }
 }
 

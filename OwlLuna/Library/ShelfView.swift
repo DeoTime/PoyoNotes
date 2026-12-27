@@ -111,8 +111,8 @@ struct ShelfView: View {
     /// keystroke nor a library full of PDF text ever scans on the main thread. Only when the shelf would show nothing
     /// is the library searched for the words a letter or two off, as handwriting is often misread.
     private func runSearch() async {
-        let query = searchText.trimmingCharacters(in: .whitespaces), terms = SearchQuery(query).terms
-        guard !terms.isEmpty else {
+        let query = searchText.trimmingCharacters(in: .whitespaces), isBlank = SearchQuery(query).isEmpty
+        guard !isBlank else {
             matches = nil
             pageHits = PageHits()
             searchPending = false
@@ -142,7 +142,7 @@ struct ShelfView: View {
     /// What is written in a locked notebook isn't searched: only its title and its own tags can match.
     private func hidden(from search: SearchQuery) -> Set<UUID> {
         Set(records.filter { record in
-            record.isLocked && !search.terms.allSatisfy { term in
+            record.isLocked && !search.isMet { term in
                 search.contains(term, in: record.title) || record.tags.contains { search.contains(Tags.normalized(term) ?? term, in: $0) }
             }
         }.map(\.id))

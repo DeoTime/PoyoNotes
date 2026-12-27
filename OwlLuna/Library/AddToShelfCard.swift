@@ -167,11 +167,11 @@ struct AddToShelfCard: View {
 
     /// Those whose title, tags or shelf hold every word typed.
     private func matching(_ records: [NotebookRecord], tree: FolderTree) -> [NotebookRecord] {
-        let terms = SearchQuery(search).terms
-        guard !terms.isEmpty else { return records }
+        let query = SearchQuery(search)
+        guard !query.isEmpty else { return records }
         return records.filter { record in
             let shelf = record.folder.map { tree.path(of: $0.id) } ?? ""
-            return terms.allSatisfy { term in
+            return query.isMet { term in
                 record.title.localizedStandardContains(term) || shelf.localizedStandardContains(term)
                     || record.tags.contains { $0.localizedStandardContains(Tags.normalized(term) ?? term) }
             }
