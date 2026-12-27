@@ -182,7 +182,15 @@ jobs:
         run: |
           set -euo pipefail
           last=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
-          if [ -n "$last" ] && git fetch -q --depth=1 origin "refs/tags/$last:refs/tags/$last" \
+          # An old run that is run again must not put its old code before everyone as the newest.
+          if [[ "$last" =~ ^build-([0-9]+)$ ]] && (( BASH_REMATCH[1] >= GITHUB_RUN_NUMBER )); then
+            echo "$last is no older than this run." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # A run started by hand always makes a release. This file decides part of what is in the app, so it counts as the app.
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && [ -n "$last" ] \
+            && git fetch -q --depth=1 origin "refs/tags/$last:refs/tags/$last" \
+            && git diff --quiet "$last" HEAD -- .github/workflows/ipad.yml \
             && git diff --quiet "$last" HEAD -- . ':!*.md' ':!docs' ':!website' ':!math' ':!server' ':!OwlLunaTests' ':!OwlLunaUITests' ':!Scripts' ':!.github'; then
             echo "The app is as it was in $last." | tee -a "$GITHUB_STEP_SUMMARY"
           else
@@ -195,13 +203,12 @@ jobs:
           name: release
           path: release
 
-      # Hidden until every file is there, so the app never finds half of one.
+      # Without --draft, gh keeps it hidden until every file is there and takes it away if one fails, so the app never finds half of one.
       - name: Release
         if: steps.app.outputs.changed == 'true'
         run: |
           set -euo pipefail
           tag="build-$GITHUB_RUN_NUMBER"
-          gh release create "$tag" release/MathNotes.ipa release/MathNotes.aar release/update.json --draft --target "$GITHUB_SHA" \
+          gh release create "$tag" release/MathNotes.ipa release/MathNotes.aar release/update.json --target "$GITHUB_SHA" --latest \
             --title "Build $GITHUB_RUN_NUMBER" \
             --notes "MathNotes.ipa is the app, unsigned, to install in LiveContainer. An app already installed there updates itself from the other two files."
-          gh release edit "$tag" --draft=false --latest

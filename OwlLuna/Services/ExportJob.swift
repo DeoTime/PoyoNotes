@@ -150,6 +150,8 @@ final class ExportJob: Identifiable {
         let count = Double(max(prepared.count, 1))
         if recordingCount > 0, let input = prepared.first, input.pages.count == input.allPages.count { withRecordings = input }
         task = Task { [weak self] in
+            WorkUnderWay.begin()
+            defer { WorkUnderWay.end() }
             var inputs = prepared
             if let refresh, let fresh = await refresh() { inputs = [narrows ? fresh.narrowed(to: range) : fresh] }
             let chosen = inputs

@@ -9,9 +9,10 @@ final class UpdateTests: XCTestCase {
     private let feed = URL(string: "https://example.com/latest/update.json")!
 
     /// An app folder as a build leaves it, with a file of its own to tell it by.
-    private func fill(_ bundle: URL, build: Int, id: String = "dev.test.App", least: String = "18.0") throws {
+    private func fill(_ bundle: URL, build: Int, id: String = "dev.test.App", least: String = "18.0", sdk: String = "27.1") throws {
         try FileManager.default.createDirectory(at: bundle.appending(path: "Assets"), withIntermediateDirectories: true)
-        let info: [String: Any] = ["CFBundleIdentifier": id, "CFBundleVersion": String(build), "CFBundleExecutable": "App", "MinimumOSVersion": least]
+        let info: [String: Any] = ["CFBundleIdentifier": id, "CFBundleVersion": String(build), "CFBundleExecutable": "App", "MinimumOSVersion": least,
+                                   "DTPlatformVersion": sdk]
         try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0).write(to: bundle.appending(path: "Info.plist"))
         try Data("program \(build)".utf8).write(to: bundle.appending(path: "App"))
         try Data("picture \(build)".utf8).write(to: bundle.appending(path: "Assets/one"))
@@ -47,6 +48,14 @@ final class UpdateTests: XCTestCase {
     private func prepare(_ slot: UpdateSlot, build: Int) throws {
         let (file, release) = try makeArchive(build: build)
         try slot.prepare(file, as: release, over: try XCTUnwrap(UpdateSlot.build(of: slot.live)))
+    }
+
+    /// Changes LiveContainer's notes on the app, as its settings do.
+    private func note(_ slot: UpdateSlot, _ change: (inout [String: Any]) -> Void) throws {
+        let file = slot.live.appending(path: UpdateSlot.notes)
+        var notes = try plist(file)
+        change(&notes)
+        try PropertyListSerialization.data(fromPropertyList: notes, format: .binary, options: 0).write(to: file)
     }
 
     private func text(_ file: String, in bundle: URL) -> String? { try? String(contentsOf: bundle.appending(path: file), encoding: .utf8) }
@@ -141,6 +150,98 @@ final class UpdateTests: XCTestCase {
         XCTAssertThrowsError(try slot.goBack()) { XCTAssertEqual($0 as? UpdateError, .nothingToGoBackTo) }
     }
 
+    func testGoingBackKeepsWhatLiveContainerWasToldSince() throws {
+        let slot = try makeSlot(build: 5, notes: ["spoofSDKVersion": 0x1A0000])
+        try prepare(slot, build: 6)
+        try slot.install()
+        XCTAssertEqual(try plist(slot.live.appending(path: UpdateSlot.notes))["spoofSDKVersion"] as? Int, 0x1B0100, "the new build's own")
+        try note(slot) {
+            $0["LCPatchRevision"] = 8
+            $0["segCountMismatch"] = true
+            $0["LCContainers"] = [["folderName": "data"], ["folderName": "second"]]
+            $0["isLocked"] = false
+        }
+        try slot.goBack()
+        let notes = try plist(slot.live.appending(path: UpdateSlot.notes))
+        XCTAssertEqual((notes["LCContainers"] as? [[String: String]])?.map { $0["folderName"] }, ["data", "second"], "or its notebooks would seem gone")
+        XCTAssertEqual(notes["isLocked"] as? Bool, false)
+        XCTAssertEqual(notes["LCPatchRevision"] as? Int, 7, "how the program was patched is its own")
+        XCTAssertNil(notes["segCountMismatch"])
+        XCTAssertEqual(notes["spoofSDKVersion"] as? Int, 0x1A0000)
+    }
+
+    func testAFetchedBuildThatWasNeverUsedIsNoWayBack() throws {
+        let slot = try makeSlot(build: 5)
+        try prepare(slot, build: 7)
+        // A newer one is installed by hand meanwhile.
+        try fill(slot.live, build: 8)
+        XCTAssertFalse(slot.beginLaunch())
+        XCTAssertFalse(slot.canGoBack)
+        XCTAssertNil(UpdateSlot.build(of: slot.incoming))
+        XCTAssertThrowsError(try slot.goBack()) { XCTAssertEqual($0 as? UpdateError, .nothingToGoBackTo) }
+        XCTAssertEqual(UpdateSlot.build(of: slot.live), 8)
+    }
+
+    func testLeavingBeforeTheLibraryIsUpIsNotAFailure() throws {
+        let slot = try makeSlot(build: 5)
+        try prepare(slot, build: 6)
+        try slot.install()
+        for _ in 0..<UpdateSlot.excusesAllowed {
+            XCTAssertFalse(slot.beginLaunch())
+            slot.leftEarly()
+        }
+        XCTAssertEqual(slot.record.tries, 0)
+        for _ in 0..<UpdateSlot.triesAllowed {
+            XCTAssertFalse(slot.beginLaunch())
+            slot.leftEarly()
+        }
+        XCTAssertTrue(slot.beginLaunch(), "one that is never ready is given up all the same")
+        XCTAssertEqual(UpdateSlot.build(of: slot.live), 5)
+    }
+
+    func testAReturnThatWasStoppedIsFinished() throws {
+        let slot = try makeSlot(build: 5)
+        try prepare(slot, build: 6)
+        try slot.install()
+        // Before they changed places: the build is still on trial, and is given up at the next launch.
+        try slot.save(.init(trial: 6, tries: 2, failed: 6, returning: 6))
+        XCTAssertTrue(slot.beginLaunch())
+        XCTAssertEqual(UpdateSlot.build(of: slot.live), 5)
+
+        // And after: what was given up is cleared away and not offered again.
+        let other = try makeSlot(build: 5)
+        try fill(other.previous, build: 6)
+        try other.save(.init(trial: 6, tries: 2, failed: 6, returning: 6))
+        XCTAssertFalse(other.beginLaunch())
+        XCTAssertEqual(other.record, .init(skipped: 6, failed: 6))
+        XCTAssertNil(UpdateSlot.build(of: other.previous))
+    }
+
+    func testEveryDataFolderOfTheAppSharesTheVersions() throws {
+        let slot = try makeSlot(build: 5), one = try XCTUnwrap(UpdateSlot(live: slot.live)), other = try XCTUnwrap(UpdateSlot(live: slot.live))
+        try prepare(one, build: 6)
+        XCTAssertEqual(UpdateSlot.build(of: other.incoming), 6)
+        try other.install()
+        XCTAssertEqual(one.record.trial, 6)
+        let apps = try FileManager.default.contentsOfDirectory(atPath: slot.live.deletingLastPathComponent().path).filter { $0.hasSuffix(".app") }
+        XCTAssertEqual(apps, ["dev.test.App.app"])
+        try FileManager.default.createDirectory(at: one.folder.appending(path: "discarded-1"), withIntermediateDirectories: true)
+        one.sweep()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: one.folder.path).sorted(), ["previous", "record.json"])
+    }
+
+    func testAnUpdateWaitsForWorkUnderWay() async {
+        // The app around the tests may still be saving something of its own.
+        await waitUntil { !WorkUnderWay.isAny }
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let work = UIApplication.shared.withBackgroundTime("Test") { for await _ in gate {} }
+        XCTAssertTrue(WorkUnderWay.isAny)
+        open.finish()
+        await work.value
+        await waitUntil { !WorkUnderWay.isAny }
+        XCTAssertFalse(WorkUnderWay.isAny)
+    }
+
     func testAnAppStoppedHalfwayThroughStillHasItsWayBack() throws {
         let slot = try makeSlot(build: 5)
         try prepare(slot, build: 6)
@@ -196,6 +297,30 @@ final class UpdateTests: XCTestCase {
         later.look()
         await later.finishLooking()
         XCTAssertEqual(later.status, .ready(7))
+    }
+
+    func testAnUpdateThatIsRefusedIsNotFetchedAtEveryOpening() async throws {
+        let slot = try makeSlot(build: 5), made = try makeArchive(build: 6, least: "99.0"), asked = AskedURLs()
+        let center = try makeCenter(slot, release: made.release, archive: made.file, asked: asked)
+        for _ in 0..<2 {
+            center.lookIfDue()
+            await center.finishLooking()
+        }
+        XCTAssertEqual(asked.all.map(\.url), [feed, made.release.archive])
+        center.lookIfDue(now: .now.addingTimeInterval(UpdateCenter.pause + 60))
+        await center.finishLooking()
+        XCTAssertEqual(asked.all.count, 4, "but it is tried again later")
+        XCTAssertEqual(center.status, .idle)
+    }
+
+    func testABuildThatWasWithdrawnIsNotPutInPlace() async throws {
+        let slot = try makeSlot(build: 5), old = try makeArchive(build: 5)
+        try prepare(slot, build: 6)
+        let center = try makeCenter(slot, release: old.release, archive: old.file)
+        center.look()
+        await center.finishLooking()
+        XCTAssertEqual(center.status, .current)
+        XCTAssertNil(UpdateSlot.build(of: slot.incoming))
     }
 
     func testAnArchiveFromElsewhereIsNotFetched() async throws {

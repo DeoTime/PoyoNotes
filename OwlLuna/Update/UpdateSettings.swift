@@ -8,7 +8,7 @@ struct UpdateSettingsSection: View {
 
     var body: some View {
         if center.isAvailable {
-            SettingsSection("Updates", note: "The app looks for a new build on GitHub a few times a day, over Wi-Fi. A new one is put in place once the app has been out of sight for a moment, which closes the app. Open it again from LiveContainer, which signs the new build first. Your notebooks aren't touched. GitHub sees your IP address, and nothing from your notebooks is sent.") {
+            SettingsSection("Updates", note: "The app looks for a new build on GitHub a few times a day, over Wi-Fi. A new one is put in place once the app has been out of sight for a moment, which closes the app. The first time after that, open it from LiveContainer's own list, which signs the new build: a shortcut, or an icon tapped while another app is open in LiveContainer, only closes LiveContainer until then. Your notebooks aren't touched. GitHub sees your IP address, and nothing from your notebooks is sent.") {
                 SettingsValueRow(title: "This Build", value: center.build.formatted(.number.grouping(.never)))
                     .accessibilityIdentifier("settings.updates.build")
                 Toggle("Update Automatically", isOn: Bindable(center).isAutomatic)
@@ -60,6 +60,7 @@ struct UpdateSettingsSection: View {
             if center.isWindowed {
                 line(Text("Build \(build.formatted(.number.grouping(.never))) is ready. Open the app full screen in LiveContainer to update; it can't be done in a window."))
             } else {
+                if center.isListedTwice { line(Text("Another LiveContainer lists this app too. Close it in the app switcher before you update.")) }
                 SettingsActionRow(title: "Close and Update to Build \(build.formatted(.number.grouping(.never)))", systemImage: "arrow.down.app") {
                     Task { message = await center.installNow() }
                 }

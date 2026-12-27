@@ -28,7 +28,7 @@ enum UpdateError: LocalizedError, Equatable {
     }
 }
 
-/// The app's own place in LiveContainer, and beside its data the versions waiting to go there or taken from there.
+/// The app's own place in LiveContainer, and beside it the versions waiting to go there or taken from there.
 ///
 /// LiveContainer keeps an app as a folder this app may write to, with its own notes on it in LCAppInfo.plist. A new
 /// version is put there without the note of what was patched, so LiveContainer patches and signs it when it is next
@@ -39,6 +39,8 @@ struct UpdateSlot: Sendable {
 
     /// Launches of a new version that never got as far as showing the library before the old one is put back.
     static let triesAllowed = 2
+    /// How often leaving a new version before it is ready is taken for impatience, and not for one that never gets ready.
+    static let excusesAllowed = 3
 
     /// Kept beside the versions, where both of them can read it.
     struct Record: Codable, Equatable, Sendable {
@@ -46,10 +48,14 @@ struct UpdateSlot: Sendable {
         var trial: Int?
         /// How many times it has been opened without getting there.
         var tries = 0
+        /// How many of those weren't counted, because the app was left before the library was up.
+        var excused = 0
         /// The newest build that was given up. Only a newer one is offered.
         var skipped = 0
         /// The build given up without being asked, until that has been said.
         var failed: Int?
+        /// The build being given up, from before the one before it is put back until everything about that is done.
+        var returning: Int?
     }
 
     /// The app where LiveContainer opens it.
@@ -69,13 +75,24 @@ struct UpdateSlot: Sendable {
         self.folder = folder
     }
 
-    static let current = UpdateSlot(live: Bundle.main.bundleURL, folder: URL.libraryDirectory.appending(path: "Updates", directoryHint: .isDirectory))
+    static let current = UpdateSlot(live: Bundle.main.bundleURL)
+
+    /// The versions are kept beside the app, where every data folder it is opened with finds the same ones and changing places
+    /// never crosses to another disk. LiveContainer lists only what ends in ".app".
+    init?(live: URL) {
+        self.init(live: live, folder: live.deletingLastPathComponent().appending(path: live.lastPathComponent + ".updates", directoryHint: .isDirectory))
+    }
 
     // MARK: What is where
 
     static func build(of bundle: URL) -> Int? {
         (plist(bundle.appending(path: "Info.plist"))?["CFBundleVersion"] as? String).flatMap(Int.init)
     }
+
+    /// Whether LiveContainer has opened this version. One it hasn't is without its notes, and would open with none of the notebooks.
+    private static func hasRun(_ bundle: URL) -> Bool { plist(bundle.appending(path: notes))?["LCPatchRevision"] != nil }
+
+    var canGoBack: Bool { Self.build(of: previous) != nil && Self.hasRun(previous) }
 
     var record: Record {
         (try? Data(contentsOf: recordFile)).flatMap { try? JSONDecoder().decode(Record.self, from: $0) } ?? Record()
@@ -107,7 +124,7 @@ struct UpdateSlot: Sendable {
             defer { try? Self.remove(unpacking) }
             try Self.unpack(archive, to: unpacking)
             try check(unpacking, is: release.build, over: installed, system: system)
-            try Self.remove(incoming)
+            try discard(incoming)
             try files.moveItem(at: unpacking, to: incoming)
         } catch let error as UpdateError {
             throw error
@@ -145,11 +162,12 @@ struct UpdateSlot: Sendable {
         guard let build = Self.build(of: incoming) else { throw UpdateError.couldNotReplace }
         let before = record
         do {
-            try carryNotes()
-            try Self.remove(previous)
+            try carryNotes(to: incoming, asItWas: false)
+            try discard(previous)
             var record = before
             record.trial = build
             record.tries = 0
+            record.excused = 0
             record.failed = nil
             try save(record)
             try Self.swap(live, incoming)
@@ -162,13 +180,14 @@ struct UpdateSlot: Sendable {
 
     /// Puts the version before this one back. The one given up isn't offered again.
     func goBack(unasked: Bool = false) throws {
-        guard let given = Self.build(of: live), Self.build(of: previous) != nil else { throw UpdateError.nothingToGoBackTo }
+        guard let given = Self.build(of: live), canGoBack else { throw UpdateError.nothingToGoBackTo }
         let before = record
         do {
+            // With notes that can't be read it still goes back, with the ones it had.
+            try? carryNotes(to: previous, asItWas: true)
+            // A build on trial stays so until it is gone, so being stopped here only means trying again.
             var record = before
-            record.trial = nil
-            record.tries = 0
-            record.skipped = max(given, record.skipped)
+            record.returning = given
             record.failed = unasked ? given : nil
             try save(record)
             try Self.swap(live, previous)
@@ -176,21 +195,47 @@ struct UpdateSlot: Sendable {
             try? save(before)
             throw UpdateError.couldNotReplace
         }
-        // What is there now is the version given up.
-        try? Self.remove(previous)
-        try? Self.remove(incoming)
+        finishReturn(from: given)
+    }
+
+    /// What `previous` holds now is the version given up.
+    private func finishReturn(from given: Int) {
+        try? discard(previous)
+        try? discard(incoming)
+        var record = record
+        record.trial = nil
+        record.tries = 0
+        record.skipped = max(given, record.skipped)
+        record.returning = nil
+        try? save(record)
     }
 
     /// Called first thing at every launch. True when a new version has failed to get going too often and the one before
     /// it was put back, so the app should close.
     func beginLaunch() -> Bool {
-        // The app was stopped between changing places and putting the old version away.
-        if let build = Self.build(of: live), let left = Self.build(of: incoming), left < build, Self.build(of: previous) == nil {
-            try? FileManager.default.moveItem(at: incoming, to: previous)
-        }
+        let build = Self.build(of: live)
         var record = record
+        if let given = record.returning {
+            if given == build {
+                // It was stopped before they changed places.
+                record.returning = nil
+                record.failed = nil
+                try? save(record)
+            } else {
+                finishReturn(from: given)
+                record = self.record
+            }
+        }
+        if let build, let left = Self.build(of: incoming), left <= build {
+            // Stopped between changing places and putting the old version away, or else fetched and never used.
+            if left < build, Self.build(of: previous) == nil, Self.hasRun(incoming) {
+                try? FileManager.default.moveItem(at: incoming, to: previous)
+            } else {
+                try? discard(incoming)
+            }
+        }
         guard let trial = record.trial else { return false }
-        guard trial == Self.build(of: live) else {
+        guard trial == build else {
             record.trial = nil
             record.tries = 0
             try? save(record)
@@ -202,7 +247,16 @@ struct UpdateSlot: Sendable {
         return false
     }
 
-    /// The new version showed the library, so it stays.
+    /// The app was left before the library was up, which isn't the new version's failure unless it happens every time.
+    func leftEarly() {
+        var record = record
+        guard record.trial != nil, record.tries > 0, record.excused < Self.excusesAllowed else { return }
+        record.tries -= 1
+        record.excused += 1
+        try? save(record)
+    }
+
+    /// The new version has shown the library and gone on running, so it stays.
     func launchWorked() {
         var record = record
         guard record.trial != nil else { return }
@@ -211,16 +265,34 @@ struct UpdateSlot: Sendable {
         try? save(record)
     }
 
-    /// LiveContainer's notes go along, with the app's data and settings in them, less those on what was patched and signed.
-    private func carryNotes() throws {
-        guard var notes = Self.plist(live.appending(path: Self.notes)) else { throw UpdateError.couldNotReplace }
-        for key in ["LCPatchRevision", "LCExpirationDate", "LCJITLessSignID"] { notes[key] = nil }
-        try Self.write(notes, to: incoming.appending(path: Self.notes))
-        if notes["doUseLCBundleId"] as? Bool == true, let lent = Self.plist(live.appending(path: "Info.plist"))?["CFBundleIdentifier"] {
-            guard var info = Self.plist(incoming.appending(path: "Info.plist")) else { throw UpdateError.couldNotReplace }
-            info["CFBundleIdentifier"] = lent
-            try Self.write(info, to: incoming.appending(path: "Info.plist"))
+    /// LiveContainer's notes as they are now go along, with the app's data folders, its lock and its settings in them. What
+    /// they say of the program itself, how it was patched and signed, belongs to one version: a version `asItWas` keeps
+    /// its own, and a new one has none yet, so LiveContainer patches and signs it.
+    private func carryNotes(to bundle: URL, asItWas: Bool) throws {
+        guard var notes = Self.plist(live.appending(path: Self.notes)), var info = Self.plist(bundle.appending(path: "Info.plist")),
+              let identifier = Self.plist(live.appending(path: "Info.plist"))?["CFBundleIdentifier"] as? String else { throw UpdateError.couldNotReplace }
+        let own = asItWas ? Self.plist(bundle.appending(path: Self.notes)) ?? [:] : [:]
+        // LiveContainer turned this off itself for a program it had no room in.
+        if asItWas || notes["LCTweakLoaderCantInject"] != nil { notes["dontInjectTweakLoader"] = own["dontInjectTweakLoader"] }
+        for key in ["LCPatchRevision", "LCExpirationDate", "LCJITLessSignID", "segCountMismatch", "LCTweakLoaderCantInject"] { notes[key] = own[key] }
+        if asItWas {
+            notes["spoofSDKVersion"] = own["spoofSDKVersion"]
+        } else if let old = notes["spoofSDKVersion"] as? Int, old != 0, let sdk = Self.sdk(in: info) {
+            notes["spoofSDKVersion"] = sdk
         }
+        try Self.write(notes, to: bundle.appending(path: Self.notes))
+        // LiveContainer can lend the app its own ID, or have taken it back since.
+        if info["CFBundleIdentifier"] as? String != identifier {
+            info["CFBundleIdentifier"] = identifier
+            try Self.write(info, to: bundle.appending(path: "Info.plist"))
+        }
+    }
+
+    /// The SDK a build was made with, as a program says it: 26.1 is 0x1A0100.
+    private static func sdk(in info: [String: Any]) -> Int? {
+        guard let parts = (info["DTPlatformVersion"] as? String)?.split(separator: ".").map({ Int($0) }), let major = parts.first ?? nil else { return nil }
+        let minor = parts.count > 1 ? parts[1] ?? 0 : 0, patch = parts.count > 2 ? parts[2] ?? 0 : 0
+        return major << 16 | minor << 8 | patch
     }
 
     // MARK: Files
@@ -229,6 +301,22 @@ struct UpdateSlot: Sendable {
         guard renamex_np(one.path(percentEncoded: false), other.path(percentEncoded: false), UInt32(RENAME_SWAP)) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
+    }
+
+    /// Takes a version away under another name first, so one that is half deleted is never taken for a whole one.
+    func discard(_ bundle: URL) throws {
+        guard FileManager.default.fileExists(atPath: bundle.path(percentEncoded: false)) else { return }
+        let gone = folder.appending(path: Self.discarded + UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: bundle, to: gone)
+        try? FileManager.default.removeItem(at: gone)
+    }
+
+    private static let discarded = "discarded-"
+
+    /// What was being deleted when the app was stopped.
+    func sweep() {
+        for item in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        where item.lastPathComponent.hasPrefix(Self.discarded) { try? FileManager.default.removeItem(at: item) }
     }
 
     private static func remove(_ url: URL) throws {

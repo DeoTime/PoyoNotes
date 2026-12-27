@@ -245,18 +245,30 @@ enum LaunchOptions {
 }
 
 extension UIApplication {
-    /// Runs `work` with background time asked for it, given back when the work ends or iPadOS calls time.
+    /// Runs `work` with background time asked for it, given back when the work ends or iPadOS calls time. An update waits
+    /// for it, unless it isn't `isWork`.
     @discardableResult
-    func withBackgroundTime(_ name: String, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    func withBackgroundTime(_ name: String, isWork: Bool = true, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         var task = UIBackgroundTaskIdentifier.invalid
         task = beginBackgroundTask(withName: name) {
             UIApplication.shared.endBackgroundTask(task)
             task = .invalid
         }
+        if isWork { WorkUnderWay.begin() }
         return Task {
             await work()
+            if isWork { WorkUnderWay.end() }
             if task != .invalid { endBackgroundTask(task) }
         }
     }
+}
+
+/// Counts what is being done that closing the app would cut short, so it isn't closed for an update meanwhile.
+@MainActor
+enum WorkUnderWay {
+    private static var count = 0
+    static var isAny: Bool { count > 0 }
+    static func begin() { count += 1 }
+    static func end() { count -= 1 }
 }
 

@@ -1049,6 +1049,8 @@ extension LibraryStore {
 
     /// Saves what is open, then writes the whole library into one file. Refused while an open notebook can't be saved.
     func makeBackup(progress: @escaping LibraryBackup.Report = { _ in }) async throws -> URL {
+        WorkUnderWay.begin()
+        defer { WorkUnderWay.end() }
         var unsaved: [String] = []
         for document in DocumentRegistry.shared.openDocuments where !(await document.flush()) { unsaved.append(document.title) }
         guard unsaved.isEmpty else { throw LibraryBackup.Failure.unsaved(unsaved) }
@@ -1095,6 +1097,8 @@ extension LibraryStore {
 
     /// Adds a backup's notebooks, folders and stickers to the library, then brings the index up to date.
     func restoreBackup(from url: URL, progress: @escaping LibraryBackup.Report = { _ in }) async throws -> LibraryBackup.Summary {
+        WorkUnderWay.begin()
+        defer { WorkUnderWay.end() }
         await finishWritingShelves()
         let root = root, keepsHistory = defaults.bool(forKey: SettingsKey.keepsWritingHistory, default: true), indexed = folderEntries()
         let summary = try await Task.detached(priority: .userInitiated) {
@@ -1110,6 +1114,8 @@ extension LibraryStore {
 
     /// Saves those of `ids` that are open, then writes them whole into one file. Refused while one of them can't be saved.
     func makeNotebookFile(of ids: [UUID], progress: @escaping LibraryBackup.Report = { _ in }) async throws -> URL {
+        WorkUnderWay.begin()
+        defer { WorkUnderWay.end() }
         var unsaved: [String] = []
         for document in DocumentRegistry.shared.openDocuments where ids.contains(document.id) {
             if !(await document.flush()) { unsaved.append(document.title) }
@@ -1130,6 +1136,8 @@ extension LibraryStore {
     /// notebook the library has in a different state comes in as a copy.
     func importNotebooks(from url: URL, shelf: UUID?, progress: @escaping LibraryBackup.Report = { _ in }) async throws -> LibraryBackup.Summary {
         guard !NotebookFile.isBackup(url) else { throw NotebookFile.Failure.isBackup }
+        WorkUnderWay.begin()
+        defer { WorkUnderWay.end() }
         await finishWritingShelves()
         let root = root, indexed = folderEntries()
         let summary: LibraryBackup.Summary

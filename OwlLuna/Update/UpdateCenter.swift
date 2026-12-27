@@ -16,6 +16,8 @@ final class UpdateCenter {
 
     /// How long the app is out of sight before it closes to take an update. iPadOS gives it about 30 seconds.
     static let leftAlone = Duration.seconds(15)
+    /// How long a new version runs after the library is up before it is trusted. A notebook is opened again and the search index made meanwhile.
+    static let proof = Duration.seconds(15)
     /// How long between looks for a new build that nobody asked for.
     static let pause: TimeInterval = 6 * 3600
     /// Larger than any build, so a wrong address can't fill the iPad.
@@ -38,6 +40,7 @@ final class UpdateCenter {
     @ObservationIgnored private let download: @Sendable (URLRequest) async throws -> URL
     @ObservationIgnored private var leaving: Task<Void, Never>?
     @ObservationIgnored private var looking: Task<Void, Never>?
+    @ObservationIgnored private var proving: Task<Void, Never>?
     @ObservationIgnored private var started = false
 
     /// Only a build made to be released knows where to look, and only LiveContainer lets the app replace itself.
@@ -45,6 +48,8 @@ final class UpdateCenter {
 
     /// In a window of its own the app runs beside LiveContainer, which would write its notes on the old version over the new one's.
     let isWindowed: Bool
+    /// Another LiveContainer that lists this app too, and is open, would do the same.
+    private(set) var isListedTwice = false
 
     init(slot: UpdateSlot? = .current,
          feed: URL? = (Bundle.main.object(forInfoDictionaryKey: "UpdateFeed") as? String).flatMap(URL.init(string:)),
@@ -66,18 +71,27 @@ final class UpdateCenter {
 
     /// Before anything else runs, so a version that stops as it starts is counted.
     static func beginLaunch() {
-        guard NSClassFromString("LiveProcessHandler") == nil, let slot = UpdateSlot.current, slot.beginLaunch() else { return }
-        exit(0)
+        guard NSClassFromString("LiveProcessHandler") == nil, let slot = UpdateSlot.current else { return }
+        if slot.beginLaunch() { exit(0) }
+        guard slot.record.trial != nil else { return }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if !shared.started { slot.leftEarly() } }
+        }
     }
 
-    /// The library is up: this version works. Every window says so; the first is enough.
+    /// The library is up. Every window says so; the first is enough.
     func start() {
         guard isAvailable, !started, let slot else { return }
         started = true
-        slot.launchWorked()
         failedBuild = slot.record.failed
-        canGoBack = UpdateSlot.build(of: slot.previous) != nil
+        canGoBack = slot.canGoBack
+        isListedTwice = Self.isListedTwice(slot.live)
         settle()
+        proving = Task { [weak self] in
+            try? await Task.sleep(for: Self.proof)
+            if !Task.isCancelled { self?.proved() }
+        }
+        Task.detached(priority: .utility) { slot.sweep() }
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.wentAway() }
@@ -86,6 +100,22 @@ final class UpdateCenter {
             MainActor.assumeIsolated { self?.cameBack() }
         }
         lookIfDue()
+    }
+
+    /// This version works: it has run for a while, or it was left in the ordinary way.
+    private func proved() {
+        proving?.cancel()
+        proving = nil
+        slot?.launchWorked()
+    }
+
+    /// Whether the app is kept where every LiveContainer on the iPad lists it, and there is more than one.
+    private static func isListedTwice(_ live: URL) -> Bool {
+        guard let home = getenv("LC_HOME_PATH").map({ String(cString: $0) }) else { return false }
+        let own = URL(filePath: home).appending(path: "Documents/Applications").resolvingSymlinksInPath().path
+        guard live.deletingLastPathComponent().resolvingSymlinksInPath().path != own else { return false }
+        return ["livecontainer", "livecontainer2", "livecontainer3"].compactMap { URL(string: "\($0)://") }
+            .filter { UIApplication.shared.canOpenURL($0) }.count > 1
     }
 
     /// What was fetched before is still good, if it is newer than this.
@@ -134,6 +164,8 @@ final class UpdateCenter {
         } catch is DecodingError {
             throw UpdateError.damaged
         }
+        // One that has been withdrawn since it was fetched is not put in place.
+        if let waiting = UpdateSlot.build(of: slot.incoming), waiting > release.build { try? slot.discard(slot.incoming) }
         guard release.build > newest else {
             status = .current
             return settle()
@@ -146,10 +178,16 @@ final class UpdateCenter {
         status = .downloading(release.build)
         let file = try await download(request(release.archive, asked: asked))
         let installed = build
-        try await Task.detached(priority: .utility) {
-            defer { try? FileManager.default.removeItem(at: file) }
-            try slot.prepare(file, as: release, over: installed)
-        }.value
+        do {
+            try await Task.detached(priority: .utility) {
+                defer { try? FileManager.default.removeItem(at: file) }
+                try slot.prepare(file, as: release, over: installed)
+            }.value
+        } catch {
+            // It came whole and was refused, and would be again: it isn't fetched every time the app is opened.
+            defaults.set(Date.now, forKey: SettingsKey.updatesLastLook)
+            throw error
+        }
         status = .ready(release.build)
     }
 
@@ -178,13 +216,18 @@ final class UpdateCenter {
     // MARK: Taking the app's place
 
     private func wentAway() {
-        guard isAutomatic, !isWindowed, case .ready = status, leaving == nil else { return }
-        leaving = UIApplication.shared.withBackgroundTime("Update") { [weak self] in
+        proved()
+        guard isAutomatic, !isWindowed, !isListedTwice, case .ready = status, leaving == nil else { return }
+        leaving = UIApplication.shared.withBackgroundTime("Update", isWork: false) { [weak self] in
             try? await Task.sleep(for: Self.leftAlone)
-            guard let self, !Task.isCancelled, UIApplication.shared.applicationState == .background, !isBusy else { return }
+            guard let self, isAway else { return }
+            await saveEverything()
+            guard isAway, looking == nil, case .ready = status, !isBusy, !isAnythingShown else { return }
             try? close { try $0.install() }
         }
     }
+
+    private var isAway: Bool { !Task.isCancelled && UIApplication.shared.applicationState == .background }
 
     private func cameBack() {
         leaving?.cancel()
@@ -196,7 +239,27 @@ final class UpdateCenter {
     private var isBusy: Bool {
         let app = AppModel.shared
         return AudioSessionOwner.shared.use != .idle || app.server.isSending || app.server.restoring != nil || app.sync.isSyncing
-            || !DocumentRegistry.shared.openDocuments.allSatisfy(\.canBeSetAside)
+            || WorkUnderWay.isAny || !DocumentRegistry.shared.openDocuments.allSatisfy(\.canBeSetAside)
+    }
+
+    /// Something stands over the library or the open notebook that closing would throw away: an answer not yet put on the
+    /// page, a scan, a file waiting to be shared. A notebook itself stands over the library, and opens again.
+    private var isAnythingShown: Bool {
+        let hasNotebook = !DocumentRegistry.shared.openDocuments.isEmpty
+        return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).contains { window in
+            guard let first = window.rootViewController?.presentedViewController else { return false }
+            let isNotebook = hasNotebook && [.fullScreen, .overFullScreen].contains(first.modalPresentationStyle)
+            return !isNotebook || first.presentedViewController != nil
+        }
+    }
+
+    private func saveEverything() async {
+        let app = AppModel.shared
+        for document in DocumentRegistry.shared.openDocuments { await document.flush() }
+        await app.flashcards.flush()
+        await app.library.finishWritingShelves()
+        await app.library.finishWritingNotebooks()
+        await app.activity.flush().value
     }
 
     /// Asked for in Settings: everything is saved first, and then the app closes. Nil if it did.
@@ -206,9 +269,9 @@ final class UpdateCenter {
     private func closeAsked(_ change: (UpdateSlot) throws -> Void) async -> String? {
         guard !isWindowed else { return nil }
         if AudioSessionOwner.shared.use == .recording { return String(localized: "Stop the recording first.") }
-        for document in DocumentRegistry.shared.openDocuments { await document.flush() }
-        AppModel.shared.activity.flush()
-        guard !isBusy else { return String(localized: "Something is still being saved or sent. Try again in a moment.") }
+        proved()
+        await saveEverything()
+        guard looking == nil, !isBusy else { return String(localized: "Something is still being saved or sent. Try again in a moment.") }
         do { try close(change) } catch { return error.localizedDescription }
         return nil
     }

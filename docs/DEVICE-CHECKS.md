@@ -709,8 +709,11 @@ Expect: the heavy count matches step 1 and the first ten strokes stay; all 30 li
 Install `MathNotes.ipa` from the newest release in LiveContainer, and have a newer one released.
 
 1. Settings › Updates › Check for Updates. It downloads, then offers Close and Update.
-2. Tap it. The app closes. Open it from LiveContainer: it is signed first, then opens as the new build with every notebook there, and LiveContainer lists it once.
-3. With a newer build ready, write a line, go to the Home Screen and wait 20 seconds. Open it from its Home Screen icon: the new build opens and the line is there.
+2. Tap it. The app closes. Open it from LiveContainer's own list: it is signed first, then opens as the new build with every notebook there, and LiveContainer lists it once.
+3. With a newer build ready, write a line, go to the Home Screen and wait 20 seconds. Close every other app in LiveContainer and open this one from its Home Screen icon: the new build opens and the line is there.
 4. With a build ready, start a recording and go to the Home Screen for a minute. The recording goes on and the app isn't closed.
 5. Settings › Updates › Go Back to the Previous Build. The old build opens with the same notebooks, and Check for Updates says it is the newest.
 6. In a LiveContainer window, a ready build says to open the app full screen, and nothing is replaced.
+7. With a build ready, open a notebook, circle a problem and tap Solve. With the answer on show, go to the Home Screen for a minute: the answer is still there. Put it on the page and leave for 20 seconds: now the app updates, though the notebook was open.
+8. After an update, start the app with LiveContainer's Launch App shortcut, or from its icon while another app runs in LiveContainer. LiveContainer only closes, as nothing has signed the new build. Opened once from LiveContainer's list, it opens from both.
+9. After an update, add a second data container in LiveContainer, then go back to the previous build. Both containers are still listed, each with its notebooks.
