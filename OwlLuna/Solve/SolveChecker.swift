@@ -33,6 +33,11 @@ actor SolveChecker {
         return checks.first { $0.status == .wrong } ?? checks.first { $0.status != .ok } ?? checks.first
     }
 
+    /// Reads something to draw, typed or in LaTeX, into the steps `GraphProgram` works through.
+    func graph(_ source: String) -> GraphReading {
+        call("graphMath", [source]).flatMap { try? JSONDecoder().decode(GraphReading.self, from: $0) } ?? GraphReading()
+    }
+
     private func call(_ name: String, _ arguments: [Any]) -> Data? {
         guard let context = context ?? load(), let function = context.objectForKeyedSubscript(name), !function.isUndefined, let reply = function.call(withArguments: arguments), reply.isString else { return nil }
         return reply.toString()?.data(using: .utf8)

@@ -151,6 +151,9 @@ final class PageItemView: UIView {
             accessibilityLabel = note.title.isEmpty ? note.displayTitle : String(localized: "Voice note, \(note.title)")
             accessibilityTraits = [.button, .startsMediaSession]
             describeVoice()
+        case .graph(let graph):
+            accessibilityLabel = graph.spoken
+            accessibilityValue = graph.spokenPoints
         case .unknown:
             isAccessibilityElement = false
         }
@@ -196,6 +199,10 @@ final class PageItemView: UIView {
             TapeArt.draw(color, lifted: isLifted, in: ctx, rect: rect)
         case .voice(let note):
             VoiceNoteArt.draw(note, live: live, in: ctx, rect: rect)
+        case .graph(let graph):
+            let scale = rect.width / max(item.size.width, 1)
+            ctx.scaleBy(x: scale, y: scale)
+            GraphArt.draw(graph, in: ctx, rect: CGRect(origin: .zero, size: item.size), onDark: onDark)
         case .image, .unknown:
             break
         }

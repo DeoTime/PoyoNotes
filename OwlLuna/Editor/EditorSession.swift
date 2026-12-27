@@ -113,6 +113,8 @@ final class EditorSession {
     @ObservationIgnored var isCovered: Bool {
         didSet { if isCovered != oldValue { canvas?.coverDidChange() } }
     }
+    /// The graph open in its sheet, a new one or one on a page.
+    var graphDraft: GraphDraft?
     /// What is kept of the selected picture while it is being cropped. The canvas owns it; it's mirrored here for the chrome.
     var crop: CGRect?
     /// The whiteboard that is open on its own, if one is. The canvas owns it; it's mirrored here for the chrome.

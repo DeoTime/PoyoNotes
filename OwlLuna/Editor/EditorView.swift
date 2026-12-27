@@ -593,7 +593,7 @@ fileprivate struct EditorContent: View {
         }
     }
 
-    /// Flashcards and the study guide.
+    /// Flashcards, the study guide and graphs.
     private func studySheets<Content: View>(_ content: Content) -> some View {
         content
         .sheet(isPresented: $showingDeck) {
@@ -621,6 +621,11 @@ fileprivate struct EditorContent: View {
                 .presentationBackground(Color.surface)
         }
         .homeworkEditor($homeworkDraft)
+        .sheet(item: $session.graphDraft) { draft in
+            AnyView(GraphSheet(draft.graph, ratio: draft.ratio) { session.saveGraph($0, from: draft) })
+                .presentationCornerRadius(Radius.sheet)
+                .appModels()
+        }
     }
 
     private func makeCardFromInk() {
@@ -696,7 +701,7 @@ fileprivate struct EditorContent: View {
     @ViewBuilder
     private func circledSheet(_ target: CircledInk) -> some View {
         switch target.tool {
-        case .solve: SolveSheet(ink: target.ink, canAdd: !document.isReadOnly) { addSolution($0, to: target) }
+        case .solve: SolveSheet(ink: target.ink, canAdd: !document.isReadOnly) { addSolution($0, to: target) }.graphing(on: circledPage(target))
         case .work: WorkSheet(circled: target, page: circledPage(target))
         case .graph: InkGraphSheet(circled: target, page: circledPage(target))
         case .table: StatsSheet(circled: target, page: circledPage(target))
@@ -705,8 +710,9 @@ fileprivate struct EditorContent: View {
 
     private var isPresentingModal: Bool {
         showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || importingPDF || showingPhotoPicker || renaming || goToPage || paperMode != nil
-            || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || noteBusy || editingNotes != nil || readingInk != nil || circled != nil
-            || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil || (pane != .secondary && window?.pickingTab == true) || tagging != nil || homeworkDraft != nil
+            || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || noteBusy || editingNotes != nil
+            || readingInk != nil || circled != nil || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil
+            || (pane != .secondary && window?.pickingTab == true) || tagging != nil || homeworkDraft != nil || session.graphDraft != nil
     }
 
     private func enter(_ mode: EditorMode) {
@@ -1133,6 +1139,10 @@ fileprivate struct EditorContent: View {
                 arrangeButton("Crop", "crop") { session.canvas?.beginCrop() }
                     .accessibilityIdentifier("editor.arrange.crop")
             }
+            if item?.graph != nil {
+                arrangeButton("Edit Graph", "slider.horizontal.3") { session.editGraph() }
+                    .accessibilityIdentifier("editor.arrange.graph")
+            }
             if let item, let note = item.voice {
                 AnyView(VoiceNoteControls(session: session, item: item, note: note, isBusy: $noteBusy))
                 arrangeButton("Duplicate", "plus.square.on.square") { session.duplicateSelection() }
@@ -1149,7 +1159,7 @@ fileprivate struct EditorContent: View {
                         .accessibilityIdentifier("editor.arrange.card")
                 }
                 arrangeButton("Duplicate", "plus.square.on.square") { session.duplicateSelection() }
-            } else if isCompact, item?.text != nil || item?.link != nil || item?.assetFile != nil {
+            } else if isCompact, item?.text != nil || item?.link != nil || item?.assetFile != nil || item?.graph != nil {
                 OwlLunaMenu {
                     Button { session.duplicateSelection() } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                     Button { session.moveSelection(forward: true) } label: { Label("Bring Forward", systemImage: "square.2.layers.3d.top.filled") }
@@ -1599,6 +1609,8 @@ fileprivate struct EditorContent: View {
                 .disabled(session.recorder.isRecording)
                 .accessibilityIdentifier("editor.add.voice")
             Button { session.addTape() } label: { Label("Study Tape", systemImage: "rectangle.dashed") }
+            Button { session.newGraph() } label: { Label("Graph…", systemImage: InkTool.graph.symbol) }
+                .accessibilityIdentifier("editor.add.graph")
             Button(action: addAgenda) { Label("Today's Events", systemImage: "calendar") }
         } label: {
             Label("Add", systemImage: "plus")
