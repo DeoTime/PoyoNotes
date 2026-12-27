@@ -6,6 +6,8 @@ struct SolveSheet: View {
     let canAdd: Bool
     /// Puts the answer on the page. False when the page is gone.
     let add: (SolvedProblem) -> Bool
+    /// Where a graph of the problem would go.
+    private var graphPage: CircledPage?
     @State private var model: SolveModel
     @State private var copied = false
     @State private var pageGone = false
@@ -17,6 +19,13 @@ struct SolveSheet: View {
         self.canAdd = canAdd
         self.add = add
         _model = State(initialValue: SolveModel(ink: ink))
+    }
+
+    /// With a button that graphs the problem and puts the graph on `page`.
+    func graphing(on page: CircledPage) -> SolveSheet {
+        var copy = self
+        copy.graphPage = page
+        return copy
     }
 
     var body: some View {
@@ -99,6 +108,7 @@ struct SolveSheet: View {
                         .buttonStyle(.owlLuna)
                         .accessibilityIdentifier("solve.back")
                 }
+                GraphButton(latex: model.problem, page: graphPage) { dismiss() }
                 Button { editing = false; model.solve() } label: { Label(model.canGoBack ? "Solve Again" : "Solve", systemImage: "x.squareroot") }
                     .buttonStyle(.owlLuna(.primary))
                     .disabled(!model.canSolve)
