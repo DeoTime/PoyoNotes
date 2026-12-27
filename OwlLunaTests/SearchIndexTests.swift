@@ -82,7 +82,11 @@ final class SearchIndexTests: XCTestCase {
 
     func testTheTwoWaysToFindAnEquationAreNotMixed() {
         let query = SearchQuery("vertex r² h²")
-        XCTAssertEqual(query.ways.map(\.terms), [["vertex", "r^2", "h^2"], ["vertex", "r²", "h²"]])
+        XCTAssertEqual(query.ways.map(\.terms), [["vertex", "r^2", "h^2"], ["vertex", "r²", "h²"], ["vertex", "r2", "h2"]])
+        XCTAssertTrue(query.matches("vertex r2 + h2"), "as the text of a PDF has it")
+        for typed in ["x²", "x^2", "x^{2}", "x² + 1", "x^2 + 1"] {
+            XCTAssertTrue(SearchQuery(typed).matches("so x2 + 1 is"), typed)
+        }
         XCTAssertTrue(query.matches("vertex r^2+h^2"))
         XCTAssertTrue(query.matches("vertex r² + h²"))
         XCTAssertFalse(query.matches("vertex r^2 + h²"))
@@ -93,7 +97,7 @@ final class SearchIndexTests: XCTestCase {
     }
 
     func testAnOrdinarySearchHasOnlyOneWay() {
-        for typed in ["cell membrane", "“x squared”", "#x²", "squared paper", "10²³", "x=2", "x^2"] {
+        for typed in ["cell membrane", "“x squared”", "#x²", "squared paper", "10²³", "x=2"] {
             let query = SearchQuery(typed)
             XCTAssertEqual(query.ways, [query], typed)
             XCTAssertEqual(query.nearly.ways, [query.nearly], typed)

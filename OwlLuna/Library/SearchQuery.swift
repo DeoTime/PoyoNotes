@@ -8,19 +8,28 @@ struct SearchQuery: Sendable, Hashable {
     /// Whether a term may also be found a letter or two off, the way handwriting is often misread. Searches go nearly
     /// only when they would show nothing otherwise.
     private(set) var isNear = false
-    /// An equation as it was typed. Only formulas are kept for search as `terms` has it; other text is as it was written,
-    /// so it is looked for both ways. Empty for any other search.
+    /// An equation as it was typed, then as print often has it. Only formulas are kept for search as `terms` has it; other
+    /// text is as it was written, so it is looked for each way. Empty for any other search.
     private var typed: [SearchQuery] = []
 
     private static let quotes: Set<Character> = ["\"", "“", "”", "„", "«", "»"]
 
     init(_ query: String) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines), typed = SearchQuery(asTyped: trimmed)
-        guard let maths = Self.maths(in: trimmed), !maths.isEmpty, maths != typed.terms else {
+        guard let maths = Self.maths(in: trimmed), !maths.isEmpty else {
             self = typed
             return
         }
-        self = SearchQuery(terms: maths, phrase: maths.joined(separator: " "), typed: typed.isEmpty ? [] : [typed])
+        let others = [maths == typed.terms ? nil : typed, Self.printed(trimmed)].compactMap { $0 }.filter { !$0.isEmpty }
+        self = others.isEmpty ? typed : SearchQuery(terms: maths, phrase: maths.joined(separator: " "), typed: others)
+    }
+
+    /// The text of a PDF mostly has a raised 2 as an ordinary one: "r2" for r². nil for a query with no such power.
+    private static func printed(_ trimmed: String) -> SearchQuery? {
+        let digits = Dictionary(uniqueKeysWithValues: zip("⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ", "0123456789n"))
+        let flat = String(trimmed.map { digits[$0] ?? $0 })
+            .replacingOccurrences(of: "\\^(?:\\{([0-9]+|n)\\}|([0-9]+|n))", with: "$1$2", options: .regularExpression)
+        return flat == trimmed ? nil : SearchQuery(asTyped: flat)
     }
 
     private init(terms: [String], phrase: String, typed: [SearchQuery] = []) {
@@ -74,8 +83,8 @@ struct SearchQuery: Sendable, Hashable {
 
     var isEmpty: Bool { terms.isEmpty }
 
-    /// Each way to look for it, any one of which is enough: an equation as formulas are kept, then as it was typed. The
-    /// terms of two ways are never mixed. Any other search has only itself.
+    /// Each way to look for it, any one of which is enough: an equation as formulas are kept, then as it was typed and as
+    /// it is printed. The terms of two ways are never mixed. Any other search has only itself.
     var ways: [SearchQuery] {
         guard !typed.isEmpty else { return [self] }
         var maths = self

@@ -112,7 +112,7 @@ final class FindTests: XCTestCase {
         await finish(finder)
         // The formula has the power and the print the word, so the page is found the first way, and the print whole the second.
         let printed = PDFDocument(data: sheet(["The area = r² here"]))?.string?.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ") ?? ""
-        XCTAssertEqual(finder.matches.count, 2, "the equation in print once, not its word and its sign as well: \(finder.matches.map(\.rect)) in \(printed)")
+        XCTAssertEqual(finder.matches.count, 2, "the equation in print once, not its word and its sign as well: \(printed)")
         XCTAssertEqual(finder.matches.first?.rect.midY ?? 0, 108, accuracy: 8)
         XCTAssertEqual(finder.matches.last?.rect.midY, 500)
     }
