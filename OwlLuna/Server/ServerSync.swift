@@ -507,7 +507,9 @@ actor ServerSync {
 
         guard try await sendView(manifest, package, allowed), try await sendBackup(manifest, files, allowed) else { return }
         let pages = Set(manifest.pages.map { $0.id.uuidString.lowercased() })
-        state[id]?.pages = (state[id]?.pages ?? [:]).filter { pages.contains($0.key) }
+        // Read before it is written: `state` read again inside a change to it stops the app.
+        let drawn = (state[id]?.pages ?? [:]).filter { pages.contains($0.key) }
+        state[id]?.pages = drawn
         state[id]?.stamp = stamp
         state[id]?.isTrashed = manifest.library.deletedAt != nil
         state[id]?.conflict = nil
