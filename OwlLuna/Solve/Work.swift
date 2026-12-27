@@ -2,7 +2,7 @@ import Observation
 import PencilKit
 import SwiftUI
 
-/// What a line of working says: its mathematics, and any wording on it.
+/// What a line of work says: its mathematics or chemical formulas, and any wording on it.
 struct WorkText: Codable, Equatable, Sendable {
     var latex: String
     var words: String
@@ -17,11 +17,13 @@ struct WorkReading: Equatable, Sendable {
     var box: CGRect?
 }
 
-/// What OpenAI made of some working: the first line with a mistake, counted from 1, or 0 for none.
+/// A mistake that OpenAI found: its line, counted from 1, or 0 for none. In mathematics that is the first one only.
 struct WorkExplanation: Decodable, Equatable, Sendable {
     var line: Int
     var why: String
+    /// The line put right, in LaTeX and, where it isn't mathematics, in words.
     var fixed: String
+    var words: String?
 }
 
 enum WorkInk {
@@ -49,14 +51,16 @@ enum WorkInk {
     }
 }
 
-/// Takes circled working to a verdict on every line, checked on this device or by OpenAI where that can't be done, and to an explanation of
-/// the first mistake when it is asked for.
+/// Takes circled work to a verdict on every line. Mathematics is checked on this device, or by OpenAI where that can't be done, and the first
+/// mistake is explained when that is asked for. Any other subject is checked by OpenAI alone, which names every mistake it finds.
 @MainActor
 @Observable
 final class WorkModel {
     struct Line: Identifiable, Sendable {
         let id = UUID()
         var text: WorkText
+        /// Whether it was read as having LaTeX in it, which keeps its field there while it is typed in.
+        var isFormula = true
         /// The line's own ink, to compare the reading with.
         var picture: UIImage?
         /// Where its ink is on the page that marks go on. Nil when it is on another page or couldn't be found.
@@ -74,25 +78,34 @@ final class WorkModel {
         var isExplained = false
         var why: String
         var fixed: String
+        /// The line put right in words, where it isn't mathematics.
+        var words = ""
     }
 
     let reading: InkAsk
     let explaining: InkAsk
     private(set) var lines: [Line] = []
     private(set) var isChecking = false
+    /// Whether it is mathematics, which is all that this device can check by itself.
+    private(set) var isMaths = true
 
     /// OpenAI's answer, with the lines and checks it was about: it says nothing about any others.
-    private var explained: (texts: [WorkText], checks: [LineCheck], reply: WorkExplanation)?
+    private var explained: (texts: [WorkText], checks: [LineCheck], reply: [WorkExplanation])?
     /// What OpenAI was last asked about.
     private var asked: (texts: [WorkText], checks: [LineCheck])?
     @ObservationIgnored private let ink: [PKDrawing]
+    /// That part of the page with what is printed on it, such as the question. Only sent for work that isn't mathematics.
+    @ObservationIgnored private let page: Data?
+    /// The pictures the lines were read from.
+    @ObservationIgnored private var pictures: [Data] = []
     @ObservationIgnored private var checking: Task<Void, Never>?
     /// OpenAI is asked by itself once for each reading. After a line is changed it takes a tap, or every correction would cost something.
     @ObservationIgnored private var asksItself = false
 
     /// `ink` is one drawing for each page. Marks go on the last of them.
-    init(ink: [PKDrawing], client: @escaping @MainActor () -> SolveClient? = { SolveKey.shared.value.map { SolveClient(key: $0) } }) {
+    init(ink: [PKDrawing], page: Data? = nil, client: @escaping @MainActor () -> SolveClient? = { SolveKey.shared.value.map { SolveClient(key: $0) } }) {
         self.ink = ink
+        self.page = page
         reading = InkAsk(client: client)
         explaining = InkAsk(client: client)
     }
@@ -106,17 +119,22 @@ final class WorkModel {
         let pieces = ink.filter { SolveInk.frame(of: $0) != nil }
         let marked = ink.last.flatMap(SolveInk.frame(of:)) == nil ? -1 : pieces.count - 1
         reading.ask { client in
-            let found = try await client.readWork(await SolveInk.pictures(of: pieces))
+            let pictures = await SolveInk.pictures(of: pieces)
+            let found = try await client.readWork(pictures)
             var lines: [Line] = []
-            for (line, ink) in zip(found, WorkInk.split(pieces, among: found)) {
+            for (line, ink) in zip(found.lines, WorkInk.split(pieces, among: found.lines)) {
                 let picture = await SolveInk.pictures(of: ink.map { [$0] } ?? []).first.flatMap { UIImage(data: $0) }
-                lines.append(Line(text: line.text, picture: picture, place: line.picture == marked ? ink?.bounds : nil))
+                lines.append(Line(text: line.text, isFormula: found.isMaths || !line.text.latex.isEmpty, picture: picture,
+                                  place: line.picture == marked ? ink?.bounds : nil))
             }
-            return lines
-        } done: { [weak self] lines in
-            self?.lines = lines
-            self?.asksItself = true
-            self?.check()
+            return (isMaths: found.isMaths, lines: lines, pictures: pictures)
+        } done: { [weak self] read in
+            guard let self else { return }
+            self.isMaths = read.isMaths
+            self.lines = read.lines
+            self.pictures = read.pictures
+            self.asksItself = true
+            self.check()
         }
     }
 
@@ -124,9 +142,15 @@ final class WorkModel {
 
     func latex(of id: UUID) -> String { lines.first { $0.id == id }?.text.latex ?? "" }
 
-    func edit(_ id: UUID, _ latex: String) {
-        guard let index = lines.firstIndex(where: { $0.id == id }), lines[index].text.latex != latex else { return }
-        lines[index].text.latex = latex
+    func words(of id: UUID) -> String { lines.first { $0.id == id }?.text.words ?? "" }
+
+    func edit(_ id: UUID, _ latex: String) { put(latex, in: \.latex, of: id) }
+
+    func edit(_ id: UUID, words: String) { put(words, in: \.words, of: id) }
+
+    private func put(_ text: String, in part: WritableKeyPath<WorkText, String>, of id: UUID) {
+        guard let index = lines.firstIndex(where: { $0.id == id }), lines[index].text[keyPath: part] != text else { return }
+        lines[index].text[keyPath: part] = text
         asksItself = false
         // A breath, so that every letter typed isn't checked.
         check(after: .milliseconds(300))
@@ -141,11 +165,11 @@ final class WorkModel {
     private func check(after pause: Duration = .zero) {
         checking?.cancel()
         isChecking = !lines.isEmpty
-        let asked = texts
+        let asked = texts, isMaths = isMaths
         checking = Task { [weak self] in
             try? await Task.sleep(for: pause)
             guard !Task.isCancelled else { return }
-            let checks = await SolveChecker.shared.work(asked)
+            let checks = await isMaths ? SolveChecker.shared.work(asked) : asked.map { _ in LineCheck.failed }
             guard !Task.isCancelled, let self, self.texts == asked else { return }
             for (index, check) in checks.enumerated() { self.lines[index].check = check }
             self.isChecking = false
@@ -161,20 +185,25 @@ final class WorkModel {
     var isUnsettled: Bool {
         for (index, check) in checks.enumerated() {
             if check.status == .wrong { return false }
-            if check.status == .unchecked, hasMaths(index), !isQuestion(index) { return true }
+            if check.status == .unchecked, canBeWrong(index), !isQuestion(index) { return true }
         }
         return false
     }
 
-    /// False for a line that is gone, which its row on screen may still ask about.
-    private func hasMaths(_ index: Int) -> Bool { lines.indices.contains(index) && !SolveAnswer.clean(lines[index].text.latex).isEmpty }
+    /// Whether a line says something that could be wrong. In mathematics words alone don't. False for a line that is gone, which its row
+    /// on screen may still ask about.
+    func canBeWrong(_ index: Int) -> Bool {
+        guard lines.indices.contains(index) else { return false }
+        let text = lines[index].text
+        return !SolveAnswer.clean(text.latex).isEmpty || (!isMaths && !text.words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
 
-    /// Whether a line has only words on it.
-    func isWording(_ index: Int) -> Bool { lines.indices.contains(index) && !hasMaths(index) && !lines[index].text.words.isEmpty }
+    /// Whether a line of mathematics has only words on it.
+    func isWording(_ index: Int) -> Bool { isMaths && lines.indices.contains(index) && !canBeWrong(index) && !lines[index].text.words.isEmpty }
 
     /// Whether it is the first mathematics there is and says nothing that could be wrong, such as an integral with no answer or a system to solve.
     func isQuestion(_ index: Int) -> Bool {
-        guard hasMaths(index), index == lines.indices.first(where: { hasMaths($0) }) else { return false }
+        guard isMaths, canBeWrong(index), index == lines.indices.first(where: { canBeWrong($0) }) else { return false }
         let latex = lines[index].text.latex
         return latex.contains("\\begin{cases}") || !Self.saysEqual(latex)
     }
@@ -209,23 +238,24 @@ final class WorkModel {
 
     func opinion(of index: Int) -> Opinion? {
         guard isExplained, let reply = explained?.reply, checks.indices.contains(index), checks[index].status == .unchecked else { return nil }
+        guard isMaths else { return mistakes.contains { $0.line == index } ? .wrong : canBeWrong(index) ? .fine : nil }
         // An answer about a line that this device proved right, or that isn't there, says nothing about the others.
-        guard reply.line == 0 || reply.line - 1 == mistake?.line else { return nil }
+        guard let line = reply.first?.line, line == 0 || line - 1 == mistake?.line else { return nil }
         // Nobody has looked at words, or at what couldn't be read, unless OpenAI names that very line.
-        guard let mistake, index >= mistake.line else { return hasMaths(index) ? .fine : nil }
+        guard let mistake, index >= mistake.line else { return canBeWrong(index) ? .fine : nil }
         return index == mistake.line ? .wrong : .afterMistake
     }
 
-    // MARK: The mistake
+    // MARK: The mistakes
 
     func explain() {
         guard isChecked, !isAsking else { return }
         // What is still out is about lines that have been changed since.
         explaining.cancel()
-        let asked = texts, checks = checks
+        let asked = texts, checks = checks, isMaths = isMaths, pictures = pictures, page = page
         self.asked = (asked, checks)
         explaining.ask { client in
-            try await client.explainWork(asked, checks)
+            try await isMaths ? [client.explainWork(asked, checks)] : client.judgeWork(asked, pictures, page: page)
         } done: { [weak self] reply in
             self?.explained = (asked, checks, reply)
         }
@@ -234,9 +264,21 @@ final class WorkModel {
     /// Whether the lines as they are now have been explained.
     var isExplained: Bool { explained.map { $0.texts == texts && $0.checks == checks } ?? false }
 
-    /// The first mistake, for the sheet and for the marks on the page.
+    /// The mistakes, for the sheet and for the marks on the page: the first one in mathematics, where the lines after it are no surer than it is,
+    /// and all of them in any other subject, where one line may have nothing to do with the next.
+    var mistakes: [Mistake] {
+        guard !isMaths else { return mistake.map { [$0] } ?? [] }
+        guard isExplained, let reply = explained?.reply else { return [] }
+        return reply.map { found in
+            Mistake(line: found.line - 1, isCertain: false, isExplained: !found.why.isEmpty, why: SolveAnswer.clean(found.why),
+                    fixed: SolveAnswer.clean(found.fixed), words: found.words ?? "")
+        }
+    }
+
+    /// The first mistake.
     var mistake: Mistake? {
-        let checks = checks, reply = isExplained ? explained?.reply : nil
+        guard isMaths else { return mistakes.first }
+        let checks = checks, reply = isExplained ? explained?.reply.first : nil
         guard let found = LineCheck.firstWrong(checks, model: reply.map { $0.line - 1 }) else { return nil }
         // Words about another line would only mislead.
         guard let reply, reply.line - 1 == found.line, !reply.why.isEmpty else {
@@ -254,25 +296,29 @@ final class WorkModel {
         explaining.cancel()
     }
 
-    /// The marks for the page: a cross by every line that is wrong, and a note about the first.
+    /// The marks for the page: a cross by every line that is proved wrong, a question mark by every other mistake, and a note that says why.
     func marks(circled: CGRect, on page: CircledPage) -> [PageItem] {
-        guard let mistake else { return [] }
+        let mistakes = mistakes
+        guard !mistakes.isEmpty else { return [] }
         var items: [PageItem] = []
         for (index, line) in lines.enumerated() {
             guard let place = line.place else { continue }
             if checks[index].status == .wrong {
                 items.append(.mark("✗", by: place, pageSize: page.size))
-            } else if index == mistake.line {
+            } else if mistakes.contains(where: { $0.line == index }) {
                 items.append(.mark("?", by: place, pageSize: page.size))
             }
         }
-        let number = mistake.line + 1
-        let words = if !mistake.isCertain { String(localized: "Line \(number) may be wrong: \(mistake.why)") }
-            else if mistake.why.isEmpty { String(localized: "Line \(number) doesn't follow.") }
-            else { String(localized: "Line \(number): \(mistake.why)") }
-        items.append(.markNote(words, on: page))
+        items.append(.markNote(mistakes.map { Self.note($0) }.joined(separator: "\n"), on: page))
         for index in items.indices { items[index].workMark = circled }
         return items
+    }
+
+    private static func note(_ mistake: Mistake) -> String {
+        let number = mistake.line + 1
+        if !mistake.isCertain { return String(localized: "Line \(number) may be wrong: \(mistake.why)") }
+        if mistake.why.isEmpty { return String(localized: "Line \(number) doesn't follow.") }
+        return String(localized: "Line \(number): \(mistake.why)")
     }
 }
 

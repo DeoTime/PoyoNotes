@@ -229,12 +229,12 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(openAI.sent.count, 3, "the problem isn't solved again")
     }
 
-    /// OpenAI's reading of some working, one line of mathematics and words after another.
-    private func reading(_ lines: [(latex: String, words: String)]) throws -> String {
+    /// OpenAI's reading of some work, one line of mathematics and words after another.
+    private func reading(_ lines: [(latex: String, words: String)], status: String = "math") throws -> String {
         let all: [[String: Any]] = lines.enumerated().map { index, line in
             ["latex": line.latex, "words": line.words, "picture": 1, "left": 0, "right": 1000, "top": index * 200, "bottom": index * 200 + 150]
         }
-        return String(decoding: try JSONSerialization.data(withJSONObject: ["status": "math", "lines": all]), as: UTF8.self)
+        return String(decoding: try JSONSerialization.data(withJSONObject: ["status": status, "lines": all]), as: UTF8.self)
     }
 
     private func written() -> PKDrawing {
@@ -386,20 +386,111 @@ final class WorkTests: XCTestCase {
          {"latex":"","words":"unreadable","picture":1,"left":0,"top":500,"right":1000,"bottom":2000},
          {"latex":"","words":"","picture":1,"left":0,"top":0,"right":1,"bottom":1}]}
         """#
-        let lines = try await FakeOpenAI(reply).client.readWork([Data([1])])
+        let lines = try await FakeOpenAI(reply).client.readWork([Data([1])]).lines
         XCTAssertEqual(lines.map(\.text), [WorkText(latex: "x=1", words: ""), WorkText(latex: "x=2", words: "so"), WorkText(latex: "", words: "")])
         XCTAssertEqual(lines.map { $0.box != nil }, [true, false, false])
         XCTAssertEqual(lines.map(\.picture), [0, 0, 0])
     }
 
+    // MARK: Other subjects
+
     func testChemistryIsNotCheckedAsMaths() async throws {
-        for reply in [#"{"status":"chemistry","lines":[]}"#,
-                      #"{"status":"math","lines":[{"latex":"H-O-H","words":"","picture":1,"left":0,"top":0,"right":500,"bottom":400}]}"#] {
-            do {
-                _ = try await FakeOpenAI(reply).client.readWork([Data([1])])
-                XCTFail("read as working")
-            } catch { XCTAssertEqual(error as? SolveError, .chemistry) }
+        for status in ["math", "other"] {
+            let found = try await FakeOpenAI(try reading([("H-O-H", "")], status: status)).client.readWork([Data([1])])
+            XCTAssertFalse(found.isMaths, "a bond isn't a minus sign, whatever the reader made of it")
+            XCTAssertEqual(found.lines.map(\.text.latex), ["H-O-H"])
         }
+        let maths = try await FakeOpenAI(try reading([("x=1", "")])).client.readWork([Data([1])])
+        XCTAssertTrue(maths.isMaths)
+        do {
+            _ = try await FakeOpenAI(#"{"status":"nothing","lines":[]}"#).client.readWork([Data([1])])
+            XCTFail("there was nothing to read")
+        } catch { XCTAssertEqual(error as? SolveError, .nothingWritten) }
+    }
+
+    private let answers = [(latex: "", words: "1. Plants take in oxygen for photosynthesis"), (latex: "", words: "2. It happens in the chloroplasts"),
+                           (latex: "\\mathrm{H_{2}}+\\mathrm{O_{2}}\\rightarrow \\mathrm{H_{2}O}", words: "")]
+
+    /// Work in another subject on lines of which the first two have ink, and what OpenAI says about it.
+    private func judge(_ reply: String, _ lines: [(latex: String, words: String)]? = nil, page: Data? = nil) async throws -> (model: WorkModel, openAI: FakeOpenAI) {
+        let openAI = FakeOpenAI(try reading(lines ?? answers, status: "other"), reply)
+        let model = WorkModel(ink: [written()], page: page, client: { openAI.client })
+        model.read()
+        await waitUntil { model.isExplained || model.askingFailed }
+        return (model, openAI)
+    }
+
+    func testAnySubjectIsCheckedByOpenAIFromItsWordsAndPictures() async throws {
+        let (model, openAI) = try await judge(#"{"mistakes":[]}"#, page: Data([1, 2, 3]))
+        XCTAssertFalse(model.isMaths)
+        XCTAssertEqual(model.checks.map(\.status), [.unchecked, .unchecked, .unchecked], "this device says nothing about it")
+        XCTAssertEqual([0, 1, 2].map { model.opinion(of: $0) }, [.fine, .fine, .fine], "words can be right or wrong here")
+        XCTAssertTrue(model.mistakes.isEmpty)
+        XCTAssertFalse(model.isWording(0))
+        XCTAssertFalse(model.isQuestion(2))
+        XCTAssertEqual(openAI.sent.count, 2, "it is asked by itself, once")
+        let sent = try XCTUnwrap(openAI.sent.last)
+        XCTAssertTrue(sent.contains("It happens in the chloroplasts"))
+        XCTAssertEqual(sent.components(separatedBy: "input_image").count - 1, 2, "the ink, for its drawings, and the page, for the question")
+        XCTAssertTrue(sent.contains("AQID"))
+        XCTAssertFalse(openAI.sent[0].contains("AQID"), "print isn't the student's to be read")
+    }
+
+    func testEveryMistakeInAnotherSubjectIsNamedAndMarked() async throws {
+        let (model, _) = try await judge(#"""
+        {"mistakes":[{"line":3,"why":"The oxygen isn't balanced.","words":"","fixed":"2\\mathrm{H_{2}}+\\mathrm{O_{2}}\\rightarrow 2\\mathrm{H_{2}O}"},
+         {"line":1,"why":"Look at which gas goes in.","words":"Plants take in carbon dioxide","fixed":""},
+         {"line":1,"why":"Said twice.","words":"","fixed":""}]}
+        """#)
+        XCTAssertEqual(model.mistakes.map(\.line), [0, 2], "from the top, each once")
+        XCTAssertEqual(model.mistake, model.mistakes.first)
+        XCTAssertTrue(model.mistakes.allSatisfy { !$0.isCertain && $0.isExplained })
+        XCTAssertEqual(model.mistakes.first?.words, "Plants take in carbon dioxide")
+        XCTAssertEqual([0, 1, 2].map { model.opinion(of: $0) }, [.wrong, .fine, .wrong], "one answer has nothing to do with the next")
+
+        let marks = model.marks(circled: CGRect(x: 100, y: 100, width: 100, height: 110), on: onPage())
+        XCTAssertEqual(marks.filter { $0.text?.string == "?" }.count, model.lines.indices.filter { [0, 2].contains($0) && model.lines[$0].place != nil }.count)
+        XCTAssertFalse(marks.contains { $0.text?.string == "✗" }, "nothing was proved wrong")
+        let note = try XCTUnwrap(marks.last?.text?.string)
+        XCTAssertTrue(note.contains("which gas goes in") && note.contains("isn't balanced"))
+    }
+
+    func testCorrectedWordsAreOnlyCheckedAgainWhenAsked() async throws {
+        let (model, openAI) = try await judge(#"{"mistakes":[{"line":1,"why":"Which gas?","words":"","fixed":""}]}"#)
+        let line = model.lines[0].id
+        model.edit(line, words: "1. Plants take in carbon dioxide")
+        XCTAssertEqual(model.words(of: line), "1. Plants take in carbon dioxide")
+        XCTAssertTrue(model.mistakes.isEmpty, "it was about other words")
+        XCTAssertNil(model.opinion(of: 1))
+        await waitUntil { model.isChecked }
+        XCTAssertTrue(model.isUnsettled, "so there is a button to ask with")
+        XCTAssertEqual(openAI.sent.count, 2)
+    }
+
+    func testALineOfAnotherSubjectThatCouldNotBeReadIsNeverCalledFine() async throws {
+        let (model, openAI) = try await judge(#"{"mistakes":[]}"#, [answers[0], (latex: "", words: "unreadable")])
+        XCTAssertEqual(model.opinion(of: 0), .fine)
+        XCTAssertNil(model.opinion(of: 1))
+        XCTAssertTrue(openAI.sent.last?.contains("couldn't be read") == true)
+    }
+
+    func testAMistakeInALineThatIsNotThereIsNoAnswer() async throws {
+        for line in [0, 9] {
+            let (model, _) = try await judge(#"{"mistakes":[{"line":\#(line),"why":"Odd.","words":"","fixed":""}]}"#)
+            XCTAssertTrue(model.askingFailed)
+            XCTAssertEqual(model.explaining.failure, .badReply)
+            XCTAssertNil(model.opinion(of: 0))
+            XCTAssertTrue(model.mistakes.isEmpty)
+        }
+    }
+
+    func testPrintIsNotSentWithMaths() async throws {
+        let openAI = FakeOpenAI(try reading(integralLines), #"{"line":0,"why":"","fixed":""}"#)
+        let model = WorkModel(ink: [written()], page: Data([1, 2, 3]), client: { openAI.client })
+        model.read()
+        await waitUntil { model.isExplained }
+        XCTAssertTrue(model.isMaths)
+        XCTAssertFalse(openAI.sent.contains { $0.contains("AQID") })
     }
 
     // MARK: From ink to marks

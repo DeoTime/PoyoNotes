@@ -789,7 +789,14 @@ fileprivate struct EditorContent: View {
 
     private func useSelectedInk(for tool: InkTool) {
         guard let picked = session.canvas?.selectedInkByPage(), let last = picked.last else { return }
-        circled = CircledInk(tool: tool, ink: picked.map(\.ink), notebookID: document.id, pageID: last.pageID, bounds: last.ink.bounds)
+        let ink = CircledInk(tool: tool, ink: picked.map(\.ink), notebookID: document.id, pageID: last.pageID, bounds: last.ink.bounds)
+        // An answer to a printed question can't be checked without the question.
+        guard tool == .work, let area = session.caughtArea, area.pageID == last.pageID, hasPrint(area.pageID) else { return circled = ink }
+        document.perform {
+            var withPage = ink
+            withPage.picture = await session.circledPicture(area)
+            circled = withPage
+        }
     }
 
     private func circledPage(_ target: CircledInk) -> CircledPage {
@@ -1407,8 +1414,11 @@ fileprivate struct EditorContent: View {
             if count > 0 {
                 arrangeButton("Solve", "x.squareroot") { useSelectedInk(for: .solve) }
                     .accessibilityIdentifier("editor.ink.solve")
+                // It takes any subject, so it isn't among the maths.
+                arrangeButton("Check My Work", "checklist") { useSelectedInk(for: .work) }
+                    .accessibilityIdentifier("editor.ink.work")
                 OwlLunaMenu {
-                    ForEach(InkTool.allCases) { tool in
+                    ForEach(InkTool.allCases.filter { $0 != .work }) { tool in
                         Button { useSelectedInk(for: tool) } label: { Label(tool.title, systemImage: tool.symbol) }
                             .accessibilityIdentifier("editor.ink.\(tool.rawValue).row")
                     }

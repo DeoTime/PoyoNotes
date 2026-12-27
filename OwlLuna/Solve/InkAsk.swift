@@ -80,7 +80,7 @@ struct InkAskStage<Content: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.x4) {
                 Text("Add your OpenAI key").displayFont(22, relativeTo: .title2).foregroundStyle(Color.ink)
-                Text("This uses your own OpenAI account, and each use costs a little. The ink you circled is sent to OpenAI.")
+                Text("This uses your own OpenAI account, and each use costs a little. What you circled is sent to OpenAI.")
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 SolveKeyField { ask.tryAgain() }

@@ -38,7 +38,7 @@ struct CircledInk: Identifiable {
     /// The page of the last of the ink, and where the ink is on it.
     let pageID: UUID
     let bounds: CGRect
-    /// That part of the page as a picture, where what was circled is print and there is no ink to read.
+    /// That part of the page as a picture. For Solve it is print, with no ink to read. For work to check it is what the ink was written about.
     var picture: Data?
 }
 

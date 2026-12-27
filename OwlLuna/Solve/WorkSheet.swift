@@ -1,8 +1,7 @@
 import PencilKit
 import SwiftUI
 
-/// Reads circled working and checks every line of it on this device, or with OpenAI where that can't be done. OpenAI explains the first
-/// mistake when that is asked for.
+/// Reads circled work in any subject and checks every line of it: mathematics on this device where it can be, and everything else with OpenAI.
 struct WorkSheet: View {
     let circled: CircledInk
     let page: CircledPage
@@ -13,12 +12,12 @@ struct WorkSheet: View {
     init(circled: CircledInk, page: CircledPage) {
         self.circled = circled
         self.page = page
-        _model = State(initialValue: WorkModel(ink: circled.ink))
+        _model = State(initialValue: WorkModel(ink: circled.ink, page: circled.picture))
     }
 
     var body: some View {
         NavigationStack {
-            InkAskStage(ask: model.reading, waiting: "Reading your working…", failed: "Couldn't Read It") {
+            InkAskStage(ask: model.reading, waiting: "Reading your work…", failed: "Couldn't Read It") {
                 VStack(spacing: 0) {
                     ScrollView { WorkLines(model: model).padding(Space.x4) }
                     WorkActions(model: model, canMark: page.canAdd, mark: mark, unmark: page.unmark)
@@ -56,11 +55,13 @@ private struct WorkLines: View {
                 if model.reading.phase == .idle { Text("There are no lines left to check.").foregroundStyle(Color.textSecondary) }
             } else {
                 WorkSummary(model: model)
-                if let mistake = model.mistake, model.isExplained { WorkMistake(mistake: mistake) }
+                if model.isExplained { ForEach(model.mistakes, id: \.line) { WorkMistake(mistake: $0) } }
                 ForEach(Array(model.lines.enumerated()), id: \.element.id) { line in
                     WorkRow(model: model, line: line.element, number: line.offset + 1)
                 }
-                Text("Line 1 is taken as you wrote it, so compare it with the question. If a line was read wrongly, fix it here. OpenAI is only asked again when you tap the button.")
+                (model.isMaths
+                    ? Text("Line 1 is taken as you wrote it, so compare it with the question. If a line was read wrongly, fix it here. OpenAI is only asked again when you tap the button.")
+                    : Text("This device can only check maths by itself, so this was left to OpenAI, which can be wrong. If a line was read wrongly, fix it here. OpenAI is only asked again when you tap the button."))
                     .font(.footnote).foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -78,6 +79,8 @@ private struct WorkSummary: View {
         Group {
             if model.isChecking {
                 VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking…")
+            } else if !model.isMaths {
+                OtherSummary(model: model)
             } else if let wrong = checks.firstIndex(where: { $0.status == .wrong }) {
                 VerdictRow(symbol: "xmark.octagon.fill", color: .tomato, title: "Line \(wrong + 1) doesn't follow")
             } else if model.isAsking {
@@ -100,6 +103,32 @@ private struct WorkSummary: View {
     }
 }
 
+/// The verdict on work that isn't mathematics, which is OpenAI's alone.
+private struct OtherSummary: View {
+    let model: WorkModel
+
+    var body: some View {
+        let mistakes = model.mistakes
+        if model.isAsking {
+            VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking with OpenAI…")
+        } else if !model.isExplained {
+            VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Not checked yet",
+                       reason: String(localized: "This device can only check maths by itself. Ask OpenAI to look at the rest."))
+        } else if let first = mistakes.first {
+            if mistakes.count == 1 {
+                VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Line \(first.line + 1) may be wrong")
+            } else {
+                VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Some lines may be wrong")
+            }
+        } else if model.lines.indices.allSatisfy({ model.opinion(of: $0) == .fine }) {
+            VerdictRow(symbol: "checkmark.seal.fill", color: .accentColor, title: "No mistake found", reason: String(localized: "Only OpenAI checked it."))
+        } else {
+            VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "No mistake found",
+                       reason: String(localized: "Some lines couldn't be checked, so one of them may still be wrong."))
+        }
+    }
+}
+
 /// What OpenAI says went wrong. The line put right stays folded away, so that it can be tried again first.
 private struct WorkMistake: View {
     let mistake: WorkModel.Mistake
@@ -115,11 +144,14 @@ private struct WorkMistake: View {
             } else {
                 Text("OpenAI didn't say what went wrong here.").foregroundStyle(Color.textSecondary)
             }
-            if !mistake.fixed.isEmpty {
+            if !mistake.fixed.isEmpty || !mistake.words.isEmpty {
                 DisclosureGroup("Show the Line Put Right") {
-                    SolveFormula(latex: mistake.fixed, size: 22)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, Space.x2)
+                    VStack(alignment: .leading, spacing: Space.x2) {
+                        if !mistake.words.isEmpty { Text(verbatim: mistake.words).foregroundStyle(Color.ink) }
+                        SolveFormula(latex: mistake.fixed, size: 22)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, Space.x2)
                 }
                 .tint(Color.accentColor)
             }
@@ -142,13 +174,14 @@ private struct WorkRow: View {
     let line: WorkModel.Line
     let number: Int
     @FocusState private var editing: Bool
+    @FocusState private var editingWords: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x3) {
             HStack {
                 Text("Line \(number)").font(.subheadline.weight(.semibold)).foregroundStyle(Color.textSecondary)
                 Spacer()
-                Button { editing = false; model.remove(line.id) } label: { Label("Leave Out Line \(number)", systemImage: "trash") }
+                Button { editing = false; editingWords = false; model.remove(line.id) } label: { Label("Leave Out Line \(number)", systemImage: "trash") }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.barIcon)
             }
@@ -163,22 +196,42 @@ private struct WorkRow: View {
             if line.text.latex.isEmpty, line.text.words.isEmpty {
                 Text("This line couldn't be read. Type it here:").font(.footnote).foregroundStyle(Color.textSecondary)
             }
-            if !line.text.words.isEmpty { Text(verbatim: line.text.words).foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true) }
-            SolveFormula(latex: SolveAnswer.clean(line.text.latex), size: 22)
-            TextField("LaTeX", text: Binding(get: { model.latex(of: line.id) }, set: { model.edit(line.id, $0) }), axis: .vertical)
-                .font(.footnote.monospaced())
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.asciiCapable)
-                .focused($editing)
-                .owlLunaField(focused: editing) { editing = true }
-                .accessibilityLabel(Text("Line \(number) in LaTeX"))
-                .accessibilityIdentifier("work.line.\(number)")
+            if !model.isMaths {
+                wordsField
+            } else if !line.text.words.isEmpty {
+                Text(verbatim: line.text.words).foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
+            }
+            if line.isFormula {
+                SolveFormula(latex: SolveAnswer.clean(line.text.latex), size: 22)
+                latexField
+            }
             if let check = line.check { verdict(check, opinion: model.opinion(of: number - 1)) }
         }
         .padding(Space.x3)
         .plate(in: RoundedRectangle.plate, fill: .board)
         .accessibilityElement(children: .contain)
+    }
+
+    private var wordsField: some View {
+        TextField("Words", text: Binding(get: { model.words(of: line.id) }, set: { model.edit(line.id, words: $0) }), axis: .vertical)
+            // A misspelt word may be the very mistake.
+            .autocorrectionDisabled()
+            .focused($editingWords)
+            .owlLunaField(focused: editingWords) { editingWords = true }
+            .accessibilityLabel(Text("Line \(number) in words"))
+            .accessibilityIdentifier("work.words.\(number)")
+    }
+
+    private var latexField: some View {
+        TextField("LaTeX", text: Binding(get: { model.latex(of: line.id) }, set: { model.edit(line.id, $0) }), axis: .vertical)
+            .font(.footnote.monospaced())
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .keyboardType(.asciiCapable)
+            .focused($editing)
+            .owlLunaField(focused: editing) { editing = true }
+            .accessibilityLabel(Text("Line \(number) in LaTeX"))
+            .accessibilityIdentifier("work.line.\(number)")
     }
 
     private func verdict(_ check: LineCheck, opinion: WorkModel.Opinion?) -> some View {
@@ -195,7 +248,7 @@ private struct WorkRow: View {
                 case nil:
                     if model.isQuestion(number - 1) {
                         VerdictRow(symbol: "flag", color: .textSecondary, title: "Taken as written")
-                    } else if model.isAsking, !SolveAnswer.clean(line.text.latex).isEmpty {
+                    } else if model.isAsking, model.canBeWrong(number - 1) {
                         VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking with OpenAI…")
                     } else {
                         VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Not checked", reason: check.reason)

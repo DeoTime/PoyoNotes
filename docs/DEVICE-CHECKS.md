@@ -348,6 +348,16 @@ It has only been tested with replies made up by the tests. It needs an OpenAI ke
 
 Tunable (`InkMath`): rest 1.8 s, reach 40 pt.
 
+## Check My Work
+
+It has only been tested with replies made up by the tests. It needs an OpenAI key with a low spending limit, in Settings › Solve.
+
+1. Circle a few lines of algebra with a mistake in them and tap Check My Work. The line is named without asking OpenAI.
+2. Draw a Lewis structure with a pair of electrons missing, and check it. It is read as a drawing, and OpenAI names what is missing.
+3. On a printed worksheet, write one right and one wrong answer. Circle the questions with the answers and check them: only the wrong one is named.
+4. Check a few lines written in another language with a spelling mistake. The mistake is still there in the reading, and is named.
+5. Tap Mark on Page: a question mark stands by each line named, and one note says why. One Undo takes them away.
+
 ## Handwriting to Text
 
 So far it has only read a test's block letters. Turn on tray › Customise Tools › Shortcuts in the Tray › Handwriting to Text, and tap the shortcut.

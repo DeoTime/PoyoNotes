@@ -91,10 +91,11 @@ function drawFoot() {
   const seen = meta.ipad ? new Date(meta.ipad.seenAt) : null, sent = meta.ipad?.sentAt ? new Date(meta.ipad.sentAt) : null
   const saved = pictures.full ? 'This browser has no room for all the pages.' : pictures.have < pictures.all ? `Saving pages, ${pictures.have} of ${pictures.all}` : online ? 'Saved here for offline reading' : 'Reading the copy on this computer'
   const thread = h('progress', { max: pictures.all || 1, value: pictures.have, 'aria-label': 'Pages saved on this computer' })
-  foot.replaceChildren(
+  foot.replaceChildren(...[
     h('p', { class: 'status' }, h('span', { class: `light${online ? '' : ' off'}` }), h('span', {}, !online ? 'Offline' : seen ? `iPad last connected ${timeText(seen)}` : isRead ? 'No iPad is connected yet' : 'Connecting…')),
     sent && h('p', { class: 'quiet' }, `Last change ${timeText(sent)}`), isRead && h('p', { class: 'quiet' }, saved), ...pictures.have < pictures.all ? [thread] : [],
-    h('div', { class: 'foot-buttons' }, h('button', { type: 'button', class: 'quiet-button', onclick: showKeys }, 'Keys'), h('button', { type: 'button', class: 'quiet-button', onclick: leave }, 'Disconnect…')))
+    h('div', { class: 'foot-buttons' }, h('button', { type: 'button', class: 'quiet-button', onclick: showKeys }, 'Keys'), h('button', { type: 'button', class: 'quiet-button', onclick: leave }, 'Disconnect…')),
+  ].filter(part => part))
 }
 
 app.copy.onPictures = drawFoot
