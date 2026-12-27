@@ -13,6 +13,11 @@ struct SearchQuery: Sendable, Hashable {
 
     init(_ query: String) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let maths = Self.maths(in: trimmed) {
+            terms = maths
+            phrase = maths.joined(separator: " ")
+            return
+        }
         phrase = Self.collapsed(trimmed.filter { !Self.quotes.contains($0) })
         // Typed the way a tag is written, the query is one tag name, spaces and all.
         guard !trimmed.hasPrefix("#") else {
@@ -26,6 +31,33 @@ struct SearchQuery: Sendable, Hashable {
         }
         var seen = Set<String>()
         terms = parsed.filter { !$0.isEmpty && seen.insert($0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)).inserted }
+    }
+
+    /// An equation is looked for the way formulas are kept for search, whichever way it is typed: `x²`, `x^{2}` or
+    /// "x squared". All of it is one term, unless there are words beside it. nil for a query that has none, or is quoted.
+    private static func maths(in query: String) -> [String]? {
+        guard !query.hasPrefix("#"), !query.contains(where: { quotes.contains($0) }) else { return nil }
+        let words = query.replacingOccurrences(of: "\\b(\\p{L}) squared\\b", with: "$1^2", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: "\\b(\\p{L}) cubed\\b", with: "$1^3", options: [.regularExpression, .caseInsensitive])
+        if isMaths(words), !hasWords(words), let key = MathRun.key(words) { return [key] }
+        guard isMaths(query) else { return nil }
+        var seen = Set<String>()
+        let terms = query.split(whereSeparator: \.isWhitespace).map { part -> String in
+            let part = String(part)
+            return (isMaths(part) ? MathRun.key(part) : nil) ?? part.trimmingCharacters(in: .punctuationCharacters)
+        }
+        return terms.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// A power, a root, a comparison or a LaTeX command. "km²" and "10²³" are left as they are written in ordinary text.
+    private static func isMaths(_ text: String) -> Bool {
+        text.range(of: "[\\^\\\\√≤≥]|<=|>=|(?:(?<!\\p{L})\\p{L}|\\))[⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ]", options: .regularExpression) != nil
+    }
+
+    /// Three letters or more together that aren't a function or a LaTeX command.
+    private static func hasWords(_ text: String) -> Bool {
+        text.range(of: "(?<![\\p{L}\\\\])(?!(?:arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|sec|csc|cot|log|lim|exp|max|min)(?!\\p{L}))\\p{L}{3,}",
+                   options: .regularExpression) != nil
     }
 
     var isEmpty: Bool { terms.isEmpty }

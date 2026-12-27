@@ -99,6 +99,22 @@ final class TextMathTests: XCTestCase {
 
     // MARK: In a text box
 
+    func testAFormulaHasOneKeyHoweverItIsTyped() {
+        for typed in ["x^2", "x^{2}", "x ^ 2", "$x^2$", "x²"] { XCTAssertEqual(MathRun.key(typed), "x^2", typed) }
+        XCTAssertEqual(MathRun.key("\\frac{a+b}{2}"), "(a+b)/2")
+        XCTAssertEqual(MathRun.key("\\dfrac{1}{x^2}"), "1/x^2")
+        XCTAssertEqual(MathRun.key("\\frac{1}{2x}"), "1/(2x)", "not a half of x")
+        XCTAssertEqual(MathRun.key("e^{-x}"), "e^(-x)")
+        XCTAssertEqual(MathRun.key("x^{10}"), "x^10")
+        XCTAssertEqual(MathRun.key("\\sqrt{x+1}"), "√(x+1)")
+        XCTAssertEqual(MathRun.key("x \\le 3"), MathRun.key("x<=3"))
+        XCTAssertNil(MathRun.key("\\nosuchcommand"))
+        XCTAssertNil(MathRun.key(" "))
+        XCTAssertEqual(MathRun.searchable("Area $\\pi r^{2}$ for \\$5"), "Area πr^2 for $5")
+        XCTAssertEqual(MathRun.searchable("No maths"), "No maths")
+        XCTAssertEqual(MathRun.searchable("$\\nosuchcommand$"), "$\\nosuchcommand$")
+    }
+
     func testABoxWithAFormulaIsMeasuredAsSet() {
         let box = TextBox(string: "$$\\frac{a}{b}$$")
         XCTAssertGreaterThan(box.height(width: width), box.height(width: width, typed: true), "a fraction is taller than its source")
