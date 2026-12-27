@@ -24,7 +24,7 @@ const checked = (method: Check['method'], reason: string): Check => ({ status: '
 const unchecked = (reason: string, method: Check['method'] = 'none'): Check => ({ status: 'unchecked', method, reason })
 const mismatch = (method: Check['method'], reason: string): Check => ({ status: 'mismatch', method, reason })
 
-const MAX_ROOTS_DEGREE = 8
+export const MAX_ROOTS_DEGREE = 8
 const MAX_SOLUTIONS = 12
 
 // ---------------------------------------------------------------- Values
@@ -81,7 +81,7 @@ function call(name: Fn, a: Real): Real {
 }
 
 /** Its value, or why it has none. */
-function attempt(node: Node, at: Map<string, Real>): Real | 'undefined' | 'unsure' {
+export function attempt(node: Node, at: Map<string, Real>): Real | 'undefined' | 'unsure' {
   try { return evaluate(node, at) } catch (error) {
     if (error instanceof Undefined) return 'undefined'
     if (error instanceof Unsure) return 'unsure'
@@ -92,10 +92,10 @@ function attempt(node: Node, at: Map<string, Real>): Real | 'undefined' | 'unsur
 // ---------------------------------------------------------------- Exact fractions of polynomials
 
 /** top / bottom, defined where no polynomial in `holes` is zero. */
-type Fraction = { top: Poly; bottom: Poly; holes: Poly[] }
+export type Fraction = { top: Poly; bottom: Poly; holes: Poly[] }
 
 /** The node as a fraction of polynomials, or undefined where it isn't one. */
-function fraction(node: Node): Fraction | undefined {
+export function fraction(node: Node): Fraction | undefined {
   switch (node.t) {
     case 'num': return { top: node.n === 0n ? [] : [node.n], bottom: [node.d], holes: [] }
     case 'var': return { top: [0n, 1n], bottom: [1n], holes: [] }
@@ -131,7 +131,7 @@ function fraction(node: Node): Fraction | undefined {
 }
 
 /** An exact value, if the node is made of whole numbers and + − × ÷ alone. */
-function exact(node: Node): Rational | undefined {
+export function exact(node: Node): Rational | undefined {
   if (variables(node).size) return undefined
   const f = fraction(node)
   if (!f) return undefined
@@ -142,13 +142,13 @@ function exact(node: Node): Rational | undefined {
 const equal = (a: Rational, b: Rational) => a.n * b.d === b.n * a.d
 
 /** For an answer written as one decimal number, half of its last digit: how far rounding may have moved it. */
-function rounding(node: Node): Rational | undefined {
+export function rounding(node: Node): Rational | undefined {
   const inner = node.t === 'neg' ? node.a : node
   return inner.t === 'num' && inner.decimals ? { n: 1n, d: 2n * 10n ** BigInt(inner.decimals) } : undefined
 }
 
 /** Whether a decimal number is anywhere in it, so that it may be rounded. */
-function hasDecimal(node: Node): boolean {
+export function hasDecimal(node: Node): boolean {
   return (node.t === 'num' && node.decimals !== undefined) || ('a' in node && hasDecimal(node.a)) || ('b' in node && hasDecimal(node.b))
 }
 
@@ -156,6 +156,29 @@ const sum = (a: Rational, b: Rational): Rational => ({ n: a.n * b.d + b.n * a.d,
 const difference = (a: Rational, b: Rational): Rational => sum(a, { n: -b.n, d: b.d })
 
 // ---------------------------------------------------------------- The checks
+
+/** What a check came to, or that it couldn't be made. Nothing is called wrong that would be right in degrees. */
+function tried(angles: boolean, run: (view: View) => Check): Check {
+  try {
+    const first = run(node => node)
+    if (first.status !== 'mismatch' || !angles) return first
+    return run(inDegrees).status === 'mismatch' ? first : unchecked(DEGREES)
+  } catch (error) {
+    if (error instanceof TooBig || error instanceof Undefined || error instanceof Unsure || error instanceof Unreadable) return unchecked('')
+    throw error
+  }
+}
+
+/** Whether one expression can stand for the other, for the steps of someone's work. */
+export function compareSides(from: Node, to: Node): Check {
+  return tried(hasAngle(from) || hasAngle(to), view => compareExpressions(view(from), view(to)))
+}
+
+/** Whether a value fits an equation in one letter, tried by putting it in. */
+export function tryValue(left: Node, right: Node, name: string, value: Node): Check {
+  return tried([left, right, value].some(hasAngle), view =>
+    checkSubstitution({ kind: 'equation', left: view(left), right: view(right) }, name, { kind: 'solutions', solutions: [] }, [view(value)]))
+}
 
 export function check(problemLatex: string, answer: Answer): Check {
   // The answer comes from outside, so nothing about its shape is taken on trust.
@@ -197,7 +220,7 @@ const TRIG = new Set<Fn>(['sin', 'cos', 'tan', 'sec', 'csc', 'cot'])
 const INVERSE_TRIG = new Set<Fn>(['arcsin', 'arccos', 'arctan'])
 
 /** The same, with its angles in degrees. \sin 30 says radians, but often means degrees. */
-function inDegrees(node: Node): Node {
+export function inDegrees(node: Node): Node {
   const turn: Node = { t: 'div', a: { t: 'const', name: 'pi' }, b: { t: 'num', n: 180n, d: 1n } }
   const out = { ...node }
   if ('a' in out) out.a = inDegrees(out.a)
@@ -206,7 +229,7 @@ function inDegrees(node: Node): Node {
   if (out.t === 'fn' && INVERSE_TRIG.has(out.name)) return { t: 'div', a: out, b: turn }
   return out
 }
-function hasAngle(node: Node): boolean {
+export function hasAngle(node: Node): boolean {
   return (node.t === 'fn' && (TRIG.has(node.name) || INVERSE_TRIG.has(node.name))) || ('a' in node && hasAngle(node.a)) || ('b' in node && hasAngle(node.b))
 }
 const DEGREES = 'Its angles could be in degrees or radians.'
@@ -272,7 +295,7 @@ const larger = (a: Rational, b: Rational) => (before(a, b) ? b : a)
 const smaller = (a: Rational, b: Rational) => (before(a, b) ? a : b)
 
 /** A range around the value that holds exactly one root. */
-function locate(roots: Poly, value: Node): { low: Rational; high: Rational; rounded: boolean } | 'wrong' | 'unsure' {
+export function locate(roots: Poly, value: Node): { low: Rational; high: Rational; rounded: boolean } | 'wrong' | 'unsure' {
   const rational = exact(value)
   if (rational) {
     if (signAt(roots, rational.n, rational.d) === 0) return { low: rational, high: rational, rounded: false }
@@ -294,6 +317,8 @@ function locate(roots: Poly, value: Node): { low: Rational; high: Rational; roun
   const wide = near((at.e + 1n) * 400n)
   return countRootsBetween(roots, wide.low, wide.high) === 0 ? 'wrong' : 'unsure'
 }
+
+export const MAY_BE_OTHERS = 'The solutions fit, but there could be others.'
 
 /** Any other equation in one letter: the values can be tried, but others can't be ruled out. */
 function checkSubstitution(problem: Extract<Problem, { kind: 'equation' }>, name: string, answer: Answer, values: Node[]): Check {
@@ -317,7 +342,7 @@ function checkSubstitution(problem: Extract<Problem, { kind: 'equation' }>, name
   const alone = (a: Node, b: Node) => !variables(b).size && isOneToOne(a)
   return alone(problem.left, problem.right) || alone(problem.right, problem.left)
     ? checked('substitution', 'It fits, and there can’t be any other real solutions.')
-    : unchecked('The solutions fit, but there could be others.', 'substitution')
+    : unchecked(MAY_BE_OTHERS, 'substitution')
 }
 
 /** Whether it surely takes each value once at most as its letter changes, as \ln(2x+1) does. */
@@ -427,7 +452,7 @@ function isMonomial(node: Node): boolean {
 }
 
 /** Groups of points to compare at, one for each stretch on which both sides behave in one way. `all` is false if some may be missing. */
-function stretches(sides: Node[], names: string[]): { groups: Map<string, Real>[][]; all: boolean } {
+export function stretches(sides: Node[], names: string[]): { groups: Map<string, Real>[][]; all: boolean } {
   const marks = sides.flatMap(side => turns(side))
   if (names.length === 1) {
     const at = (v: number) => new Map([[names[0], point(v)]])
@@ -458,7 +483,10 @@ function stretches(sides: Node[], names: string[]): { groups: Map<string, Real>[
 
 function checkExpression(problem: Node, answer: Answer, view: View): Check {
   if (answer.kind !== 'expression') return unchecked('The answer isn’t an expression.')
-  const value = view(parseValue(answer.latex))
+  return compareExpressions(problem, view(parseValue(answer.latex)))
+}
+
+function compareExpressions(problem: Node, value: Node): Check {
   if (same(problem, value)) return unchecked('The answer is the same as the problem.')
   const names = [...variables(value, variables(problem))]
   if (!names.length) return checkValue(problem, value)
@@ -544,7 +572,7 @@ function isPlain(node: Node): boolean {
   return a === 1n && node.b.n !== 1n
 }
 
-function same(a: Node, b: Node): boolean {
+export function same(a: Node, b: Node): boolean {
   if (a.t !== b.t) return false
   switch (a.t) {
     case 'num': return b.t === 'num' && a.n === b.n && a.d === b.d

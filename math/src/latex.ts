@@ -449,7 +449,7 @@ class Parser {
 
 const TRIG = new Set<Fn>(['sin', 'cos', 'tan', 'sec', 'csc', 'cot'])
 /** Without the full stop or space a line may end in. */
-const ending = (source: string) => source.replace(/(\\q?quad|\\[ ,;]|\s)+$/, '').replace(/([^.])\.$/, '$1')
+export const ending = (source: string) => source.replace(/(\\q?quad|\\[ ,;]|\s)+$/, '').replace(/([^.])\.$/, '$1')
 const isCall = (t: Token) => t.k === 'cmd' && (FUNCTIONS.has(t.s) || t.s === 'log')
 
 export function parseValue(source: string): Node {
