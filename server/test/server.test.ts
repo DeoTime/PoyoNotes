@@ -336,6 +336,25 @@ test('a purge leaves nothing behind but what others share', async t => {
   assert.ok(!/diaryentry|Diary/.test(kept), 'not in the database, its index or its log')
 })
 
+test('a purge also takes the library’s old revisions, which can name what was in the notebook', async t => {
+  const { paired, data, stop } = await serve(t)
+  const ipad = await paired(), locked = randomUUID(), other = randomUUID(), clip = fill(4000, 3), kept = fill(4000, 9)
+  await ipad.upload([clip, kept])
+  const mistake = (notebookID: string, answer: string, picture: typeof clip) => ({ id: randomUUID(), notebookID, answer, image: image(picture) })
+  const stays = mistake(other, 'staysanswer', kept)
+  is(await ipad.put(`/v1/notebooks/${locked}/view`, view([{ id: randomUUID() }])), 200)
+  const first = is(await ipad.put('/v1/library', { mistakes: [mistake(locked, 'secretanswerone', clip), stays] }), 200)
+  const second = is(await ipad.put('/v1/library', { mistakes: [mistake(locked, 'secretanswertwo', clip), stays] }, first.rev), 200)
+  is(await ipad.ask('DELETE', `/v1/notebooks/${locked}?purge=1`), 200)
+  is(await ipad.put('/v1/library', { mistakes: [stays] }, second.rev), 200)
+  is(await ipad.ask('GET', `/v1/blobs/${clip.sha256}`), 404)
+  is(await ipad.ask('GET', `/v1/blobs/${kept.sha256}`), 200)
+  await stop()
+  const left = readdirSync(data).filter(name => name.startsWith('notes.')).map(name => readFileSync(join(data, name), 'latin1')).join('')
+  assert.ok(!/secretanswer/.test(left))
+  assert.ok(/staysanswer/.test(left))
+})
+
 test('files wait a day for the list that names them, and used ones stay', async t => {
   const { paired, store } = await serve(t)
   const ipad = await paired(), loose = fill(100, 3), used = fill(100, 5)

@@ -331,6 +331,7 @@ export class Store {
   commit(kind: DocKind, id: string, checked: Checked, expected: Expected, device: Device): number {
     const json = JSON.stringify(checked.doc)
     this.makeRoom(Buffer.byteLength(json))
+    const erases = kind === 'library' && this.one("SELECT 1 FROM meta WHERE key = 'purged'") !== undefined
     const rev = this.write(() => {
       const last = this.latest(kind, id)
       const current = last && last.ended === null ? last : undefined
@@ -348,6 +349,7 @@ export class Store {
       this.checkBlobs(checked.blobs)
       return this.store(kind, id, json, checked, device.id)
     })
+    if (erases) this.sweepErased()
     this.wake()
     return rev
   }
@@ -366,6 +368,8 @@ export class Store {
   private store(kind: DocKind, id: string, json: string, checked: Checked, device: string): number {
     const rev = this.nextRev(), now = this.now()
     this.run('UPDATE docs SET ended = ? WHERE id = ? AND kind = ? AND ended IS NULL', now, id, kind)
+    // The library as it was before a purge can name what was purged, so it isn't kept.
+    if (kind === 'library' && this.run("DELETE FROM meta WHERE key = 'purged'").changes > 0) this.erase(LIBRARY, true)
     this.run('INSERT INTO docs VALUES (?, ?, ?, ?, ?, ?, NULL)', rev, kind, id, json, device, now)
     const refer = this.db.prepare('INSERT INTO refs VALUES (?, ?)')
     for (const hash of checked.blobs.keys()) refer.run(rev, hash)
@@ -395,6 +399,22 @@ export class Store {
     return { rev: last.rev, json: last.json }
   }
 
+  /** Forgets every revision, or only those that ended, and lets go of their files at once instead of in a day. */
+  private erase(id: string, onlyEnded: boolean) {
+    const which = `docs.id = ?${onlyEnded ? ' AND docs.ended IS NOT NULL' : ''}`
+    const docs = this.all<{ rev: number }>(`SELECT rev FROM docs WHERE ${which}`, id)
+    const hashes = this.all<{ sha256: string }>(`SELECT DISTINCT sha256 FROM refs JOIN docs USING (rev) WHERE ${which}`, id)
+    docs.forEach(doc => this.forget(doc.rev))
+    const age = this.db.prepare('UPDATE blobs SET touched = 0 WHERE sha256 = ?')
+    hashes.forEach(({ sha256 }) => age.run(sha256))
+  }
+
+  private sweepErased() {
+    this.collect(1)
+    // The log still holds what was erased.
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  }
+
   /** Deletes a notebook. It can be brought back for 30 days, unless it is purged: then nothing of it stays. */
   remove(id: string, expected: Expected | null, purge: boolean, device: Device): number {
     const rev = this.write(() => {
@@ -410,22 +430,17 @@ export class Store {
       this.run('UPDATE notebooks SET rev = ?, view = 0, backup = 0, deleted = coalesce(deleted, ?) WHERE id = ?', rev, now, id)
       this.index(id, [])
       if (purge) {
-        const docs = this.all<{ rev: number }>('SELECT rev FROM docs WHERE id = ?', id)
-        const hashes = this.all<{ sha256: string }>('SELECT DISTINCT sha256 FROM refs JOIN docs USING (rev) WHERE id = ?', id)
-        docs.forEach(doc => this.forget(doc.rev))
-        const age = this.db.prepare('UPDATE blobs SET touched = 0 WHERE sha256 = ?')
-        hashes.forEach(({ sha256 }) => age.run(sha256))
+        this.erase(id, false)
+        // Its wrong questions and homework are in the library's old revisions, and in the one there is until the next is sent.
+        this.erase(LIBRARY, true)
+        this.run("INSERT OR REPLACE INTO meta VALUES ('purged', '1')")
       } else {
         this.run('UPDATE docs SET ended = ? WHERE id = ? AND ended IS NULL', now, id)
       }
       this.run('UPDATE devices SET sent = ?, seen = ? WHERE id = ?', now, now, device.id)
       return rev
     })
-    if (purge) {
-      this.collect(1)
-      // The log still holds the pages as they were.
-      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
-    }
+    if (purge) this.sweepErased()
     this.wake()
     return rev
   }
