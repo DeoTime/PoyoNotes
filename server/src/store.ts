@@ -437,7 +437,8 @@ export class Store {
 
   /** Takes everything loose along: a page or half a file sent just before a lock is in no list yet. What another iPad was about to name, it sends again. */
   private sweepErased() {
-    this.collect(this.now() + 1)
+    // Whatever its date: the clock may have been set back since.
+    this.collect(Number.MAX_SAFE_INTEGER)
     for (const name of readdirSync(join(this.config.data, 'partial'))) if (!this.uploads.has(name)) rmSync(this.partial(name), { force: true })
     // The log still holds what was erased.
     this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)')

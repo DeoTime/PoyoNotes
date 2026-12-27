@@ -331,8 +331,10 @@ actor ServerSync {
     /// Deletes what was deleted here for good. Many at once look like a mistake, and wait for a word.
     private func sendDeletes(here: Set<UUID>) async throws {
         let gone = state.ids.subtracting(here)
-        let sudden = gone.filter { state[$0]?.isTrashed != true && !options.lettingGo.contains($0) }
-        let held = LibrarySync.isTooManyToDelete(sudden.count, of: state.notebooks.count) ? sudden : []
+        // One that is only noted has nothing there to lose, and isn't worth a question.
+        let sent = state.ids.filter { state[$0]?.rev != nil }
+        let sudden = gone.filter { sent.contains($0) && state[$0]?.isTrashed != true && !options.lettingGo.contains($0) }
+        let held = LibrarySync.isTooManyToDelete(sudden.count, of: sent.count) ? sudden : []
         report.held = Self.sorted(held)
         for id in Self.sorted(gone.subtracting(held)) {
             // One that a sync was swapping as the library was listed is there again.

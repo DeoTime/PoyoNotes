@@ -222,7 +222,7 @@ struct ServerClient: Sendable {
         } catch ServerError.rejected(let status) where [400, 403, 422].contains(status) {
             throw ServerError.badCode
         } catch ServerError.limited(let seconds?) {
-            throw ServerError.tooManyCodes(minutes: max((seconds + 59) / 60, 1))
+            throw ServerError.tooManyCodes(minutes: max((min(seconds, 3600) + 59) / 60, 1))
         } catch ServerError.limited, ServerError.busy {
             throw ServerError.tooBusy
         } catch ServerError.notFound {

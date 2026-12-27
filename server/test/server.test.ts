@@ -396,11 +396,13 @@ test('a purge takes what the library says of a notebook that never came', async 
 })
 
 test('a purge takes pages and half files no list names yet, but not one that is arriving', async t => {
-  const { paired, base, data } = await serve(t)
+  const { paired, base, data, store } = await serve(t)
   const ipad = await paired(), id = randomUUID(), page = fill(4000, 3), kept = fill(4000, 9), half = fill(5 * MB, 11), arriving = fill(3 * MB, 13)
   await ipad.upload([page, kept])
   is(await ipad.put(`/v1/notebooks/${randomUUID()}/view`, view([{ id: randomUUID(), picture: kept }])), 200)
   is(await ipad.piece(half, 0), 200)
+  // The clock was an hour ahead when it came.
+  store.db.exec(`UPDATE blobs SET touched = touched + 3600000 WHERE sha256 = '${page.sha256}'`)
   const { hostname, port } = new URL(base), socket = connect(Number(port), hostname)
   let answer = ''
   socket.on('data', piece => { answer += piece }).on('error', () => {})

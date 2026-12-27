@@ -639,6 +639,25 @@ final class ServerSyncTests: XCTestCase {
         XCTAssertTrue(server.has(ids[0]))
     }
 
+    func testNotebooksThatWereNeverSentGoWithoutAQuestion() async throws {
+        var ids: [UUID] = []
+        for title in ["One", "Two", "Three", "Four"] {
+            let id = try await makeNotebook(title).id
+            try addWrongQuestion(to: id, latex: title)
+            ids.append(id)
+        }
+        // Only the library has gone, which names them all.
+        var report = try await ServerSync(root: root, client: server.client, hold: { _ in nil }).run()
+        XCTAssertEqual(Set(report.waiting), Set(ids))
+        XCTAssertEqual(ServerState.read(root).ids, Set(ids))
+        for id in ids.prefix(3) { try root.removePackage(id) }
+        report = try await pass()
+        XCTAssertEqual(report.held, [], "the server has none of them to delete")
+        XCTAssertEqual(report.deleted, [])
+        XCTAssertEqual(report.sent, [ids[3]])
+        XCTAssertEqual(ServerState.read(root).ids, [ids[3]])
+    }
+
     func testAMissingLibraryDeletesNothing() async throws {
         let notebook = try await makeNotebook("Mechanics")
         try await pass()
@@ -1026,6 +1045,7 @@ final class ServerSyncTests: XCTestCase {
     func testTooManyCodesSayHowLongToWait() async throws {
         let center = try makeCenter(Shared<Data?>(nil))
         for (status, wait, expected) in [(429, 590, .tooManyCodes(minutes: 10)), (429, 5, .tooManyCodes(minutes: 1)), (429, nil, .tooBusy),
+                                         (429, Int.max, .tooManyCodes(minutes: 60)),
                                          // The Worker's own answer when the server is down. No code was tried.
                                          (503, 30, .tooBusy)] as [(Int, Int?, ServerError)] {
             server.refusal = status
