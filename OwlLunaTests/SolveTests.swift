@@ -2,6 +2,14 @@ import PencilKit
 import XCTest
 @testable import OwlLuna
 
+/// What was sent, one after another.
+private final class Seen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [String] = []
+    var bodies: [String] { lock.withLock { all } }
+    func add(_ body: String) { lock.withLock { all.append(body) } }
+}
+
 /// Circled maths, from OpenAI's reply to a checked answer on the page. Nothing here reaches the network.
 @MainActor
 final class SolveTests: XCTestCase {
@@ -55,6 +63,19 @@ final class SolveTests: XCTestCase {
         XCTAssertEqual(found, .badReply, "there is no telling which picture it is about")
         let none = try await short.transcribe([])
         XCTAssertTrue(none.isEmpty)
+    }
+
+    func testEveryReadingSettlesCharactersThatLookAlike() async throws {
+        let seen = Seen(), pictures = [Data([1])]
+        let client = client(Data(), status: 502) { request in seen.add(String(decoding: request.httpBody ?? Data(), as: UTF8.self)) }
+        _ = await failure { _ = try await client.read(pictures) }
+        _ = await failure { _ = try await client.transcribe(pictures) }
+        _ = await failure { _ = try await client.readWork(pictures) }
+        XCTAssertEqual(seen.bodies.count, 3)
+        for body in seen.bodies {
+            XCTAssertTrue(body.contains("write 1 and not i unless the problem plainly uses i"))
+            XCTAssertTrue(body.contains("A character that is clear stays as it is"), "or a mistake would be hidden")
+        }
     }
 
     func testTheKeyIsOnlyInTheHeader() async throws {
