@@ -77,6 +77,8 @@ function readUnit(source: string): Unit | undefined {
   return out && at === text.length ? { ...out, name: text } : undefined
 }
 
+/** Stands after an equals sign that says "about equal". */
+const ABOUT = '≈'
 const MARK = '\\omega_{u'
 
 /** The line with each unit as a letter of its own, and those units. "none" if what looked like units is words or a name. */
@@ -104,8 +106,27 @@ function mark(source: string): { text: string; units: Unit[] } | 'none' | undefi
 }
 
 const ONE_UNIT = String.raw`\\omega_\{u\d+\}(?:\^(?:\d|\{-?\d+\}))?`, GAP = String.raw`(?:\\[,;: ]|~|\s)*`
+const NUMBER = String.raw`(?:\d+(?:\.\d+)?|\\[dt]?frac\{\d+\}\{\d+\})`
 /** 100 m / 5 s: a number and its unit are one thing, so the unit goes under the slash with it. */
 const QUANTITY = new RegExp(String.raw`(?<![\d.^_])(\d+(?:\.\d+)?)${GAP}(${ONE_UNIT})(${GAP}(?:\\cdot${GAP}|·${GAP})?${ONE_UNIT})?`, 'g')
+
+/** 1 h 30 min: a number and its unit, and then more of them. */
+const MIXED = new RegExp(String.raw`(?<![\d.^_])${NUMBER}${GAP}${ONE_UNIT}(?:${GAP}${NUMBER}${GAP}${ONE_UNIT})+`, 'g')
+
+/** The line with the parts of 1 h 30 min added together, where they measure the same thing in different units. */
+function joinMixed(text: string, units: Unit[]): string {
+  const part = new RegExp(`${NUMBER}${GAP}${ONE_UNIT}`, 'g')
+  return text.replace(MIXED, all => {
+    // 60 km/h 1 h 30 min is a speed times one time, so each run of parts is joined on its own.
+    const runs: { unit: Unit; power: string; parts: string[] }[] = []
+    for (const [piece] of all.matchAll(part)) {
+      const [, index, power] = /\\omega_\{u(\d+)\}(.*)$/s.exec(piece)!, unit = units[Number(index)], run = runs[runs.length - 1]
+      if (run && run.power === power && alike(run.unit.size, unit.size) && run.unit.factor !== unit.factor) run.parts.push(piece)
+      else runs.push({ unit, power, parts: [piece] })
+    }
+    return runs.map(({ parts }) => (parts.length > 1 ? `(${parts.join('+')})` : parts[0])).join('')
+  })
+}
 
 function group(text: string): string {
   return text.replace(QUANTITY, (all, _number, _unit, more: string | undefined, at: number) => {
@@ -192,7 +213,7 @@ function inBase(node: Node, units: Unit[]): number | undefined {
       case 'pow': return work(n.a) ** work(n.b)
       default: {
         const value = attempt(n, new Map())
-        return typeof value === 'string' ? NaN : Number(value.v >> 196n) / 2 ** 60
+        return typeof value === 'string' ? NaN : Number(value.v) / 2 ** 256
       }
     }
   }
@@ -204,21 +225,54 @@ function unitsIn(node: Node, units: Unit[]): string {
   return [...variables(node)].map(name => units[unitIndex(name)]?.name ?? '').sort().join(' ')
 }
 
+/** What the last digit of a side written as one number and a unit, or the last such part of 5 ft 6 in, is worth in the base units. */
+function lastDigit(side: Node, units: Unit[], zeros: boolean): number | undefined {
+  if (side.t === 'neg') return lastDigit(side.a, units, zeros)
+  if (side.t === 'add') return lastDigit(side.b, units, zeros)
+  // 1.6 × 10³ m has nothing but powers and units after its number.
+  const isScale = (node: Node): boolean => node.t === 'var' || (node.t === 'pow' && (isScale(node.a) || (node.a.t === 'num' && node.a.n === 10n && node.a.d === 1n)))
+    || ((node.t === 'mul' || node.t === 'div') && isScale(node.a) && isScale(node.b))
+  let first = side
+  while ((first.t === 'mul' || first.t === 'div') && isScale(first.b)) first = first.a
+  if (first === side || first.t !== 'num' || first.n === 0n) return undefined
+  const value = inBase(side, units), digit = first.decimals ? 10 ** -first.decimals : zeros ? 10 ** /0*$/.exec(String(first.n))![0].length : 1
+  return value === undefined ? undefined : Math.abs(value) * digit * Number(first.d) / Number(first.n)
+}
+
+/** Whether `y` may be `x` rounded to the digits it was written with, though it is further off than a careful answer would be. */
+function isRough(x: number, y: number, side: Node, units: Unit[], about: boolean): boolean {
+  const gap = Math.abs(x - y), size = Math.abs(x), last = lastDigit(side, units, false) ?? 0, zeros = lastDigit(side, units, true) ?? 0
+  if (gap <= 0.500001 * last) return true
+  // 62.1 mi may be given as 60 mi, and 32.2 km as 30 km. But 2 h is 120 min exactly, not 100.
+  const amount = size / last, isWhole = Math.abs(amount - Math.round(amount)) < 1e-9 * amount
+  if (last && !isWhole && gap <= 0.500001 * Math.min(zeros, last * 10 ** Math.floor(Math.log10(amount)))) return true
+  return (gap <= 0.500001 * zeros && gap <= (about ? 0.34 : 0.05) * size) || (about && gap <= 0.1 * size)
+}
+
 /** Whether the units in a line agree. "none" if it has none. */
 export function checkUnits(latex: string): UnitCheck {
+  const joined = check(latex, true)
+  if (joined.status !== 'wrong') return joined
+  // 2 m 50 cm may also be a product, so it is wrong only if it is wrong as that too.
+  const apart = check(latex, false)
+  return apart.status === 'wrong' ? joined : apart.status === 'ok' ? { status: 'unread', reason: 'It has two units side by side.' } : apart
+}
+
+function check(latex: string, joins: boolean): UnitCheck {
   const none: UnitCheck = { status: 'none', reason: '' }
   const unread = (reason: string): UnitCheck => ({ status: 'unread', reason })
   if (!/\\(mathrm|text|textrm|operatorname)\s*\{/.test(latex)) return none
   try {
     if (latex.length > 2000) return unread('It is too long.')
-    const marked = mark(ending(latex).replace(/\\(?:approx|simeq|doteq)(?![A-Za-z])|≈/g, '='))
+    const marked = mark(ending(latex).replaceAll('~', ' ').replace(/\\(?:approx|simeq|doteq)(?![A-Za-z])|[≈≃]/g, `=${ABOUT}`))
     if (marked === 'none') return none
     if (!marked) return unread('It has units this can’t read.')
-    const { units } = marked, sides = group(marked.text).split('=').map(side => side.trim())
+    const { units } = marked, sides = group(joins ? joinMixed(marked.text, units) : marked.text).split('=').map(side => side.trim())
     if (sides.length > 8) return unread('It is too long.')
     if (sides.length > 1 && !sides[0]) sides.shift()
     if (sides.length > 1 && !sides[sides.length - 1]) sides.pop()
-    const nodes = sides.map(parseValue), judge = new Judge(units), kinds = nodes.map(node => judge.kind(node))
+    const about = sides.map(side => side.startsWith(ABOUT))
+    const nodes = sides.map(side => parseValue(side.replace(ABOUT, ''))), judge = new Judge(units), kinds = nodes.map(node => judge.kind(node))
     let open = false
     for (let i = 0; i < kinds.length; i++) {
       // A letter alone takes whatever units it is given.
@@ -228,14 +282,17 @@ export function checkUnits(latex: string): UnitCheck {
       }
     }
     if (judge.wrong) return { status: 'wrong', reason: judge.wrong }
+    let rough = false
     for (let i = 1; i < nodes.length; i++) {
       const a = nodes[i - 1], b = nodes[i], x = inBase(a, units), y = inBase(b, units)
       if (hasAngle(a) || hasAngle(b) || x === undefined || y === undefined || !kinds[i - 1].carries || !kinds[i].carries || unitsIn(a, units) === unitsIn(b, units)) continue
       // Room for rounding: 1 mi is 1.6 km.
       if (Math.abs(x - y) > (hasDecimal(a) || hasDecimal(b) ? 0.05 : 0.02) * Math.max(Math.abs(x), Math.abs(y))) {
-        return { status: 'wrong', reason: 'The units are of one kind, but they aren’t converted right.' }
+        if (!isRough(x, y, b, units, about[i])) return { status: 'wrong', reason: 'The units are of one kind, but they aren’t converted right.' }
+        rough = true
       }
     }
+    if (rough) return unread('It is only roughly equal.')
     if (judge.bare) return unread('Units are left out on one side.')
     return open ? unread('It has letters whose units aren’t known.') : { status: 'ok', reason: 'The units agree.' }
   } catch (error) {

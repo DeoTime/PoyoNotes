@@ -51,24 +51,36 @@ struct SolveAnswer: Codable, Equatable, Sendable {
 
     /// Whether a hint already says what the answer is.
     func isGiven(by hint: SolveStep) -> Bool {
-        func bare(_ text: String) -> String { Self.clean(text).filter { !$0.isWhitespace } }
-        let said = [Self.clean(hint.text).replacingOccurrences(of: "\\s*=\\s*", with: "=", options: .regularExpression), bare(hint.latex)]
+        /// With one way of writing a minus sign and a simple fraction.
+        func plain(_ text: String) -> String {
+            Self.clean(text).replacingOccurrences(of: "[−–]", with: "-", options: .regularExpression)
+                .replacingOccurrences(of: #"\\[dt]?frac\s*(?:\{\s*(-?[\w.]+)\s*\}\s*\{\s*(-?[\w.]+)\s*\}|(\d)(\d))"#, with: "$1$3/$2$4", options: .regularExpression)
+        }
+        func bare(_ text: String) -> String { plain(text).filter { !$0.isWhitespace } }
+        /// x=2 isn't given by x=20, x=2y or x=2.5.
+        func says(_ value: String, in text: String) -> Bool {
+            let spaced = value.map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: "\\s*")
+            return text.range(of: spaced + #"(?![\p{L}\p{N}+\-*/^_(]|\.\p{N})"#, options: .regularExpression) != nil
+        }
+        let text = plain(hint.text), formula = bare(hint.latex)
+        // "x is 2" and "you get 2" say as much as an equals sign.
+        let worded = text.replacingOccurrences(of: #"\s*(?:=|\b(?:is equal to|is|equals|gets?|gives?)\b:?)\s*"#, with: "=", options: [.regularExpression, .caseInsensitive])
+        func mentions(_ phrases: String...) -> Bool {
+            phrases.contains { (text + " " + hint.latex).range(of: $0, options: .caseInsensitive) != nil }
+        }
         switch kind {
         case .solutions:
             return solutions.contains { solution in
                 let value = bare(solution.variable) + "=" + bare(solution.latex)
-                // x=2 isn't given by x=20 or x=2y.
-                return said.contains { text in
-                    text.ranges(of: value).contains { found in
-                        guard let next = text[found.upperBound...].first else { return true }
-                        if next == "." { return !(text[found.upperBound...].dropFirst().first?.isNumber ?? false) }
-                        return !next.isNumber && !next.isLetter && !"+-*/^_(".contains(next)
-                    }
-                }
+                return says(value, in: worded) || says(value, in: formula)
             }
-        case .expression: return said.contains { $0.components(separatedBy: "=").contains(bare(latex)) }
-        case .other: return said.contains { $0.contains(bare(latex)) }
-        case .none, .allReals: return false
+        case .expression:
+            let value = bare(latex)
+            return says("=" + value, in: worded) || formula.components(separatedBy: "=").contains(value)
+                || text.components(separatedBy: "=").contains { $0.trimmingCharacters(in: .whitespaces) == value }
+        case .other: return [text, formula].contains { $0.contains(bare(latex)) }
+        case .none: return mentions("no solution", "no real solution", "no real root")
+        case .allReals: return mentions("all real numbers", "every real number", "always true")
         }
     }
 
@@ -192,6 +204,9 @@ struct SolvedProblem: Equatable, Sendable {
     var hints: [SolveStep] = []
     /// Nil when there are no units in it.
     var units: UnitCheck?
+
+    /// Whether this device showed the answer to be wrong, by its value or by its units.
+    var isDisproved: Bool { check.status == .mismatch || units?.status == .wrong }
 
     /// The line under the answer on the page.
     var label: String { units?.status == .wrong ? String(localized: "✗ Units don't match") : check.label }

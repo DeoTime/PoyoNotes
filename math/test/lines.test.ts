@@ -115,6 +115,88 @@ table('what can’t be read', [
   ['su', '2x+3=7', '2x=10 ## suppose instead'],
 ])
 
+table('a letter that is worked out more than once', [
+  ['suu', 'A=5\\times4=20', 'A=\\frac12(3)(4)=6', 'A=20+6=26'],
+  ['suf', 'A=5\\times4=20', 'A=\\frac12(3)(4)=6', 'A=6'],
+  ['su', 'm=\\frac{5-1}{3-1}=2', 'm=\\frac{3-4}{3-1}=-\\frac12'],
+  ['sfffu', '0=x^2-4x+3', '0=(x-1)(x-3)', 'x=1', 'x=3', 'x=\\frac{1+3}{2}=2'],
+  ['suuu', 'x=0', 'y=2', 'x=1', 'y=5'],
+  ['sfuuuu', '2x+1=7', 'x=3', 'x=0', 'y=2', 'x=1', 'y=5'],
+  ['suu', 'x=3', 'x=5', 'x=-1'],
+  // Still slips.
+  ['sfw', '2x+1=7', 'x=3', 'x=5'],
+  ['sffw', '2x+1=7', '2x=6', 'x=6/2', 'x=4'],
+  ['sw', '2x+1=7', 'x=8/2'],
+  ['sw', 'x=\\frac{10}{2}', 'x=6'],
+  ['sw', 'x=\\frac{10}{2}', '=\\frac{12}{2}'],
+  ['sfw', 'x^2-5x+6=0', 'x=\\frac{5\\pm 1}{2}', 'x=\\frac{5\\pm 3}{2}'],
+])
+
+table('several problems on a page', [
+  ['sffuff', '2x+1=7', '2x=6', 'x=3', '3x=12', 'x=\\frac{12}{3}', 'x=4'],
+  // A new equation isn't blamed for what was wrong, dropped or rounded before it.
+  ['swfuf', '2x+3=7', '2x=10', 'x=5', '3x=12', 'x=4'],
+  ['sffuf', 'x^2-5x+6=0', 'x=2', 'x=3', '3x=12', 'x=4'],
+  ['sfuff', 'x=5.8\\times 8.9', 'x=51.62', 'x^2-x=0', 'x(x-1)=0', 'x=0, x=1'],
+  ['sfffuuf', '0=x^2-4x+3', '0=(x-1)(x-3)', 'x=1', 'x=3', 'x=\\frac{1+3}{2}=2', '5x=20', 'x=4'],
+  // What an earlier problem came to proves nothing about this one.
+  ['sfuu', '2x=4', 'x=2', 'x^2-5x+6=0', 'x=2'],
+  ['sfffu', 'x^2-5x+6=0', 'x=2', 'x=3', '2x=4', 'x=3'],
+  ['sfufw', '2x+1=7', 'x=3', '3x=12', 'x=4', 'x=7'],
+  // Nor is an angle held to what its letter was in an earlier problem.
+  ['sfuuu', '2x+1=7', 'x=3', '\\cos x=\\frac{7^2+12^2-8^2}{2(7)(12)}', 'x=\\cos^{-1}(\\frac{43}{56})', 'x=40'],
+  ['sfuuu', 'x^2+3=0', 'x^2=-3', '\\cos x=\\frac{9^2+6^2-12^2}{2(9)(6)}', 'x=\\cos^{-1}(-\\frac{1}{4})', 'x=104'],
+])
+
+table('what is never said to follow', [
+  ['suff', 'x^2+11x+24=0', '(x+3)(x+3)=0', 'x=-3', 'x=-8'],
+  ['su', 'x=-3', 'x=\\frac{0-3}{7-7}=-3'],
+  ['su', '3x=10', 'x=3.4=\\frac{10}{3}'],
+  ['u', '\\frac{1}{0}=\\frac{1}{0}'],
+])
+
+/** Each row is words that the reason for the last line has, and the lines. */
+function reasons(name: string, status: string, rows: [string, ...string[]][]) {
+  test(name, () => {
+    for (const [wanted, ...work] of rows) {
+      const got = checkLines(lines(...work)).at(-1)!
+      assert.equal(got.status, status, `${work.join('  |  ')}: ${got.reason}`)
+      assert.match(got.reason, new RegExp(wanted), work.join('  |  '))
+    }
+  })
+}
+
+reasons('a wrong answer isn’t a rounded one', 'wrong', [
+  ['equal', '0.5\\times4=12'], ['equal', '3.5\\times2=9'], ['equal', '0.2(50)=100'], ['equal', '0.15\\times200=300'], ['equal', '0.5\\times1=1'], ['equal', '7\\times9=63.63'],
+  ['equal', '3.5\\times2=10'], ['equal', '0.34\\times1000=400'], ['equal', '23\\times17=5\\times10^2'], ['equal', '1.6\\times10^{-19}\\times3=6\\times10^{-19}'],
+  ['solutions', 'x=3.5\\times2', 'x=9'], ['solutions', 'A=1000(1.05)^{10}', 'A=5'], ['solutions', '15=0.2x', 'x=15/0.2', 'x=3'], ['solutions', 'x=\\sin^{-1}(0.5)', 'x=60'],
+  ['solutions', 'x=3.2\\times4', 'x=13.8'],
+])
+
+reasons('rounded right', 'unchecked', [
+  ...['1.3\\times1.5=2', '3.5\\times2.5=9', '1.2\\times1.3=1.6', '1.2\\times1.3=1.5', '45\\pi=141.37', '\\frac{2}{3}=0.66', '\\pi\\approx 3.14'].map((line): [string, string] => ['right once rounded', line]),
+  ['right once rounded', 'V=45\\pi', 'V=141.37'], ['right once rounded', 'V=45\\pi', 'V=141'], ['right once rounded', 'V=45\\pi', 'V=141', 'V=141.4'],
+  // To one digit.
+  ['right once rounded', '3.2\\times10^8\\times1.67=5\\times10^8'], ['right once rounded', '1.6\\times10^{-19}\\times3=5\\times10^{-19}'], ['right once rounded', 'x=23\\times17', '=4\\times10^2'],
+  ['right once rounded', '0.35x=12', 'x=34'], ['right once rounded', '3.9x=-2.6', 'x=-0.67'], ['one of the solutions, once rounded', 'x^2=50', 'x=7.07'],
+])
+
+reasons('only close', 'unchecked', [
+  ['close to the line above', 'V=45\\pi', 'V=141.73'], ['close to the line above', 'x=\\frac{12}{5}', 'x=2.5'], ['close to the line above', '2.5x=10', 'x=3.9'], ['close to the line above', 'V=45\\pi', 'V=141.73', 'V=141.7'],
+  ['close to the line above', 'A=1000(1.05)^{10}', 'A=1600'], ['close to the line above', '\\sqrt{2}', '=1.42'], ['sides are close', '45\\pi=141.73'], ['sides are close', '2.4\\times1=2'],
+  ['sides are close', '0.34\\times1000=300'], ['close to the line above', 'x=7.16\\times51.6', 'x=400'],
+])
+
+table('angles', [
+  ['su', 'x=\\sin^{-1}(0.6)', 'x=37'],
+  ['su', 'x=\\tan^{-1}(\\frac{3}{4})', 'x=37'],
+  ['suu', 'x=\\sin^{-1}(\\frac{1}{2})', 'x=30', 'x=150'],
+  ['su', '\\tan x=\\frac{3}{4}', 'x=37'],
+  // An equation whose solution isn't a whole number may be answered with one.
+  ['su', '2^x=20', 'x=4'],
+  ['sw', '2^x=20', 'x=5'],
+])
+
 test('it says which line, and what is missing', () => {
   const [, , third] = checkLines(lines('2x+3=7', '2x=10', '2x=4'))
   assert.deepEqual([third.status, third.from], ['follows', 0])

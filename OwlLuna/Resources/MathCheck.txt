@@ -1306,33 +1306,55 @@ function casesOf(text        )           {
 const number = (n        , d = 1n)       => (n < 0n ? { t: 'neg', a: number(-n, d) } : { t: 'num', n, d })
 const minusOne = (node      )       => ({ t: 'neg', a: node })
 const less = (a      , b      )       => ({ t: 'sub', a, b })
-const toNumber = (a      ) => Number(a.v >> 196n) / 2 ** 60
+const toNumber = (a      ) => Number(a.v) / 2 ** 256
 const later = (a          , b          ) => a.n * b.d > b.n * a.d
 /** What a decimal's last digit is worth, for a value written as one decimal number. */
 function lastDigit(node      )                     {
   const half = rounding(node)
   return half && 2 * Number(half.n) / Number(half.d)
 }
-/** Whether `to` may be the value rounded, or cut off, rather than wrong. */
-function isRounded(value        , isRational         , hasDecimals         , to      )          {
-  const at = attempt(to, new Map())
-  if (typeof at === 'string') return true
-  const gap = Math.abs(value - toNumber(at)), digit = lastDigit(to)
-  if (digit && gap <= digit * 1.000001) return true
-  if (!isRational && gap <= 0.5 && exact(to)?.d === 1n) return true
-  return (!isRational || hasDecimals || (hasDecimal(to) && !digit)) && gap <= 0.01 * Math.abs(value)
+/** The power of ten in 3 × 10⁸, which says that it has one digit. */
+function scaleOf(node      )                     {
+  if (node.t === 'neg') return scaleOf(node.a)
+  if (node.t !== 'mul' || node.a.t !== 'num' || node.a.d !== 1n || node.b.t !== 'pow' || node.b.a.t !== 'num' || node.b.a.n !== 10n || node.b.a.d !== 1n) return undefined
+  const power = exact(node.b.b)
+  return power?.d === 1n ? 10 ** Number(power.n) : undefined
 }
-/** Whether `to` can stand for `from`. */
-function equality(from      , to      )         {
+/** The one that says most against a line comes last. */
+const DOUBTS           = ['yes', 'rounded', 'close', 'unsure', 'no']
+const worse = (a        , b        ) => (DOUBTS.indexOf(b) > DOUBTS.indexOf(a) ? b : a)
+/** Whether it is one number as it is written, with nothing left to work out. */
+const isBare = (node      )          => node.t === 'num' || (node.t === 'neg' && node.a.t === 'num')
+/** Whether `to` may be the value rounded, or cut off, rather than wrong. It is "rounded" only if that gives every digit it has, and otherwise "close". */
+function nearness(value        , given                                                                , to      )         {
+  const at = attempt(to, new Map())
+  if (typeof at === 'string') return 'unsure'
+  const written = toNumber(at), gap = Math.abs(value - written), size = Math.abs(value), digit = lastDigit(to)
+  const isWhole = !digit && exact(to)?.d === 1n
+  const wholes = isWhole && (!given.isRational || (given.wholes && gap <= 0.6 * size))
+  const scale = digit ? undefined : scaleOf(to)
+  const zeros = scale ?? (isWhole && isBare(to) && (!given.isRational || given.wholes) ? 10 ** /0*$/.exec(String(Math.abs(written))) [0].length : 0)
+  const isShort = gap <= 0.500001 * Math.min(zeros, 10 ** Math.floor(Math.log10(size)))
+  if (scale && isShort) return 'rounded'
+  if (!(digit && gap <= digit * 1.000001) && !(wholes && gap <= 0.5) && !isShort
+    && !((!given.isRational || given.hasDecimals || (hasDecimal(to) && !digit)) && gap <= 0.01 * size)) return 'no'
+  const last = digit ?? (isWhole ? 1 : 0), isCut = written * value >= 0 && Math.abs(written) <= size && gap < last * 0.999999
+  return (gap <= last * 0.500001 || isCut) && (digit || gap <= 0.05 * size) ? 'rounded' : 'close'
+}
+/** Whether `to` can stand for `from`. A value with decimals in it may be given as a whole number, unless `wholes` is false. */
+function equality(from      , to      , wholes = true)         {
   if (same(from, to)) return 'yes'
   const result = compareSides(from, to)
   if (result.status === 'checked') return 'yes'
   if (result.status === 'unchecked') return result.method === 'value' ? 'rounded' : 'unsure'
   const names = [...variables(to, variables(from))], decimals = hasDecimal(from) || hasDecimal(to)
   if (!names.length) {
-    const value = attempt(from, new Map())
-    if (typeof value === 'string') return 'unsure'
-    return isRounded(toNumber(value), !!exact(from), hasDecimal(from), to) ? 'rounded' : 'no'
+    const near = (from      , to      )         => {
+      const value = attempt(from, new Map()), hasDecimals = hasDecimal(from)
+      return typeof value === 'string' ? 'unsure' : nearness(toNumber(value), { isRational: !!exact(from), hasDecimals, wholes: wholes && hasDecimals }, to)
+    }
+    const answer = near(from, to)
+    return answer === 'no' && (hasAngle(from) || hasAngle(to)) && near(inDegrees(from), inDegrees(to)) !== 'no' ? 'unsure' : answer
   }
   if (names.length === 1 && !decimals && isRational(from) && isRational(to)) return 'no'
   let close = decimals
@@ -1342,7 +1364,23 @@ function equality(from      , to      )         {
     if (compare(x, y) === 'same') return 'unsure'
     if (Math.abs(toNumber(x) - toNumber(y)) > 0.02 * Math.abs(toNumber(x))) close = false
   }
-  return close ? 'rounded' : 'no'
+  return close ? 'close' : 'no'
+}
+/** The same, where the first of the two may be the rounded one: 0.33 and then 1/3. */
+function eitherWay(from      , to      )         {
+  const there = equality(from, to)
+  if (there !== 'no' || !(hasDecimal(from) || isBare(from))) return there
+  const back = equality(to, from, !isBare(to))
+  return back === 'unsure' ? 'no' : back !== 'no' && !hasDecimal(from) ? 'close' : back === 'yes' ? 'rounded' : back
+}
+/** Whether it is another angle with the same sine, cosine or tangent, as 150° is after sin⁻¹(1/2). */
+function isOtherAngle(from      , to      )          {
+  if (from.t !== 'fn' || !from.name.startsWith('arc')) return false
+  const value = attempt(from, new Map()), other = attempt(to, new Map())
+  if (typeof value === 'string' || typeof other === 'string') return false
+  const angle = toNumber(value), at = toNumber(other)
+  return [[angle, Math.PI, 0.01], [angle * 180 / Math.PI, 180, 0.5]].some(([angle, half, room]) =>
+    [angle, -angle].some(a => [-2, -1, 0, 1, 2].some(k => Math.abs(at - a - k * half) <= room)))
 }
 function isRational(node      )          {
   try { return !!fraction(node) } catch { return false }
@@ -1474,7 +1512,7 @@ function together(parts         )        {
 }
 function solutionsOf(cases            , letter        )            {
   const solved = cases.every(c => c.left.t === 'var' && !variables(c.right).size)
-  const out            = { letter, cases, solved }
+  const out            = { letter, cases, solved, hasDecimals: cases.some(c => hasDecimal(c.left) || hasDecimal(c.right)) }
   const known = (parts                       )                   => parts.every(part => part)
   const attemptAll = (cases            , letter        ) => cases.map(c => {
     try { return solve(c, letter) } catch (error) {
@@ -1485,7 +1523,7 @@ function solutionsOf(cases            , letter        )            {
   if (solved) {
     const list = cases.map(c => c.right)
     if (list.some(value => typeof attempt(value, new Map()) === 'string')) return out
-    if (list.some(hasDecimal)) return { ...out, list }
+    if (list.some(value => hasDecimal(value) || scaleOf(value) !== undefined)) return { ...out, list }
     out.list = list
   }
   const parts = attemptAll(cases, letter)
@@ -1496,9 +1534,10 @@ function solutionsOf(cases            , letter        )            {
   return known(inner) ? { ...out, core, ...together(inner) } : out
 }
 /** Which solutions of the first the second lacks, and which it has of its own. */
+/** `close` is set as well where rounding alone doesn't explain what was written. */
 const EQUAL           = { lost: 'none', gained: 'none' }
 const UNKNOWN           = { lost: '?', gained: '?' }
-const flip = (r          )           => ({ lost: r.gained, gained: r.lost, rounded: r.rounded })
+const flip = (r          )           => ({ ...r, lost: r.gained, gained: r.lost })
 const isKnown = (s       ) => !!(s.poly || s.list || s.all)
 const isEqual = (r          ) => r.lost === 'none' && r.gained === 'none' && !r.rounded
 function relate(a           , b           )           {
@@ -1506,7 +1545,7 @@ function relate(a           , b           )           {
     if (a.cases.length === b.cases.length && a.cases.every((c, i) => same(c.left, b.cases[i].left) && same(c.right, b.cases[i].right))) return EQUAL
     if (a.core && b.core && same(a.core, b.core)) {
       const r = compareRoots(a, b), known = (s      )       => (s === 'none' ? 'none' : '?')
-      return { lost: known(r.lost), gained: known(r.gained), rounded: r.rounded }
+      return { ...r, lost: known(r.lost), gained: known(r.gained) }
     }
     if (!a.core && !b.core && isKnown(a) && isKnown(b)) return compareRoots(a, b)
     if (!b.core && isKnown(b)) return byTrying(a, b)
@@ -1527,8 +1566,8 @@ function compareRoots(a       , b       )           {
     return { lost: 'some', gained: !inHole ? 'none' : b.poly ? 'some' : '?' }
   }
   if (b.all) return flip(compareRoots(b, a))
-  if (a.poly && b.list && !a.list) return comparePolyAndList(a.poly, b.list)
-  if (a.list && b.poly && !b.list) return flip(comparePolyAndList(b.poly, a.list))
+  if (a.poly && b.list && !a.list) return comparePolyAndList(a.poly, b.list, !!a.hasDecimals)
+  if (a.list && b.poly && !b.list) return flip(comparePolyAndList(b.poly, a.list, !!b.hasDecimals))
   if (a.poly && b.poly) return comparePolys(a.poly, b.poly)
   if (a.list && b.list) return compareLists(a.list, b.list)
   return UNKNOWN
@@ -1539,20 +1578,22 @@ function comparePolys(p      , q      )           {
   if (!lost && !gained && degree(p) > degree(shared) && degree(q) > degree(shared)) return UNKNOWN
   return { lost: lost ? 'some' : 'none', gained: gained ? 'some' : 'none' }
 }
-function comparePolyAndList(p      , list        )           {
+function comparePolyAndList(p      , list        , wholes         )           {
   const found                                      = []
-  let wrong = false, unsure = false, rounded = false
+  let wrong = false, unsure = false, rounded = false, close = false
   for (const value of list) {
     let at = locate(p, value)
     if (at === 'wrong' && hasAngle(value) && locate(p, inDegrees(value)) !== 'wrong') at = 'unsure'
     if (at === 'wrong') {
       const lead = p[p.length - 1], size = lead < 0n ? -lead : lead
-      const near = isolate(p).some(({ low, high }) => {
-        const middle = (low + high) / 2, n = BigInt(Math.round(middle * Number(size)))
-        return isRounded(middle, signAt(p, n, size) === 0, false, value)
-      })
-      if (near) unsure = rounded = true
-      else wrong = true
+      const near = isolate(p).map(({ low, high }) => {
+        const middle = (low + high) / 2, n = BigInt(Math.round(middle * Number(size))), isRational = signAt(p, n, size) === 0
+        return nearness(isRational ? Number(n) / Number(size) : middle, { isRational, hasDecimals: false, wholes }, value)
+      }).reduce((a, b) => (worse(a, b) === a ? b : a), 'no')
+      if (near === 'no') wrong = true
+      else unsure = true
+      if (near === 'rounded' || near === 'close') rounded = true
+      close ||= near === 'close'
     } else if (at === 'unsure') unsure = true
     else {
       const { low, high } = at
@@ -1567,27 +1608,42 @@ function comparePolyAndList(p      , list        )           {
   return {
     lost: found.length === countRealRoots(p) ? 'none' : unsure ? '?' : 'some',
     gained: wrong ? 'some' : unsure && !rounded ? '?' : 'none',
-    rounded,
+    rounded, close,
   }
 }
 function compareLists(a        , b        )           {
-  const table = a.map(x => b.map(y => {
-    const there = equality(x, y)
-    return there === 'no' && equality(y, x) !== 'no' ? 'rounded' : there
+  const table = a.map(x => b.map((y)         => {
+    const there = eitherWay(x, y)
+    return there === 'no' && isOtherAngle(x, y) ? 'unsure' : there
   }))
+  const both = [table, b.map((_, j) => table.map(row => row[j]))]
   const missing = (rows            )       => (rows.some(row => row.every(x => x === 'no')) ? 'some'
-    : rows.every(row => row.includes('yes') || row.includes('rounded')) ? 'none' : '?')
-  return {
-    lost: missing(table), gained: missing(b.map((_, j) => table.map(row => row[j]))),
-    rounded: table.some(row => !row.includes('yes') && row.includes('rounded')) || b.some((_, j) => !table.some(row => row[j] === 'yes') && table.some(row => row[j] === 'rounded')),
+    : rows.every(row => row.some(x => x === 'yes' || x === 'rounded' || x === 'close')) ? 'none' : '?')
+  const has = (x        , but          ) => both.flat().some(row => row.includes(x) && !row.some(y => but.includes(y)))
+  const close = has('close', ['yes', 'rounded'])
+  return { lost: missing(both[0]), gained: missing(both[1]), rounded: close || has('rounded', ['yes']), close }
+}
+/** Whether a solution may have been given as this whole number: 131° for cos⁻¹(−13/20). */
+function mayBeWhole({ left, right }          , letter        , value      )          {
+  const whole = exact(value)
+  if (whole?.d !== 1n || hasDecimal(value)) return false
+  const isAbove = (view                      , by        )                      => {
+    const at = attempt(view(less(left, right)), new Map([[letter, attempt(number(2n * whole.n + by, 2n), new Map())        ]]))
+    return typeof at === 'string' ? undefined : at.v > 0n
   }
+  const crosses = (view                      ) => { const a = isAbove(view, -1n), b = isAbove(view, 1n); return a !== undefined && b !== undefined && a !== b }
+  if (!hasAngle(left) && !hasAngle(right)) return crosses(node => node)
+  return crosses(inDegrees) || (whole.n < 7n && whole.n > -7n && crosses(node => node))
 }
 /** The solutions of b put into a, whose own aren't known. */
 function byTrying(a           , b           )           {
   const values = listOf(b)
   if (!values || b.all) return UNKNOWN
   const fits = values.map(value => {
-    const each = a.cases.map(c => fit(c.left, c.right, a.letter, value))
+    const each = a.cases.map(c => {
+      const own = fit(c.left, c.right, a.letter, value)
+      return own === 'no' && mayBeWhole(c, a.letter, value) ? 'unsure' : own
+    })
     return each.find(f => f === 'only') ?? each.find(f => f === 'yes') ?? each.find(f => f === 'unsure') ?? 'no'
   })
   return {
@@ -1647,6 +1703,8 @@ function spoken(letter        , node      )                     {
   if (!value || !/^[a-zA-Z]$/.test(letter) || value.d > 999n || value.n > 99999n || value.n < -99999n) return undefined
   return `${letter} = ${value.n < 0n ? '−' : ''}${value.n < 0n ? -value.n : value.n}${value.d === 1n ? '' : `/${value.d}`}`
 }
+/** Whether it divides by zero, say. */
+const hasNoValue = (node      ) => !variables(node).size && attempt(node, new Map()) === 'undefined'
 const isLetter = (node       ) => node?.t === 'var'
 const sameLetters = (a      , b      ) => { const x = variables(a), y = variables(b); return x.size === y.size && [...x].every(name => y.has(name)) }
 function decimals(node      , into = new Set        ())              {
@@ -1705,26 +1763,23 @@ class Work {
     }
     return this.say('unchecked', this.steps[i - 1].last ? 'It isn’t shown to equal the line above.' : 'There is nothing above to compare it with.')
   }
-  /** Whether every equals sign between numbers holds: the first that doesn't decides. */
+  /** Whether every equals sign between numbers holds: the worst of them decides. */
           sums(sides        )         {
-    let worst         = 'yes'
+    let worst         = sides.some(hasNoValue) ? 'unsure' : 'yes'
     for (let k = 1; k < sides.length; k++) {
-      if (variables(sides[k - 1]).size || variables(sides[k]).size) continue
-      const there = equality(sides[k - 1], sides[k])
-      if (there === 'no') return equality(sides[k], sides[k - 1]) === 'no' ? 'no' : 'rounded'
-      if (there !== 'yes') worst = there
+      if (!variables(sides[k - 1]).size && !variables(sides[k]).size) worst = worse(worst, eitherWay(sides[k - 1], sides[k]))
     }
     return worst
   }
           arithmetic(step      , i        )            {
-    const worst = step.cases.map(sides => this.sums(sides)).reduce((a, b) => (a === 'yes' ? b : a))
+    const worst = step.cases.map(sides => this.sums(sides)).reduce(worse)
     const before = this.steps.slice(this.base, i).findLastIndex(s => s.set) + this.base
     const equation = before >= this.base ? this.steps[before].set : undefined
     if (worst === 'yes') {
       if (equation) return equation.all && !equation.core ? this.say('follows', 'It is true, as the line above always is.', before) : this.say('unchecked', 'It is true, but it says nothing about the line above.')
       return i === 0 ? this.say('start', 'Taken as written.') : this.lostTrack ? this.say('unchecked', 'It is true on its own.') : this.say('follows', 'It is true.')
     }
-    if (worst !== 'no') return this.say('unchecked', worst === 'rounded' ? 'It is right once rounded.' : 'Its value is too close to call.')
+    if (worst !== 'no') return this.say('unchecked', worst === 'rounded' ? ROUNDED : worst === 'close' ? SIDES_CLOSE : 'Its value is too close to call.')
     if (equation) {
       if (!equation.core && step.cases.length === 1 && equation.poly && countRealRoots(equation.poly) === 0) {
         return this.say('follows', 'It can’t be true, so there are no real solutions.', before)
@@ -1764,12 +1819,14 @@ class Work {
           link(step      , i        , sides        )            {
     const { head } = step
     const plain = !head || (isLetter(head) && !sides.some(side => variables(side).has((head                    ).name))) || !!this.steps[i - 1].set?.all
-    let doubt = ''
+    let doubt = '', worst         = 'yes'
     for (let k = 1; k < sides.length; k++) {
-      const a = sides[k - 1], b = sides[k], there = equality(a, b)
+      const a = sides[k - 1], b = sides[k], there = eitherWay(a, b)
       if (there === 'yes') continue
       if (there !== 'no' || step.hedged || !plain || !sameLetters(a, b) || !this.isFree(a, i)) {
-        doubt ||= there === 'rounded' ? 'It is right once rounded.' : there === 'no' ? 'It isn’t equal to the line above, unless something else on the page explains it.' : 'It couldn’t be shown to equal the line above.'
+        if (worse(worst, there) === worst) continue
+        worst = there
+        doubt = there === 'rounded' ? ROUNDED : there === 'close' ? (k === 1 ? CLOSE : SIDES_CLOSE) : there === 'no' ? 'It isn’t equal to the line above, unless something else on the page explains it.' : 'It couldn’t be shown to equal the line above.'
         continue
       }
       if (k === 1 && sides.length === 2) {
@@ -1809,7 +1866,7 @@ class Work {
       if (names.size === 1 && equations.every(e => e)) step.set = solutionsOf(equations              , [...names][0])
       return this.say('wrong', 'Two of its sides aren’t equal.')
     }
-    if (sums.includes('rounded')) this.loose = true
+    if (sums.includes('rounded') || sums.includes('close')) this.loose = true
     if (equations.some(e => !e)) {
       for (const name of names) this.tied.add(name)
       return this.say(isStart ? 'start' : 'unchecked', isStart ? 'Taken as written.' : 'It holds more than one equation.')
@@ -1823,7 +1880,10 @@ class Work {
       return this.steps.slice(0, i).every(s => s.unread !== undefined && !s.cases.length) && !this.lostTrack
         ? this.say('start', 'Taken as written.') : this.say('unchecked', 'There is nothing above to compare it with.')
     }
-    return this.judge(step, i, rivals)
+    const result = this.judge(step, i, rivals)
+    if (result.status !== 'follows') return result
+    if (step.cases.some(sides => sides.some(hasNoValue))) return this.say('unchecked', 'One of its sides has no value.')
+    return sums.includes('close') ? this.say('unchecked', SIDES_CLOSE) : result
   }
   /** An equation in more than one letter: only moving its terms about, or scaling it, can be followed. */
           formula(i        , equations            , names             )            {
@@ -1877,26 +1937,34 @@ class Work {
     return r.lost === 'some' && r.gained === 'some'
   }
           judge(step      , i        , rivals          )            {
-    const set = step.set
+    const set = step.set , latest = rivals[0], first = rivals[rivals.length - 1]
+    const last = this.steps[latest].set
+    const isBack = last.solved && !set.solved
     const equal = this.rivals(i, set.letter, 0).find(j => isEqual(this.relation(j, i)))
-    if (equal !== undefined) return this.say('follows', `It has the same solutions as ${this.above(equal, i)}.`, equal)
-    if (rivals.some(j => { const r = this.relation(j, i); return r.rounded && r.gained === 'none' })) {
+    if (equal !== undefined) {
+      const isOwn = equal >= this.base
+      if (!isOwn && !isBack && rivals.some(j => !this.steps[j].set .solved)) return this.say('unchecked', 'It has the same solutions as an earlier line, but not as the line above.')
+      if (isBack && (!isOwn || (this.steps[equal].set .solved && !this.steps[first].set .solved && this.isDone(rivals)))) this.base = step.part = i
+      return this.say('follows', `It has the same solutions as ${this.above(equal, i)}.`, equal)
+    }
+    const rounded = rivals.map(j => this.relation(j, i)).findLast(r => r.rounded && r.gained === 'none')
+    if (rounded) {
       this.loose = true
-      return this.say('unchecked', 'It is right once rounded.')
+      return this.say('unchecked', rounded.close ? CLOSE : rounded.lost === 'some' ? 'It is one of the solutions, once rounded.' : ROUNDED)
     }
     const alike = (j        ) => rivals.filter(k => k === j || isEqual(this.relation(Math.min(j, k), Math.max(j, k))))
     const isCase = (j        ) => letsIn(this.steps[j].set , set)
+    const startsAgain = () => {
+      this.base = step.part = i
+      return this.say('unchecked', 'It doesn’t go with the lines above, so it may be a new problem.')
+    }
+    if (isBack && rivals.every(j => alike(j).some(k => this.relation(k, i).gained === 'some')) && !rivals.some(isCase)) return startsAgain()
     if (rivals.every(j => alike(j).some(k => this.crosses(k, i))) && !rivals.some(isCase)) {
-      const last = this.steps[rivals[0]].set
-      const first = rivals[rivals.length - 1]
-      if (last.solved && !set.solved && alike(rivals[0]).includes(first) && rivals.length > 1) {
-        this.base = step.part = i
-        return this.say('unchecked', 'It doesn’t go with the lines above, so it may be a new problem.')
-      }
+      if (last.solved && !step.continued && this.isOther(step, i, rivals)) return startsAgain()
       const before = new Set        ()
       for (const s of this.steps.slice(this.base, i)) for (const sides of s.cases) for (const side of sides) decimals(side, before)
       const fresh = !set.solved && step.cases.some(sides => sides.some(side => [...decimals(side)].some(d => !before.has(d))))
-      if (this.isCertain(step) && !this.loose && !fresh) return this.say('wrong', `It doesn’t have the same solutions as ${this.above(rivals[0], i)}.`, rivals[0])
+      if (this.isCertain(step) && !this.loose && !fresh && !this.fitsEarlier(i)) return this.say('wrong', `It doesn’t have the same solutions as ${this.above(latest, i)}.`, latest)
       return this.say('unchecked', 'It doesn’t have the same solutions as the lines above, but something else on the page may explain it.')
     }
     const wider = rivals.find(j => { const r = this.relation(j, i); return r.gained === 'none' && r.lost !== 'none' })
@@ -1905,9 +1973,34 @@ class Work {
       return this.say('unchecked', this.relation(wider, i).lost === '?' ? MAY_FIT : 'It is only some of the solutions.', wider)
     }
     const narrower = rivals.find(j => { const r = this.relation(j, i); return r.gained === 'some' && (r.lost !== 'some' || isCase(j)) })
-    if (narrower === undefined) return this.say('unchecked', 'It couldn’t be compared with the lines above.')
+    if (narrower === undefined) {
+      const isOver = isBack || (!set.solved && !last.core && !!last.poly && countRealRoots(last.poly) === 0)
+      if (isOver && rivals.every(j => this.relation(j, i).gained === '?')) this.base = step.part = i
+      return this.say('unchecked', 'It couldn’t be compared with the lines above.')
+    }
     const extra = this.extra(narrower, i)
     return this.say('unchecked', extra ? `It lets in ${extra}, which doesn’t fit ${this.above(narrower, i)}.` : 'It lets in a value that doesn’t fit the line above.', narrower)
+  }
+  /** Whether a value after a value may be of something else that goes by the same letter: a second area or slope, or the next row of a table. */
+          isOther(step      , i        , rivals          )          {
+    const { letter } = step.set , values = rivals.map(j => this.steps[j].set ), [last] = values
+    const isBareValue = (s           ) => s.cases.every(c => isBare(c.right))
+    if (this.steps.slice(rivals[0] + 1, i).some(s => s.set?.solved && s.set.letter !== letter)) return true
+    const next = this.steps[i + 1]?.cases ?? []
+    if (next.length && next.every(([head, ...rest]) => head.t === 'var' && head.name !== letter && rest.length && !rest.some(side => variables(side).size))) return true
+    const onlyValues = values.every(s => s.solved)
+    if (onlyValues && values.every(isBareValue) && isBareValue(step.set )) return true
+    if (step.cases.every(sides => sides.slice(1).every(isBare))) return false
+    return step.cases.length === 1 || onlyValues || isBareValue(last)
+  }
+  /** Whether it goes with a line of an earlier problem. Where a problem starts is only a guess. */
+          fitsEarlier(i        )          {
+    return this.rivals(i, this.steps[i].set .letter, 0).some(j => j < this.base && !this.steps[j].set .all && this.relation(j, i).gained === 'none')
+  }
+  /** Whether the values found so far are all the solutions of the equation the problem starts from. */
+          isDone(rivals          )          {
+    const sets = rivals.map(j => this.steps[j].set ), whole = sets[sets.length - 1]
+    return isEqual(relate(whole, joined(whole.letter, sets.filter(s => s.solved))))
   }
   /** Whether a root that was left out may only be one that makes no sense, as a negative length does. x, y and z are letters for any number. */
           mayBeALength(letter        , dropped      )          {
@@ -1934,15 +2027,15 @@ class Work {
       let back = false
       for (let j = from + 1; j < this.steps.length; j++) {
         const s = this.steps[j].set
-        if (!s || s.letter !== whole.letter || this.steps[j].part !== step.part) continue
+        if (!s || s.letter !== whole.letter) continue
         const r = this.relation(from, j)
         if (isEqual(r)) back ||= j > i
         else if (r.gained === 'none') parts.push(s)
       }
-      const union            = { letter: whole.letter, cases: parts.flatMap(s => s.cases), solved: false, ...(parts.every(s => s.core) ? { core: parts[0].core } : {}), ...unionOf(parts) }
+      const union = joined(whole.letter, parts)
       const r = relate(whole, union)
       if (isEqual(r)) {
-        this.found[i] = this.say('follows', `It is one of the cases of ${this.above(from, i)}.`, from)
+        this.found[i] = isFactor(step.set , whole) ? this.say('follows', `It is one of the cases of ${this.above(from, i)}.`, from) : this.say('unchecked', 'It is only some of the solutions.', from)
         continue
       }
       if (r.lost !== 'some' || r.rounded || back) {
@@ -1961,7 +2054,7 @@ class Work {
     const first = this.rivals(i, step.set.letter).pop()
     if (first === undefined || this.steps[first].hedged || this.relation(first, i).gained !== 'some') return
     const start = this.steps[first].set , reason = `${this.extra(first, i) ?? 'A solution'} doesn’t fit the first line.`
-    const slip = this.found[i].status === 'unchecked' && step.set.list?.some(value => start.cases.every(c => isNeverLetIn(c, start.letter, value)))
+    const slip = this.found[i].status === 'unchecked' && !this.fitsEarlier(i) && step.set.list?.some(value => start.cases.every(c => isNeverLetIn(c, start.letter, value)))
     this.found[i] = this.say(slip ? 'wrong' : 'unchecked', reason, first)
   }
   /** A solution of `whole` that `part` lacks. */
@@ -1991,8 +2084,26 @@ function isNeverLetIn({ left, right }          , letter        , value      )   
   const a = squared(left), b = squared(right)
   return !!a && !!b && fit(a, b, letter, value) === 'no'
 }
+const ROUNDED = 'It is right once rounded.'
+const CLOSE = 'It is close to the line above, but not equal. Check the rounding.'
+const SIDES_CLOSE = 'The two sides are close, but not equal. Check the rounding.'
 const NOT_EQUAL = 'It isn’t equal to the line above.'
 const MAY_FIT = 'It fits the line above, but there could be other solutions.'
+/** Whether it can be one of the factors of the other: (x + 3)² = 0 isn't a case of (x + 3)(x + 8) = 0. */
+function isFactor(part           , whole           )          {
+  if (part.solved || part.cases.length > 1 || whole.cases.length > 1) return true
+  try {
+    const [p, q] = [part, whole].map(({ cases: [c] }) => fraction(less(c.left, c.right))?.top)
+    return !p?.length || !q?.length || degree(gcd(p, q)) === degree(p)
+  } catch (error) {
+    if (error instanceof TooBig || error instanceof Undefined) return true
+    throw error
+  }
+}
+/** The solutions of any of them, as one. */
+function joined(letter        , parts             )            {
+  return { letter, cases: parts.flatMap(s => s.cases), solved: false, ...(parts.length && parts.every(s => s.core) ? { core: parts[0].core } : {}), ...unionOf(parts) }
+}
 function unionOf(parts             )        {
   try { return parts.length && parts.every(isKnown) ? together(parts.map(({ poly, list, all }) => ({ poly, list, all }))) : {} } catch { return {} }
 }
@@ -2093,6 +2204,8 @@ function readUnit(source        )                   {
   const out = product(false)
   return out && at === text.length ? { ...out, name: text } : undefined
 }
+/** Stands after an equals sign that says "about equal". */
+const ABOUT = '≈'
 const MARK = '\\omega_{u'
 /** The line with each unit as a letter of its own, and those units. "none" if what looked like units is words or a name. */
 function mark(source        )                                                       {
@@ -2117,8 +2230,24 @@ function mark(source        )                                                   
   return !unknown ? { text, units } : units.length || amount ? undefined : 'none'
 }
 const ONE_UNIT = String.raw`\\omega_\{u\d+\}(?:\^(?:\d|\{-?\d+\}))?`, GAP = String.raw`(?:\\[,;: ]|~|\s)*`
+const NUMBER = String.raw`(?:\d+(?:\.\d+)?|\\[dt]?frac\{\d+\}\{\d+\})`
 /** 100 m / 5 s: a number and its unit are one thing, so the unit goes under the slash with it. */
 const QUANTITY = new RegExp(String.raw`(?<![\d.^_])(\d+(?:\.\d+)?)${GAP}(${ONE_UNIT})(${GAP}(?:\\cdot${GAP}|·${GAP})?${ONE_UNIT})?`, 'g')
+/** 1 h 30 min: a number and its unit, and then more of them. */
+const MIXED = new RegExp(String.raw`(?<![\d.^_])${NUMBER}${GAP}${ONE_UNIT}(?:${GAP}${NUMBER}${GAP}${ONE_UNIT})+`, 'g')
+/** The line with the parts of 1 h 30 min added together, where they measure the same thing in different units. */
+function joinMixed(text        , units        )         {
+  const part = new RegExp(`${NUMBER}${GAP}${ONE_UNIT}`, 'g')
+  return text.replace(MIXED, all => {
+    const runs                                                   = []
+    for (const [piece] of all.matchAll(part)) {
+      const [, index, power] = /\\omega_\{u(\d+)\}(.*)$/s.exec(piece) , unit = units[Number(index)], run = runs[runs.length - 1]
+      if (run && run.power === power && alike(run.unit.size, unit.size) && run.unit.factor !== unit.factor) run.parts.push(piece)
+      else runs.push({ unit, power, parts: [piece] })
+    }
+    return runs.map(({ parts }) => (parts.length > 1 ? `(${parts.join('+')})` : parts[0])).join('')
+  })
+}
 function group(text        )         {
   return text.replace(QUANTITY, (all, _number, _unit, more                    , at        ) => {
     const before = text.slice(0, at).trimEnd()
@@ -2195,7 +2324,7 @@ function inBase(node      , units        )                     {
       case 'pow': return work(n.a) ** work(n.b)
       default: {
         const value = attempt(n, new Map())
-        return typeof value === 'string' ? NaN : Number(value.v >> 196n) / 2 ** 60
+        return typeof value === 'string' ? NaN : Number(value.v) / 2 ** 256
       }
     }
   }
@@ -2205,21 +2334,48 @@ function inBase(node      , units        )                     {
 function unitsIn(node      , units        )         {
   return [...variables(node)].map(name => units[unitIndex(name)]?.name ?? '').sort().join(' ')
 }
+/** What the last digit of a side written as one number and a unit, or the last such part of 5 ft 6 in, is worth in the base units. */
+function lastDigit(side      , units        , zeros         )                     {
+  if (side.t === 'neg') return lastDigit(side.a, units, zeros)
+  if (side.t === 'add') return lastDigit(side.b, units, zeros)
+  const isScale = (node      )          => node.t === 'var' || (node.t === 'pow' && (isScale(node.a) || (node.a.t === 'num' && node.a.n === 10n && node.a.d === 1n)))
+    || ((node.t === 'mul' || node.t === 'div') && isScale(node.a) && isScale(node.b))
+  let first = side
+  while ((first.t === 'mul' || first.t === 'div') && isScale(first.b)) first = first.a
+  if (first === side || first.t !== 'num' || first.n === 0n) return undefined
+  const value = inBase(side, units), digit = first.decimals ? 10 ** -first.decimals : zeros ? 10 ** /0*$/.exec(String(first.n)) [0].length : 1
+  return value === undefined ? undefined : Math.abs(value) * digit * Number(first.d) / Number(first.n)
+}
+/** Whether `y` may be `x` rounded to the digits it was written with, though it is further off than a careful answer would be. */
+function isRough(x        , y        , side      , units        , about         )          {
+  const gap = Math.abs(x - y), size = Math.abs(x), last = lastDigit(side, units, false) ?? 0, zeros = lastDigit(side, units, true) ?? 0
+  if (gap <= 0.500001 * last) return true
+  const amount = size / last, isWhole = Math.abs(amount - Math.round(amount)) < 1e-9 * amount
+  if (last && !isWhole && gap <= 0.500001 * Math.min(zeros, last * 10 ** Math.floor(Math.log10(amount)))) return true
+  return (gap <= 0.500001 * zeros && gap <= (about ? 0.34 : 0.05) * size) || (about && gap <= 0.1 * size)
+}
 /** Whether the units in a line agree. "none" if it has none. */
 function checkUnits(latex        )            {
+  const joined = check(latex, true)
+  if (joined.status !== 'wrong') return joined
+  const apart = check(latex, false)
+  return apart.status === 'wrong' ? joined : apart.status === 'ok' ? { status: 'unread', reason: 'It has two units side by side.' } : apart
+}
+function check(latex        , joins         )            {
   const none            = { status: 'none', reason: '' }
   const unread = (reason        )            => ({ status: 'unread', reason })
   if (!/\\(mathrm|text|textrm|operatorname)\s*\{/.test(latex)) return none
   try {
     if (latex.length > 2000) return unread('It is too long.')
-    const marked = mark(ending(latex).replace(/\\(?:approx|simeq|doteq)(?![A-Za-z])|≈/g, '='))
+    const marked = mark(ending(latex).replaceAll('~', ' ').replace(/\\(?:approx|simeq|doteq)(?![A-Za-z])|[≈≃]/g, `=${ABOUT}`))
     if (marked === 'none') return none
     if (!marked) return unread('It has units this can’t read.')
-    const { units } = marked, sides = group(marked.text).split('=').map(side => side.trim())
+    const { units } = marked, sides = group(joins ? joinMixed(marked.text, units) : marked.text).split('=').map(side => side.trim())
     if (sides.length > 8) return unread('It is too long.')
     if (sides.length > 1 && !sides[0]) sides.shift()
     if (sides.length > 1 && !sides[sides.length - 1]) sides.pop()
-    const nodes = sides.map(parseValue), judge = new Judge(units), kinds = nodes.map(node => judge.kind(node))
+    const about = sides.map(side => side.startsWith(ABOUT))
+    const nodes = sides.map(side => parseValue(side.replace(ABOUT, ''))), judge = new Judge(units), kinds = nodes.map(node => judge.kind(node))
     let open = false
     for (let i = 0; i < kinds.length; i++) {
       if (kinds[i].open) { open ||= nodes[i].t !== 'var'; continue }
@@ -2228,13 +2384,16 @@ function checkUnits(latex        )            {
       }
     }
     if (judge.wrong) return { status: 'wrong', reason: judge.wrong }
+    let rough = false
     for (let i = 1; i < nodes.length; i++) {
       const a = nodes[i - 1], b = nodes[i], x = inBase(a, units), y = inBase(b, units)
       if (hasAngle(a) || hasAngle(b) || x === undefined || y === undefined || !kinds[i - 1].carries || !kinds[i].carries || unitsIn(a, units) === unitsIn(b, units)) continue
       if (Math.abs(x - y) > (hasDecimal(a) || hasDecimal(b) ? 0.05 : 0.02) * Math.max(Math.abs(x), Math.abs(y))) {
-        return { status: 'wrong', reason: 'The units are of one kind, but they aren’t converted right.' }
+        if (!isRough(x, y, b, units, about[i])) return { status: 'wrong', reason: 'The units are of one kind, but they aren’t converted right.' }
+        rough = true
       }
     }
+    if (rough) return unread('It is only roughly equal.')
     if (judge.bare) return unread('Units are left out on one side.')
     return open ? unread('It has letters whose units aren’t known.') : { status: 'ok', reason: 'The units agree.' }
   } catch (error) {
