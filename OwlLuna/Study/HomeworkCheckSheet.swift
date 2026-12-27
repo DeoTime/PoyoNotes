@@ -133,12 +133,19 @@ struct HomeworkCheckSheet: View {
                     Text("OpenAI couldn't check these pages: \(missedPages). You can try them again.")
                         .foregroundStyle(Color.ink).fixedSize(horizontal: false, vertical: true)
                 }
-                if let check { HomeworkResults(check: check, pages: document.pages.map(\.id), isPartial: !rest.isEmpty, kept: kept, open: open, change: change, keep: canKeep ? keep : nil) }
+                if let check { results(check) }
                 setup
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Space.x4)
         }
+    }
+
+    private func results(_ check: HomeworkCheck) -> HomeworkResults {
+        var keeper: ((HomeworkMistake) -> Void)?
+        if canKeep { keeper = { keep($0) } }
+        return HomeworkResults(check: check, pages: document.pages.map(\.id), isPartial: !rest.isEmpty, kept: kept,
+                               open: { open($0) }, change: { change($0, $1) }, keep: keeper)
     }
 
     // MARK: What to check
