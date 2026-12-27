@@ -10,6 +10,29 @@ struct Graph: Sendable, Hashable {
         var variable = "x"
         var code: String
         var tint = TextBox.Tint.cobalt
+        /// Set for an inequality: which side of the curve is shaded.
+        var side: Side?
+    }
+
+    enum Side: String, Sendable, Decodable {
+        case below = "<", upToAndBelow = "<=", above = ">", upToAndAbove = ">="
+
+        var isAbove: Bool { self == .above || self == .upToAndAbove }
+        /// Whether the curve itself is left out, which its dashes say.
+        var isStrict: Bool { self == .below || self == .above }
+    }
+
+    /// The straight line that touches a curve, given as its place among the functions.
+    struct Tangent: Sendable, Hashable {
+        var function: Int
+        var x: Double
+    }
+
+    /// What lies between a curve and the horizontal axis from one place to another.
+    struct Area: Sendable, Hashable {
+        var function: Int
+        var from: Double
+        var to: Double
     }
 
     /// Any other letter in a function, which a slider moves.
@@ -37,13 +60,19 @@ struct Graph: Sendable, Hashable {
     }
     /// Whether zeros, turning points and where it meets the vertical axis are marked.
     var showsPoints: Bool
+    var tangent: Tangent?
+    var area: Area?
 
-    init(functions: [Function], letters: [Letter] = [], window: Window = .usual(), showsPoints: Bool = true) {
+    init(functions: [Function], letters: [Letter] = [], window: Window = .usual(), showsPoints: Bool = true, tangent: Tangent? = nil, area: Area? = nil) {
         self.functions = functions
         self.letters = letters.map(\.kept)
         self.window = window.kept
         self.showsPoints = showsPoints
+        self.tangent = tangent.flatMap { functions.indices.contains($0.function) && Self.isSound($0.x) ? $0 : nil }
+        self.area = area.flatMap { functions.indices.contains($0.function) && Self.isSound($0.from) && Self.isSound($0.to) ? $0 : nil }
     }
+
+    private static func isSound(_ value: Double) -> Bool { value.isFinite && abs(value) <= Letter.limit }
 
     /// Each function ready to work out, nil for one whose code can't be run.
     var programs: [GraphProgram?] { functions.map { GraphProgram($0.code, letters: letters) } }
@@ -121,12 +150,32 @@ extension Graph {
         let functions = stored.compactMap(Function.init(json:)), values = json["letters"]?.arrayValue ?? []
         let letters = values.compactMap(Letter.init(json:)), window = Window(minX: view[0], maxX: view[1], minY: view[2], maxY: view[3])
         guard functions.count == stored.count, letters.count == values.count, letters.count <= Self.mostLetters, window == window.kept else { return nil }
-        self.init(functions: functions, letters: letters, window: window, showsPoints: json["points"]?.boolValue ?? true)
+        let tangent = json["tangent"].flatMap(Tangent.init(json:)), area = json["area"].flatMap(Area.init(json:))
+        self.init(functions: functions, letters: letters, window: window, showsPoints: json["points"]?.boolValue ?? true, tangent: tangent, area: area)
+        guard (self.tangent == nil) == (json["tangent"] == nil), (self.area == nil) == (json["area"] == nil) else { return nil }
     }
 
     var json: JSONValue {
-        .object(["view": .array([window.minX, window.maxX, window.minY, window.maxY].map(JSONValue.number)), "points": .bool(showsPoints),
-                 "functions": .array(functions.map(\.json)), "letters": .array(letters.map(\.json))])
+        var object: [String: JSONValue] = ["view": .array([window.minX, window.maxX, window.minY, window.maxY].map(JSONValue.number)), "points": .bool(showsPoints),
+                                           "functions": .array(functions.map(\.json)), "letters": .array(letters.map(\.json))]
+        // Left out when there are none, so that a graph from before them is stored as it was.
+        if let tangent { object["tangent"] = .object(["function": .number(Double(tangent.function)), "x": .number(tangent.x)]) }
+        if let area { object["area"] = .object(["function": .number(Double(area.function)), "from": .number(area.from), "to": .number(area.to)]) }
+        return .object(object)
+    }
+}
+
+extension Graph.Tangent {
+    fileprivate init?(json: JSONValue) {
+        guard let function = json["function"]?.intValue, let x = json["x"]?.doubleValue else { return nil }
+        self.init(function: function, x: x)
+    }
+}
+
+extension Graph.Area {
+    fileprivate init?(json: JSONValue) {
+        guard let function = json["function"]?.intValue, let from = json["from"]?.doubleValue, let to = json["to"]?.doubleValue else { return nil }
+        self.init(function: function, from: from, to: to)
     }
 }
 
@@ -134,19 +183,23 @@ extension Graph.Function {
     fileprivate init?(json: JSONValue) {
         guard let latex = json["latex"]?.stringValue, let code = json["code"]?.stringValue,
               latex.utf8.count <= Graph.longestCode, code.utf8.count <= Graph.longestCode else { return nil }
+        let side = json["side"]?.stringValue.flatMap(Graph.Side.init(rawValue:))
+        guard (side == nil) == (json["side"] == nil) else { return nil }
         self.init(latex: latex, variable: json["x"]?.stringValue ?? "x", code: code,
-                  tint: json["tint"]?.stringValue.flatMap(TextBox.Tint.init(rawValue:)) ?? .ink)
+                  tint: json["tint"]?.stringValue.flatMap(TextBox.Tint.init(rawValue:)) ?? .ink, side: side)
     }
 
     fileprivate var json: JSONValue {
-        .object(["latex": .string(latex), "x": .string(variable), "code": .string(code), "tint": .string(tint.rawValue)])
+        var object: [String: JSONValue] = ["latex": .string(latex), "x": .string(variable), "code": .string(code), "tint": .string(tint.rawValue)]
+        if let side { object["side"] = .string(side.rawValue) }
+        return .object(object)
     }
 
     /// Whether it is an equation with nothing in it named as the height, drawn as its left side minus its right.
     var isDifference: Bool {
         let sides = latex.split(separator: "=", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
         guard sides.count == 2 else { return false }
-        let name = #"^(?!\\(sin|cos|tan|sec|csc|cot|arc|ln|log|exp|sqrt|frac))([A-Za-z]|\\[a-z]+)(\s*_\s*(\w|\{\w+\}))?\s*(\(.*\))?$"#
+        let name = #"^(?!\\(sin|cos|tan|sec|csc|cot|arc|ln|log|exp|sqrt|frac))([A-Za-z]|\\[a-z]+)'*(\s*_\s*(\w|\{\w+\}))?\s*'*\s*(\(.*\))?$"#
         let isNamed = sides[0].range(of: name, options: .regularExpression) != nil
         return !(isNamed && sides[0] != variable) && sides[1] != "y"
     }

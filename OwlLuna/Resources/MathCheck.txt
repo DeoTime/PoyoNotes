@@ -1,6 +1,6 @@
 // Made by math/build.ts from math/src. Don't edit it here.
 "use strict";
-var { checkMath, checkLines, checkUnits, graphMath } = (() => {
+var { checkMath, checkLines, checkUnits, graphMath, deriveMath, chemMath, elementTable, triangleMath, vectorMath } = (() => {
 const _latex = (() => {
 class Unreadable extends Error {}
 const LIMITS = { length: 2000, nodes: 300, depth: 40, digits: 24 }
@@ -2403,10 +2403,180 @@ function check(latex        , joins         )            {
 }
 return { checkUnits }
 })()
+const _derive = (() => {
+const { exact } = _check
+const { Unreadable, variables } = _latex
+const gcd = (a        , b        )         => (b ? gcd(b, a % b) : a < 0n ? -a : a)
+/** Any fraction, below zero as well. `decimals` is kept by whatever was typed with a point, so that 4.9 doubled is 9.8. */
+function num(n        , d = 1n, decimals         )       {
+  const by = gcd(n, d) * (d < 0n ? -1n : 1n)
+  return { t: 'num', n: n / by, d: d / by, decimals }
+}
+const ZERO = num(0n), ONE = num(1n), MINUS = num(-1n)
+const isNum = (node      )              => node.t === 'num'
+const is = (node      , n        ) => isNum(node) && node.n === n && node.d === 1n
+const both = (a     , b     ) => a.decimals || b.decimals ? 1 : undefined
+/** A node as a number times the rest, so that numbers gather at the front. */
+function split(node      )              {
+  if (isNum(node)) return [node, ONE]
+  if (node.t === 'neg') {
+    const [by, rest] = split(node.a)
+    return [num(-by.n, by.d, by.decimals)       , rest]
+  }
+  return node.t === 'mul' && isNum(node.a) ? [node.a, node.b] : [ONE       , node]
+}
+function add(a      , b      )       {
+  if (is(a, 0n)) return b
+  if (is(b, 0n)) return a
+  if (isNum(a) && isNum(b)) return num(a.n * b.d + b.n * a.d, a.d * b.d, both(a, b))
+  const [by, rest] = split(b)
+  return by.n < 0n ? { t: 'sub', a, b: mul(num(-by.n, by.d, by.decimals), rest) } : { t: 'add', a, b }
+}
+const minus = (node      ) => mul(MINUS, node)
+function mul(a      , b      )       {
+  if (is(a, 0n) || is(b, 0n)) return ZERO
+  const [m, p] = split(a), [n, q] = split(b), by = num(m.n * n.n, m.d * n.d, both(m, n))
+  const rest = is(p, 1n) ? q : is(q, 1n) ? p : p.t === 'div' ? div(mul(p.a, q), p.b) : q.t === 'div' ? div(mul(p, q.a), q.b) : { t: 'mul', a: p, b: q }
+  if (is(rest, 1n)) return by
+  if (is(by, 1n)) return rest
+  const [k, last] = split(rest), front = num(by.n * k.n, by.d * k.d, both(by, k))
+  if (is(last, 1n)) return front
+  if (last.t === 'div' && !front.decimals && !is(front, -1n)) {
+    const over = div(mul(num(front.n < 0n ? -front.n : front.n), last.a), mul(num(front.d), last.b))
+    return front.n < 0n ? minus(over) : over
+  }
+  return is(front, 1n) ? last : { t: 'mul', a: front, b: last }
+}
+function div(a      , b      )       {
+  if (is(a, 0n)) return ZERO
+  if (is(b, 1n)) return a
+  if (isNum(b)) return mul(num(b.d, b.n, b.decimals), a)
+  const [m, p] = split(a), [n, q] = split(b), by = num(m.n * n.d, m.d * n.n, both(m, n))
+  if (by.n < 0n) return minus(div(minus(a), b))
+  return by.decimals ? { t: 'div', a, b } : { t: 'div', a: is(p, 1n) ? num(by.n) : mul(num(by.n), p), b: mul(num(by.d), q) }
+}
+function pow(a      , b      )       {
+  if (is(b, 0n)) return ONE
+  if (is(b, 1n)) return a
+  if (isNum(b) && b.n < 0n) return div(ONE, pow(a, num(-b.n, b.d, b.decimals)))
+  return { t: 'pow', a, b }
+}
+const fn = (name                                    , a      )       => ({ t: 'fn', name, a })
+const TWO = num(2n)
+/** With the numbers in it gathered, so that x² · 3 comes out as 3x². */
+function plain(node      )       {
+  switch (node.t) {
+    case 'neg': return minus(plain(node.a))
+    case 'add': return add(plain(node.a), plain(node.b))
+    case 'sub': return add(plain(node.a), minus(plain(node.b)))
+    case 'mul': return mul(plain(node.a), plain(node.b))
+    case 'div': return is(node.b, 0n) ? node : div(plain(node.a), plain(node.b))
+    case 'pow': return { ...node, a: plain(node.a), b: plain(node.b) }
+    case 'root': case 'fn': return { ...node, a: plain(node.a) }
+    default: return node
+  }
+}
+function derive(node      , x        )       {
+  if (!variables(node).has(x)) return ZERO
+  switch (node.t) {
+    case 'num': case 'const': return ZERO
+    case 'var': return ONE
+    case 'neg': return minus(derive(node.a, x))
+    case 'add': return add(derive(node.a, x), derive(node.b, x))
+    case 'sub': return add(derive(node.a, x), minus(derive(node.b, x)))
+    case 'mul': return add(mul(derive(node.a, x), plain(node.b)), mul(plain(node.a), derive(node.b, x)))
+    case 'div': {
+      const a = plain(node.a), b = plain(node.b), da = derive(node.a, x), db = derive(node.b, x)
+      return is(db, 0n) ? div(da, b) : div(add(mul(da, b), minus(mul(a, db))), pow(b, TWO))
+    }
+    case 'pow': return power(node, x)
+    case 'root': {
+      const a = plain(node.a), root       = { t: 'root', index: node.index, a }
+      return div(derive(node.a, x), mul(num(BigInt(node.index)), pow(root, num(BigInt(node.index - 1)))))
+    }
+    case 'fn': return mul(derive(node.a, x), outer(node.name, plain(node.a)))
+  }
+}
+function power(node                             , x        )       {
+  const a = plain(node.a), b = plain(node.b), by = exact(node.b)
+  if (by) {
+    const down = num(by.n - by.d, by.d, isNum(node.b) ? node.b.decimals : undefined)
+    return mul(mul(num(by.n, by.d, isNum(node.b) ? node.b.decimals : undefined), pow(a, down)), derive(node.a, x))
+  }
+  if (!variables(node.b).has(x)) return mul(mul(b, pow(a, add(b, MINUS))), derive(node.a, x))
+  const whole       = { t: 'pow', a, b }
+  if (!variables(node.a).has(x)) return mul(derive(node.b, x), a.t === 'const' && a.name === 'e' ? whole : mul(fn('ln', a), whole))
+  return mul(whole, add(mul(derive(node.b, x), fn('ln', a)), div(mul(b, derive(node.a, x)), a)))
+}
+/** The derivative of a named function at `a`. */
+function outer(name                                    , a      )       {
+  const square = pow(a, TWO)
+  switch (name) {
+    case 'sin': return fn('cos', a)
+    case 'cos': return minus(fn('sin', a))
+    case 'tan': return pow(fn('sec', a), TWO)
+    case 'sec': return mul(fn('sec', a), fn('tan', a))
+    case 'csc': return minus(mul(fn('csc', a), fn('cot', a)))
+    case 'cot': return minus(pow(fn('csc', a), TWO))
+    case 'arcsin': return div(ONE, { t: 'root', index: 2, a: add(ONE, minus(square)) })
+    case 'arccos': return minus(div(ONE, { t: 'root', index: 2, a: add(ONE, minus(square)) }))
+    case 'arctan': return div(ONE, add(square, ONE))
+    case 'ln': return div(ONE, a)
+    case 'exp': return fn('exp', a)
+    case 'abs': return div(a, fn('abs', a))
+  }
+}
+/** How tightly each kind holds together: a sum least, one symbol most. */
+function hold(node      )         {
+  if (node.t === 'num') return node.n < 0n ? 1 : 4
+  if (node.t === 'add' || node.t === 'sub' || node.t === 'neg') return 1
+  return node.t === 'mul' ? 2 : node.t === 'pow' ? 3 : 4
+}
+function write(node      )         {
+  const latex = body(node)
+  if (latex.length > 2000) throw new Unreadable('It is too long.')
+  return latex
+}
+const within = (node      , least        ) => (hold(node) < least ? `(${body(node)})` : body(node))
+function body(node      )         {
+  switch (node.t) {
+    case 'num': return number(node)
+    case 'const': return node.name === 'pi' ? '\\pi ' : 'e'
+    case 'var': return node.name.startsWith('\\') ? `${node.name} ` : node.name.replace(/_(\w+)$/, '_{$1}')
+    case 'neg': return `-${within(node.a, 2)}`
+    case 'add': return `${body(node.a)}+${within(node.b, 2)}`
+    case 'sub': return `${body(node.a)}-${within(node.b, 2)}`
+    case 'mul': {
+      if (is(node.a, -1n)) return `-${within(node.b, 2)}`
+      const left = isNum(node.a) ? body(node.a) : within(node.a, 2), right = within(node.b, 2)
+      return `${left}${/^\d/.test(right) || right.startsWith('(') || /^\\frac/.test(right) || /\)$/.test(left) && /^[A-Za-z(]/.test(right) ? '\\cdot ' : ''}${right}`
+    }
+    case 'div': return `\\frac{${body(node.a)}}{${body(node.b)}}`
+    case 'pow': return `${within(node.a, 4).startsWith('\\') && !/^\\(theta|pi) $/.test(body(node.a)) ? `(${body(node.a)})` : within(node.a, 4)}^{${body(node.b)}}`
+    case 'root': return node.index === 2 ? `\\sqrt{${body(node.a)}}` : `\\sqrt[${node.index}]{${body(node.a)}}`
+    case 'fn': return node.name === 'abs' ? `\\left|${body(node.a)}\\right|` : `\\${node.name}(${body(node.a)})`
+  }
+}
+function number({ n, d, decimals }     )         {
+  const sign = n < 0n ? '-' : '', size = n < 0n ? -n : n
+  if (d === 1n) return sign + size
+  if (decimals) {
+    let places = 0, scaled = size
+    for (; scaled % d && places < 24; places++) scaled *= 10n
+    if (scaled % d === 0n) {
+      const digits = String(scaled / d).padStart(places + 1, '0')
+      return `${sign}${digits.slice(0, -places)}.${digits.slice(-places)}`
+    }
+  }
+  return `${sign}\\frac{${size}}{${d}}`
+}
+return { derive, write }
+})()
 const _graph = (() => {
 const { exact } = _check
 const { Unreadable, ending, parseValue, variables } = _latex
 const { Undefined } = _number
+const { derive, write } = _derive
 const { TooBig } = _poly
 const MAX_LETTERS = 8
 const MAX_CODE = 4000
@@ -2428,7 +2598,7 @@ function closing(text        , at        )         {
   throw new Unreadable('A bracket is missing or doesn’t match.')
 }
 /** sqrt(x), x^(1/3) and log(x), which the reader wants written as \sqrt{x}, x^{1/3} and \log_{10}(x). */
-function toLatex(source        )         {
+function typed(source        )         {
   if (source.length > 2000) throw new Unreadable('It is too long.')
   let text = source.replace(/\\left\s*(?=[([])|\\right\s*(?=[)\]])/g, '').replace(/\\operatorname\s*\{([a-z]+)\}/g, '\\$1')
     .replace(/π/g, '\\pi ').replace(/θ/g, '\\theta ').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, run => `^{${[...run].map(c => POWERS.get(c)).join('')}}`)
@@ -2455,46 +2625,82 @@ function toLatex(source        )         {
   }
   return text.replace(/ {2,}/g, ' ').trim()
 }
-const NAMED = /^(\\?[A-Za-z]+(?:_(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?)\s*(?:\(\s*(\\?[A-Za-z]+)\s*\))?$/
+/** <, > and all the ways to write that two sides may be equal as well, each as one command. */
+const signs = (source        ) => source.replace(/\\not\s*(?=[<>=\\])/g, () => { throw new Unreadable('It has a sign this can’t draw.') })
+  .replace(/<=|=<|≤|⩽|\\(?:leqslant|leqq|leq|le)(?![A-Za-z])/g, '\\le ').replace(/>=|=>|≥|⩾|\\(?:geqslant|geqq|geq|ge)(?![A-Za-z])/g, '\\ge ')
+  .replace(/\\lt(?![A-Za-z])/g, '<').replace(/\\gt(?![A-Za-z])/g, '>')
+const SIGN = /<|>|\\[lg]e(?![A-Za-z])/
+const SIDES = new Map                                    ([['<', '<'], ['>', '>'], ['\\le', '<='], ['\\ge', '>=']])
+const TURNED = { '<': '>', '<=': '>=', '>': '<', '>=': '<=' }
+const NAMED = /^(\\?[A-Za-z]+(?:_(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?)\s*('{0,3})\s*(?:\(\s*(\\?[A-Za-z]+)\s*\))?$/
 /** The letters an axis is most likely to be, the likeliest first. */
 const AXES = ['x', 't', '\\theta']
-/** A letter alone, or the name of a function and its letter, as in f(x). */
-function subject(side        )                                            {
-  const [, name, of] = NAMED.exec(side.trim()) ?? []
+/** A letter alone, or the name of a function and its letter, as in f(x). Either may be marked as a derivative: y' or f'(x). */
+function subject(side        )                                                                {
+  const [, name, marks, of] = NAMED.exec(side.trim()) ?? []
   if (!name) return undefined
   try {
     const node = parseValue(name), letter = of === undefined ? undefined : parseValue(of)
     if (node.t !== 'var' || (letter && letter.t !== 'var')) return undefined
-    return { name: node.name, of: letter?.name }
+    return { name: node.name, of: letter?.name, isDerived: marks !== '' }
   } catch { return undefined }
 }
 /** What to draw, or why it can't be. */
 function graph(source        )                             {
-  try { return read(source) } catch (error) {
+  return attempted(() => finished(read(source)))
+}
+/** The derivative, written so that it can be drawn in its turn: y = x² gives y' = 2x. `axis` is the letter to go by where the source doesn't say, as in y' = t. */
+function derivative(source        , axis         )                             {
+  return attempted(() => {
+    const { body, x, name, side, isEquation } = read(source, axis)
+    if (side || isEquation) throw new Unreadable('Only a function has a derivative. Write it as y = … first.')
+    const marked = !name ? "y'" : name.includes('(') ? name.replace(/\s*\(/, "'(") : `${name}'`
+    if (marked.includes("''''")) throw new Unreadable('It has been differentiated often enough.')
+    return finished(read(`${marked}=${write(derive(body, x))}`, x))
+  })
+}
+function attempted   (work         )                         {
+  try { return work() } catch (error) {
     if (error instanceof Unreadable) return { reason: error.message.replace('this can’t check', 'this can’t draw') }
     if (error instanceof TooBig || error instanceof Undefined) return { reason: 'It has no value anywhere.' }
     throw error
   }
 }
+function finished({ latex, body, x, letters, side }         )        {
+  const code = compile(body, x).join(' ')
+  if (code.length > MAX_CODE) throw new Unreadable('It is too long.')
+  return side ? { latex, x, letters, code, side } : { latex, x, letters, code }
+}
 /** Reads y = …, f(x) = … or an expression alone. Any other equation is drawn as its left side less its right, which is zero at its solutions. */
-function read(source        )        {
-  const latex = ending(toLatex(source)), sides = latex.split('=')
+function read(source        , axis         )          {
+  const latex = ending(typed(signs(source))), sides = latex.split('='), sign = SIGN.exec(latex)
   if (!latex) throw new Unreadable('There is nothing here to draw.')
   if (sides.length > 2) throw new Unreadable('It has more than one equals sign.')
-  let body                  , x
-  if (sides.length === 1) body = parseValue(latex)
+  let body                  , x                    , name                    , side               , isEquation = false
+  if (sign) {
+    const left = latex.slice(0, sign.index), right = latex.slice(sign.index + sign[0].length)
+    if (sides.length > 1 || SIGN.test(right)) throw new Unreadable('Draw one inequality at a time, as in y > 2x.')
+    const isY = (text        ) => { const found = subject(text); return found?.name === 'y' && !found.of && !found.isDerived }
+    if (!isY(left) && !isY(right)) throw new Unreadable('Solve it for y first, as in y > 2x.')
+    side = SIDES.get(sign[0])
+    if (!isY(left)) side = TURNED[side]
+    body = parseValue(isY(left) ? right : left)
+  } else if (sides.length === 1) body = parseValue(latex)
   else {
     for (const [left, right] of [sides, [sides[1], sides[0]]]) {
-      const name = subject(left)
-      if (!name) continue
+      const found = subject(left)
+      if (!found) continue
       const node = parseValue(right), names = variables(node)
-      if (names.has(name.name) || (!name.of && AXES.includes(name.name) && !names.size)) continue
+      if (names.has(found.name) || (!found.of && !found.isDerived && AXES.includes(found.name) && !names.size)) continue
       body = node
-      x = name.of
+      x = found.of
+      name = left.trim()
       break
     }
+    isEquation = !body
     body ??= { t: 'sub', a: parseValue(sides[0]), b: parseValue(sides[1]) }
   }
+  x ??= axis
   const names = [...variables(body)]
   if (x !== 'y' && names.includes('y')) throw new Unreadable('Solve it for y first.')
   x ??= AXES.find(name => names.includes(name))
@@ -2502,9 +2708,7 @@ function read(source        )        {
   x ??= 'x'
   const letters = names.filter(name => name !== x)
   if (letters.length > MAX_LETTERS) throw new Unreadable('It has too many letters.')
-  const code = compile(body, x).join(' ')
-  if (code.length > MAX_CODE) throw new Unreadable('It is too long.')
-  return { latex, x, letters, code }
+  return { latex, body, x, letters, name, side, isEquation }
 }
 const SIGNS = { add: '+', sub: '-', mul: '*', div: '/', pow: '^' }
 /** A number that is a whole one over a power of ten, as every number in the LaTeX is. */
@@ -2536,7 +2740,596 @@ function compile(node      , x        )           {
   }
   return [...compile(node.a, x), ...compile(node.b, x), SIGNS[node.t]]
 }
-return { graph }
+return { typed, graph, derivative }
+})()
+const _elements = (() => {
+/** Symbol, name, weight, or mass number in brackets, and electronegativity. */
+const ROWS = `H Hydrogen 1.008 2.20|He Helium 4.0026|Li Lithium 6.94 0.98|Be Beryllium 9.0122 1.57|B Boron 10.81 2.04|C Carbon 12.011 2.55
+N Nitrogen 14.007 3.04|O Oxygen 15.999 3.44|F Fluorine 18.998 3.98|Ne Neon 20.180|Na Sodium 22.990 0.93|Mg Magnesium 24.305 1.31
+Al Aluminium 26.982 1.61|Si Silicon 28.085 1.90|P Phosphorus 30.974 2.19|S Sulfur 32.06 2.58|Cl Chlorine 35.45 3.16|Ar Argon 39.95
+K Potassium 39.098 0.82|Ca Calcium 40.078 1.00|Sc Scandium 44.956 1.36|Ti Titanium 47.867 1.54|V Vanadium 50.942 1.63|Cr Chromium 51.996 1.66
+Mn Manganese 54.938 1.55|Fe Iron 55.845 1.83|Co Cobalt 58.933 1.88|Ni Nickel 58.693 1.91|Cu Copper 63.546 1.90|Zn Zinc 65.38 1.65
+Ga Gallium 69.723 1.81|Ge Germanium 72.630 2.01|As Arsenic 74.922 2.18|Se Selenium 78.971 2.55|Br Bromine 79.904 2.96|Kr Krypton 83.798 3.00
+Rb Rubidium 85.468 0.82|Sr Strontium 87.62 0.95|Y Yttrium 88.906 1.22|Zr Zirconium 91.224 1.33|Nb Niobium 92.906 1.6|Mo Molybdenum 95.95 2.16
+Tc Technetium [97] 1.9|Ru Ruthenium 101.07 2.2|Rh Rhodium 102.91 2.28|Pd Palladium 106.42 2.20|Ag Silver 107.87 1.93|Cd Cadmium 112.41 1.69
+In Indium 114.82 1.78|Sn Tin 118.71 1.96|Sb Antimony 121.76 2.05|Te Tellurium 127.60 2.1|I Iodine 126.90 2.66|Xe Xenon 131.29 2.6
+Cs Caesium 132.91 0.79|Ba Barium 137.33 0.89|La Lanthanum 138.91 1.10|Ce Cerium 140.12 1.12|Pr Praseodymium 140.91 1.13|Nd Neodymium 144.24 1.14
+Pm Promethium [145]|Sm Samarium 150.36 1.17|Eu Europium 151.96|Gd Gadolinium 157.25 1.20|Tb Terbium 158.93|Dy Dysprosium 162.50 1.22
+Ho Holmium 164.93 1.23|Er Erbium 167.26 1.24|Tm Thulium 168.93 1.25|Yb Ytterbium 173.05|Lu Lutetium 174.97 1.27|Hf Hafnium 178.49 1.3
+Ta Tantalum 180.95 1.5|W Tungsten 183.84 2.36|Re Rhenium 186.21 1.9|Os Osmium 190.23 2.2|Ir Iridium 192.22 2.20|Pt Platinum 195.08 2.28
+Au Gold 196.97 2.54|Hg Mercury 200.59 2.00|Tl Thallium 204.38 1.62|Pb Lead 207.2 2.33|Bi Bismuth 208.98 2.02|Po Polonium [209] 2.0
+At Astatine [210] 2.2|Rn Radon [222]|Fr Francium [223]|Ra Radium [226] 0.9|Ac Actinium [227] 1.1|Th Thorium 232.04 1.3
+Pa Protactinium 231.04 1.5|U Uranium 238.03 1.38|Np Neptunium [237]|Pu Plutonium [244]|Am Americium [243]|Cm Curium [247]
+Bk Berkelium [247]|Cf Californium [251]|Es Einsteinium [252]|Fm Fermium [257]|Md Mendelevium [258]|No Nobelium [259]
+Lr Lawrencium [262]|Rf Rutherfordium [267]|Db Dubnium [268]|Sg Seaborgium [269]|Bh Bohrium [270]|Hs Hassium [269]
+Mt Meitnerium [277]|Ds Darmstadtium [281]|Rg Roentgenium [282]|Cn Copernicium [285]|Nh Nihonium [286]|Fl Flerovium [290]
+Mc Moscovium [290]|Lv Livermorium [293]|Ts Tennessine [294]|Og Oganesson [294]`
+const NOBLE = [2, 10, 18, 36, 54, 86, 118]
+function kindOf(n        )       {
+  if (n >= 57 && n <= 71) return 'lanthanide'
+  if (n >= 89 && n <= 103) return 'actinide'
+  if (n >= 109) return 'unknown'
+  if ([1, 6, 7, 8, 15, 16, 34].includes(n)) return 'nonmetal'
+  if ([5, 14, 32, 33, 51, 52].includes(n)) return 'metalloid'
+  if ([9, 17, 35, 53, 85].includes(n)) return 'halogen'
+  if (NOBLE.includes(n)) return 'noble'
+  if ([3, 11, 19, 37, 55, 87].includes(n)) return 'alkali'
+  if ([4, 12, 20, 38, 56, 88].includes(n)) return 'alkaline'
+  if ([13, 31, 49, 50, 81, 82, 83, 84].includes(n)) return 'post'
+  return 'transition'
+}
+function place(n        )                                           {
+  const period = NOBLE.findIndex(last => n <= last) + 1, before = period > 1 ? NOBLE[period - 2] : 0, after = NOBLE[period - 1] - n
+  if ((n >= 57 && n <= 71) || (n >= 89 && n <= 103)) return { period, group: null }
+  return { period, group: n - before <= 2 && n !== 2 ? n - before : 18 - after }
+}
+/** Those whose electrons don't fill up in the usual order. */
+const ODD = new Map(Object.entries({
+  Cr: '3d5 4s1', Cu: '3d10 4s1', Nb: '4d4 5s1', Mo: '4d5 5s1', Ru: '4d7 5s1', Rh: '4d8 5s1', Pd: '4d10', Ag: '4d10 5s1', La: '5d1 6s2', Ce: '4f1 5d1 6s2',
+  Gd: '4f7 5d1 6s2', Pt: '4f14 5d9 6s1', Au: '4f14 5d10 6s1', Ac: '6d1 7s2', Th: '6d2 7s2', Pa: '5f2 6d1 7s2', U: '5f3 6d1 7s2', Np: '5f4 6d1 7s2',
+  Cm: '5f7 6d1 7s2', Lr: '5f14 7s2 7p1',
+}))
+/** The shells after each noble gas, in the order they fill. */
+const FILL                       = [
+  [['1s', 2]], [['2s', 2], ['2p', 6]], [['3s', 2], ['3p', 6]], [['4s', 2], ['3d', 10], ['4p', 6]], [['5s', 2], ['4d', 10], ['5p', 6]],
+  [['6s', 2], ['4f', 14], ['5d', 10], ['6p', 6]], [['7s', 2], ['5f', 14], ['6d', 10], ['7p', 6]],
+]
+function configurationOf(n        , symbol        , symbols          )         {
+  const period = NOBLE.findIndex(last => n <= last) + 1, core = period > 1 ? NOBLE[period - 2] : 0
+  let left = n - core
+  const shells = FILL[period - 1].flatMap(([shell, most])           => {
+    const held = Math.min(left, most)
+    left -= held
+    return held ? [`${shell}${held}`] : []
+  })
+  const own = ODD.get(symbol) ?? shells.sort((a, b) => Number(a[0]) - Number(b[0]) || 'spdf'.indexOf(a[1]) - 'spdf'.indexOf(b[1])).join(' ')
+  return core ? `[${symbols[core - 1]}] ${own}` : own
+}
+const ELEMENTS            = (() => {
+  const rows = ROWS.split(/[|\n]/).map(row => row.split(' ')), symbols = rows.map(row => row[0])
+  return rows.map(([symbol, name, weight, electronegativity], index) => ({
+    number: index + 1, symbol, name, weight: Number(weight.replace(/[[\]]/g, '')), isMassNumber: weight.startsWith('['), kind: kindOf(index + 1), ...place(index + 1),
+    electronegativity: electronegativity ? Number(electronegativity) : null, configuration: configurationOf(index + 1, symbol, symbols),
+  }))
+})()
+const BY_SYMBOL = new Map(ELEMENTS.map(element => [element.symbol, element]))
+return { ELEMENTS, BY_SYMBOL }
+})()
+const _chem = (() => {
+const { BY_SYMBOL } = _elements
+const { Unreadable } = _latex
+const unread = (reason        )            => ({ status: 'unread', reason, latex: '', balanced: null, substances: [], counts: [] })
+function gcd(a        , b        )         {
+  a = a < 0n ? -a : a
+  b = b < 0n ? -b : b
+  while (b) [a, b] = [b, a % b]
+  return a
+}
+function over(n        , d        )           {
+  const by = gcd(n, d) || 1n
+  return d < 0n ? { n: -n / by, d: -d / by } : { n: n / by, d: d / by }
+}
+const NONE           = { n: 0n, d: 1n }
+const whole = (n        )           => ({ n: BigInt(n), d: 1n })
+const add = (a          , b          ) => over(a.n * b.d + b.n * a.d, a.d * b.d)
+const times = (a          , b          ) => over(a.n * b.n, a.d * b.d)
+const same = (a          , b          ) => a.n === b.n && a.d === b.d
+const show = (a          ) => (a.d === 1n ? String(a.n) : `${a.n}/${a.d}`)
+const LONGEST = 1000
+const MOST = 16
+const GROUP = '\\{(?:[^{}]|\\{[^{}]*\\})*\\}'
+const SUB = new Map([...'₀₁₂₃₄₅₆₇₈₉'].map((c, i) => [c, String(i)]))
+const RAISED = new Map([...'⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'].map((c, i) => [c, '0123456789+-'[i]]))
+/** Typed signs and LaTeX brought to one plain way of writing: H_{2}, SO_{4}^{2-}, -> and <->. */
+function plain(source        )         {
+  if (source.length > LONGEST) throw new Unreadable('It is too long.')
+  if (/\\\\|\n/.test(source.trim())) throw new Unreadable('It has more than one line. Circle one reaction at a time.')
+  let text = source.replace(/\$/g, '')
+    .replace(/[₀-₉]+/g, run => `_{${[...run].map(c => SUB.get(c)).join('')}}`)
+    .replace(/[⁰¹²³⁴-⁹⁺⁻]+/g, run => `^{${[...run].map(c => RAISED.get(c)).join('')}}`)
+    .replace(/[−–—]/g, '-').replace(/＋/g, '+').replace(/[·•⋅∙]/g, '*').replace(/[↑↓]/g, ' ')
+    .replace(/[→⟶➝➔⇒]/g, ' -> ').replace(/[⇌⇄⇋↔⟷⇆]/g, ' <-> ')
+  text = text.replace(new RegExp(`\\\\xrightarrow\\s*(?:\\[[^\\]]*\\])?\\s*${GROUP}`, 'g'), ' -> ')
+    .replace(new RegExp(`\\\\xrightleftharpoons\\s*(?:\\[[^\\]]*\\])?\\s*${GROUP}`, 'g'), ' <-> ')
+    .replace(new RegExp(`\\\\(?:overset|stackrel|underset)\\s*${GROUP}\\s*\\{?\\s*(?=\\\\(?:long)?right)`, 'g'), ' ')
+    .replace(/\\(?:rightleftharpoons|leftrightharpoons|rightleftarrows|leftrightarrows|(?:long)?leftrightarrow)(?![A-Za-z])/g, ' <-> ')
+    .replace(/\\(?:(?:long)?rightarrow|to|(?:Long)?[Rr]ightarrow|implies)(?![A-Za-z])/g, ' -> ')
+    .replace(/\\(?:uparrow|downarrow|left|right|displaystyle|limits)(?![A-Za-z])/g, ' ')
+    .replace(/\\(?:cdot|bullet)(?![A-Za-z])/g, '*').replace(/\\ell(?![A-Za-z])/g, 'l')
+    .replace(/\\[dt]?frac\s*\{\s*(\d+)\s*\}\s*\{\s*(\d+)\s*\}/g, ' $1/$2 ').replace(/\\[dt]?frac\s*(\d)\s*(\d)/g, ' $1/$2 ')
+    .replace(/\\(?:mathrm|mathsf|mathbf|mathit|mathnormal|text|textrm|textsf|operatorname|rm|ce)(?![A-Za-z])\s*/g, '')
+    .replace(/\\(?:quad|qquad)(?![A-Za-z])|\\[,;:! ]|~/g, ' ')
+  if (text.includes('\\')) throw new Unreadable(`It has something this can’t read as chemistry: ${/\\(?:[A-Za-z]+|.?)/.exec(text) [0]}`)
+  return text
+}
+/** (III) says how iron is charged, and isn't three atoms of iodine. */
+const ROMAN = /^\(\s*(?:I{1,3}|IV|VI{0,3}|IX|X)\s*\)/
+const STATE = /^\(\s*(s|l|g|aq)\s*\)/
+class Reader {
+  text
+  at = 0
+  constructor(text        ) { this.text = text }
+  get rest()         { return this.text.slice(this.at) }
+  /** Braces only group, as spaces only separate. */
+  skip()          {
+    const from = this.at
+    while (/[\s{}]/.test(this.text[this.at] ?? '')) this.at++
+    return /\s/.test(this.text.slice(from, this.at))
+  }
+  take(pattern        )                              {
+    const found = pattern.exec(this.rest)
+    if (!found || found.index) return undefined
+    this.at += found[0].length
+    return found
+  }
+  /** What stands after _ or ^, in braces or not. */
+  raised(bare        )         {
+    this.take(/^\s*/)
+    const group = this.take(/^\{([^{}]*)\}/)
+    if (group) return group[1].replace(/\s/g, '')
+    return this.take(bare)?.[0] ?? ''
+  }
+  side()            {
+    const found            = []
+    for (;;) {
+      found.push(this.species())
+      if (found.length > MOST) throw new Unreadable('It has too many substances.')
+      this.skip()
+      if (this.at >= this.text.length) return found
+      if (!this.take(/^\+/)) throw new Unreadable(`“${this.rest.trim().slice(0, 12)}” can’t be read there.`)
+    }
+  }
+  species()          {
+    this.skip()
+    const number = this.take(/^(\d+)\s*\/\s*(\d+)/), decimal = number ? undefined : this.take(/^(\d+)(?:\.(\d+))?/)
+    let coefficient = whole(1)
+    if (number) {
+      if (!Number(number[2])) throw new Unreadable('A number is divided by zero.')
+      coefficient = over(BigInt(number[1]), BigInt(number[2]))
+    } else if (decimal) coefficient = over(BigInt(decimal[1] + (decimal[2] ?? '')), 10n ** BigInt(decimal[2]?.length ?? 0))
+    if (!coefficient.n) throw new Unreadable('A substance has nothing of it.')
+    if (coefficient.n > 100000n || coefficient.d > 100000n) throw new Unreadable('A number in it is too large.')
+    if (number || decimal) this.take(/^\s*\*/)
+    this.skip()
+    const species          = { coefficient, chunks: [{ times: 1, parts: [] }], charge: 0, state: '', isElectron: false }
+    if (this.take(/^e(?![a-z])/)) species.isElectron = true
+    this.formula(species)
+    if (species.isElectron) {
+      if (species.charge !== -1) throw new Unreadable('Write an electron as e^-.')
+    } else if (species.chunks.some(chunk => !chunk.parts.length)) throw new Unreadable('A substance is missing.')
+    return species
+  }
+          formula(species         ) {
+    let isLoose = false, isCharged = false
+    for (;;) {
+      const from = this.at, isApart = this.skip()
+      const parts = species.chunks[species.chunks.length - 1].parts, next = this.text[this.at]
+      if (next === undefined) return
+      const state = this.take(STATE) ?? this.take(/^_\s*\{?\s*\(\s*(s|l|g|aq)\s*\)\s*\}?/)
+      if (state) {
+        species.state = state[1]
+        this.skip()
+        return
+      }
+      if (next === '+' || next === '-') {
+        const after = this.rest.slice(1).replace(/^[\s{}]+/, ''), ends = !after || after[0] === '+' || STATE.test(after)
+        if (next === '+' && (isCharged || !ends)) return
+        if (next === '-' && !ends) throw new Unreadable('Write formulas without bonds, and a charge with ^, as in Cl^-.')
+        if (isApart || isCharged) throw new Unreadable('Something is missing beside a sign.')
+        if (isLoose) throw new Unreadable('Write a charge with ^, as in Fe^3+ or SO4^2-.')
+        this.at++
+        species.charge = next === '+' ? 1 : -1
+        isCharged = true
+        continue
+      }
+      if (next === '^') {
+        this.at++
+        const text = this.raised(/^(?:\d*[+-]|[+-]\d*)/), found = /^(\d*)([+-])$|^([+-])(\d+)$/.exec(text)
+        if (isCharged || (!found && !/^(\++|-+)$/.test(text))) throw new Unreadable('A charge can’t be read. Write it as in SO4^2-.')
+        const size = found ? Number(found[1] || found[4] || 1) : text.length
+        if (!species.isElectron && !parts.length) throw new Unreadable('Reactions of nuclei can’t be balanced here.')
+        if (size > 20 || !size) throw new Unreadable('A charge can’t be read.')
+        species.charge = text.includes('+') ? size : -size
+        isCharged = true
+        continue
+      }
+      if (next === '_') {
+        const last = parts[parts.length - 1]
+        if (!last || last.count !== 1 || !isCharged) throw new Unreadable('A small number can’t be read.')
+        last.count = this.count().count
+        continue
+      }
+      if (isCharged || species.isElectron) {
+        this.at = from
+        throw new Unreadable('A plus sign or an arrow is missing after a charge.')
+      }
+      if (next === '*') {
+        this.at++
+        this.skip()
+        const many = Number(this.take(/^\d+/)?.[0] ?? 1)
+        if (!parts.length || !many || many > 1000) throw new Unreadable('What stands after the dot can’t be read.')
+        species.chunks.push({ times: many, parts: [] })
+        continue
+      }
+      isLoose = this.part(parts, 0)
+    }
+  }
+  /** An element or a bracket with its number. Whether the number was typed on the line. */
+          part(into        , depth        )          {
+    if (depth > 6) throw new Unreadable('It has too many brackets.')
+    if (ROMAN.test(this.rest)) throw new Unreadable('Leave out the Roman numeral, and give the charge as in Fe^3+.')
+    const open = this.take(/^[([]/)?.[0]
+    if (open) {
+      const inside         = [], close = open === '(' ? ')' : ']'
+      for (;;) {
+        this.skip()
+        if (this.text[this.at] === close) break
+        if (this.at >= this.text.length) throw new Unreadable('A bracket is missing or doesn’t match.')
+        this.part(inside, depth + 1)
+      }
+      this.at++
+      if (!inside.length) throw new Unreadable('A bracket has nothing in it.')
+      const { count, isLoose } = this.count()
+      into.push({ inside, open, count })
+      return isLoose
+    }
+    const rest = this.rest, two = /^[A-Z][a-z]/.exec(rest)?.[0], one = /^[A-Z]/.exec(rest)?.[0]
+    const symbol = two && BY_SYMBOL.has(two) ? two : one && BY_SYMBOL.has(one) ? one : undefined
+    if (!symbol) {
+      if (/^[a-z]/.test(rest)) throw new Unreadable('Elements begin with a capital letter, as in NaCl.')
+      if (/^\d/.test(rest)) throw new Unreadable('A number stands where a formula can’t have one.')
+      if (/^[)\]]/.test(rest)) throw new Unreadable('A bracket is missing or doesn’t match.')
+      throw new Unreadable(one ? `There is no element ${two ?? one}.` : `“${rest.slice(0, 1)}” can’t be read in a formula.`)
+    }
+    this.at += symbol.length
+    const { count, isLoose } = this.count()
+    into.push({ symbol, count })
+    return isLoose
+  }
+          count()                                      {
+    this.take(/^[{}]+(?=_)/)
+    let text                    , isLoose = false
+    if (!/^_\s*\{?\s*\(/.test(this.rest) && this.take(/^_/)) {
+      text = this.raised(/^\d+/)
+      if (!/^\d+$/.test(text)) throw new Unreadable('A small number can’t be read.')
+    } else {
+      text = this.take(/^\d+/)?.[0]
+      isLoose = text !== undefined
+    }
+    const count = Number(text ?? 1)
+    if (!count || count > 10000) throw new Unreadable('A small number is out of range.')
+    return { count, isLoose }
+  }
+}
+function read(source        )                                        {
+  let text = plain(source)
+  if (!/[^\s{}]/.test(text)) throw new Unreadable('There is nothing here to read.')
+  text = text.replace(/\^\s*-->/g, '^- ->')
+  if (/[A-Za-z0-9)\]]-->/.test(text)) throw new Unreadable('Leave a space before the arrow.')
+  const arrows = [...text.matchAll(/<-+>|<=+>|-+>|=+>/g)]
+  if (/<-|<=(?!=*>)/.test(text.replace(/<-+>|<=+>/g, ''))) throw new Unreadable('Write the reaction from left to right.')
+  if (!arrows.length) {
+    const equals = [...text.matchAll(/=/g)]
+    if (equals.length > 1) throw new Unreadable('It has more than one arrow.')
+    arrows.push(...equals)
+  } else if (/=/.test(text.replace(/<-+>|<=+>|-+>|=+>/g, ''))) throw new Unreadable('Write formulas without bonds, as in C2H4.')
+  if (arrows.length > 1) throw new Unreadable('It has more than one arrow.')
+  if (!arrows.length) return { sides: [new Reader(text).side()], arrow: '' }
+  const [arrow] = arrows, sides = [text.slice(0, arrow.index), text.slice(arrow.index + arrow[0].length)]
+  if (sides.some(side => !/[^\s{}]/.test(side))) throw new Unreadable('One side of the arrow is empty.')
+  return { sides: sides.map(side => new Reader(side).side()), arrow: arrow[0].startsWith('<') ? '\\rightleftharpoons ' : '\\rightarrow ' }
+}
+function count(parts        , by        , into                     ) {
+  for (const part of parts) {
+    if ('symbol' in part) into.set(part.symbol, (into.get(part.symbol) ?? 0) + part.count * by)
+    else count(part.inside, part.count * by, into)
+  }
+}
+function atoms(species         )                      {
+  const found = new Map                ()
+  for (const chunk of species.chunks) count(chunk.parts, chunk.times, found)
+  return found
+}
+function write(parts        )         {
+  return parts.map(part => ('symbol' in part ? part.symbol : `${part.open}${write(part.inside)}${part.open === '(' ? ')' : ']'}`)
+    + (part.count === 1 ? '' : `_{${part.count}}`)).join('')
+}
+function latexOf(species         )         {
+  const size = Math.abs(species.charge), sign = species.charge > 0 ? '+' : '-'
+  const charge = size ? `^{${size > 1 ? size : ''}${sign}}` : '', state = species.state ? `\\,(${species.state})` : ''
+  const body = species.isElectron ? 'e' : species.chunks.map(chunk => (chunk.times > 1 ? chunk.times : '') + write(chunk.parts)).join('\\cdot ')
+  return `\\mathrm{${body}${charge}${state}}`
+}
+function numbered(species         , by          )         {
+  const number = by.d !== 1n ? `\\frac{${by.n}}{${by.d}}` : by.n === 1n ? '' : String(by.n)
+  return number + latexOf(species)
+}
+function describe(species         , side        , needed                      )            {
+  const found = [...atoms(species)], weight = (symbol        ) => BY_SYMBOL.get(symbol) .weight
+  const mass = found.reduce((sum, [symbol, n]) => sum + weight(symbol) * n, 0)
+  return {
+    latex: latexOf(species), side, coefficient: show(species.coefficient), needed: needed ? show(needed) : null,
+    mass: species.isElectron ? null : Number(mass.toFixed(3)), isAbout: found.some(([symbol]) => BY_SYMBOL.get(symbol) .isMassNumber),
+    atoms: found.map(([symbol, n]) => ({ symbol, count: n, share: Number((weight(symbol) * n / mass * 100).toFixed(2)) })),
+  }
+}
+/** Every way to balance is a mix of these: the numbers that take each row to nothing. */
+function solutions(rows              , width        )               {
+  const left = rows.map(row => [...row]), pivots           = []
+  let top = 0
+  for (let column = 0; column < width && top < left.length; column++) {
+    const at = left.findIndex((row, index) => index >= top && row[column].n !== 0n)
+    if (at < 0) continue
+    ;[left[top], left[at]] = [left[at], left[top]]
+    const by = over(left[top][column].d, left[top][column].n)
+    left[top] = left[top].map(value => times(value, by))
+    for (let row = 0; row < left.length; row++) {
+      const lead = left[row][column]
+      if (row === top || !lead.n) continue
+      left[row] = left[row].map((value, index) => add(value, times({ n: -lead.n, d: lead.d }, left[top][index])))
+    }
+    pivots.push(column)
+    top++
+  }
+  const free = Array.from({ length: width }, (_, column) => column).filter(column => !pivots.includes(column))
+  return free.map(column => {
+    const found = Array.from({ length: width }, () => NONE)
+    found[column] = whole(1)
+    pivots.forEach((pivot, row) => { found[pivot] = { n: -left[row][column].n, d: left[row][column].d } })
+    return found
+  })
+}
+/** The same in the smallest whole numbers, or nothing when some would be zero or on the other side. */
+function smallest(values            )                         {
+  const down = values.reduce((all, { d }) => all / gcd(all, d) * d, 1n), numbers = values.map(({ n, d }) => n * (down / d))
+  const by = numbers.reduce((all, n) => gcd(all, n), 0n) || 1n, sign = numbers[0] < 0n ? -1n : 1n, small = numbers.map(n => n / by * sign)
+  return small.every(n => n > 0n) ? small.map(n => ({ n, d: 1n })) : undefined
+}
+const list = (words          ) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0])
+/** What a formula weighs, or whether a reaction balances and what would balance it. */
+function chemistry(source        )            {
+  try { return work(source) } catch (error) {
+    if (error instanceof Unreadable) return unread(error.message)
+    throw error
+  }
+}
+function work(source        )            {
+  const { sides, arrow } = read(source)
+  if (sides.length === 1) {
+    const latex = sides[0].map(species => numbered(species, species.coefficient)).join('+')
+    return { status: 'formula', reason: '', latex, balanced: null, substances: sides[0].map(species => describe(species, 0, undefined)), counts: [] }
+  }
+  const all = sides.flatMap((side, index) => side.map(species => ({ species, side: index, atoms: atoms(species) })))
+  const symbols = [...new Set(all.flatMap(({ atoms }) => [...atoms.keys()]))]
+  const amounts = [...symbols.map(symbol => ({ symbol, of: all.map(({ atoms }) => atoms.get(symbol) ?? 0) }))]
+  if (all.some(({ species }) => species.charge)) amounts.push({ symbol: '', of: all.map(({ species }) => species.charge) })
+  const counts = amounts.map(({ symbol, of }) => {
+    const [left, right] = [0, 1].map(side => all.reduce((sum, { species, side: own }, index) => (own === side ? add(sum, times(species.coefficient, whole(of[index]))) : sum), NONE))
+    return { symbol, left: show(left), right: show(right), agrees: same(left, right) }
+  })
+  const isBalanced = counts.every(({ agrees }) => agrees)
+  const ways = solutions(amounts.map(({ of }) => of.map((n, index) => whole(all[index].side ? -n : n))), all.length)
+  const needed = ways.length === 1 ? smallest(ways[0]) : undefined
+  const line = (by                             ) => [0, 1].map(side => all.flatMap(({ species, side: own }, index) => (own === side ? [numbered(species, by(index))] : [])).join('+')).join(arrow)
+  const reply = (status                     , reason        )            => ({
+    status, reason, latex: line(index => all[index].species.coefficient), balanced: needed ? line(index => needed[index]) : null,
+    substances: all.map(({ species, side }, index) => describe(species, side, needed?.[index])), counts,
+  })
+  if (isBalanced) {
+    const isSimplest = !needed || needed.every((n, index) => same(n, all[index].species.coefficient))
+    return reply('balanced', isSimplest ? '' : 'It balances, but not in the smallest whole numbers.')
+  }
+  if (needed) return reply('unbalanced', '')
+  if (ways.length > 1) return reply('many', 'It can be balanced in more than one way, so it has no single answer. It may be two reactions written as one.')
+  const alone = symbols.filter(symbol => [0, 1].some(side => all.every(item => item.side !== side || !item.atoms.has(symbol))))
+  if (alone.length) return reply('impossible', `${list(alone)} ${alone.length > 1 ? 'are' : 'is'} only on one side of the arrow.`)
+  return reply('impossible', 'No numbers can balance it. Check the formulas, and whether a substance is missing.')
+}
+return { chemistry }
+})()
+const _triangle = (() => {
+const { attempt } = _check
+const { typed } = _graph
+const { Unreadable, ending, parseValue, variables } = _latex
+const { TooBig } = _poly
+const SIDES = ['a', 'b', 'c']         , ANGLES = ['A', 'B', 'C']
+const HALF = Math.PI
+const MOST = 6
+/** What a typed number comes to: 2.5, 5/2, sqrt(3) or pi/6. */
+function read(source         )                     {
+  const text = String(source ?? '').trim()
+  if (!text) return undefined
+  const node = parseValue(ending(typed(text.replace(/−/g, '-').replace(/^(-?\d*),(\d+)$/, '$1.$2').replace(/°\s*$/, ''))))
+  if (variables(node).size) throw new Unreadable('Write a number, such as 2.5 or sqrt(3).')
+  const found = attempt(node, new Map())
+  if (typeof found === 'string') throw new Unreadable('It has no value.')
+  const value = Number(found.v >> 128n) / 2 ** 128
+  if (!Number.isFinite(value) || Math.abs(value) > 1e9) throw new Unreadable('It is too large.')
+  return value
+}
+/** What an angle is multiplied by to be in radians. One written with a degree sign is in degrees whatever was chosen. */
+const turning = (source         , radians         ) => (radians && !/°\s*$/.test(String(source ?? '')) ? 1 : HALF / 180)
+const near = (a        , b        ) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b))
+/** The last few figures are only rounding: 5, not 4.999999999999999. */
+const tidy = (n        ) => Number(n.toPrecision(12)) + 0
+/** "= 5" or "\approx 5.39". */
+function equals(n        , unit = '')         {
+  const places = Math.abs(n) >= 100 ? 1 : Math.abs(n) >= 1 ? 2 : 3, short = n && Math.abs(n) < 0.001 ? Number(n.toPrecision(2)) : Number(n.toFixed(places))
+  return `${near(short, n) ? '=' : '\\approx '}${written(short)}${unit}`
+}
+function written(n        )         {
+  const [front, power] = String(n + 0).split('e')
+  return power === undefined ? front : `${front}\\cdot 10^{${Number(power)}}`
+}
+/** `given` holds a, b, c, A, B and C as they were typed, empty where they aren't known. */
+function solveTriangle(given                         , radians = false)            {
+  const reply = (status                     , reason        , field                = null)            => ({ status, reason, field, triangles: [], steps: [] })
+  const known        = { side: [], angle: [] }, turn = radians ? 1 : HALF / 180
+  for (const name of [...SIDES, ...ANGLES]) {
+    let value
+    try { value = read(given?.[name]) } catch (error) {
+      if (error instanceof Unreadable || error instanceof TooBig) return reply('unread', error.message || 'It can’t be read.', name)
+      throw error
+    }
+    if (value !== undefined && value <= 0) return reply('impossible', 'Every side and angle has to be more than zero.', name)
+    const isSide = (SIDES                     ).includes(name), own = turning(given?.[name], radians)
+    if (!isSide && value !== undefined && value * own >= HALF - 1e-12) return reply('impossible', `An angle has to be less than ${radians ? 'π' : '180°'}.`, name)
+    if (isSide) known.side.push(value)
+    else known.angle.push(value === undefined ? undefined : value * own)
+  }
+  const sides = known.side.filter(value => value !== undefined).length, angles = known.angle.filter(value => value !== undefined).length
+  if (angles === 3 && !sides && Math.abs(total(known.angle) - HALF) > 0.01) return reply('impossible', `The angles have to add up to ${radians ? 'π' : '180°'}.`)
+  if (sides + angles < 3) return reply('more', 'Fill in three parts, with at least one side.')
+  if (!sides) return reply('more', 'The angles give its shape but not its size. Fill in a side too.')
+  const steps           = [], show = (angle        ) => equals(radians ? angle : angle / turn, radians ? '' : '^{\\circ}')
+  const { found, reason } = work(known, steps, show)
+  const fitting = found.filter(({ side, angle }) => side.every((value, i) => known.side[i] === undefined || Math.abs(value - known.side[i] ) <= 0.006 * known.side[i] )
+    && angle.every((value, i) => known.angle[i] === undefined || Math.abs(value - known.angle[i] ) <= 0.01))
+  if (!fitting.length) return reply('impossible', reason || 'These parts don’t belong to one triangle.')
+  return {
+    status: 'solved', reason: '', field: null, steps: fitting[0] === found[0] ? steps : [],
+    triangles: fitting.map(({ side: [a, b, c], angle }) => {
+      const [A, B, C] = angle.map(value => tidy(value / turn)), area = a * b * Math.sin(angle[2]) / 2
+      return { a: tidy(a), b: tidy(b), c: tidy(c), A, B, C, area: tidy(area), perimeter: tidy(a + b + c) }
+    }),
+  }
+}
+const total = (values                        ) => values.reduce        ((sum, value) => sum + (value ?? 0), 0)
+function work({ side, angle }       , steps          , show                           )                                     {
+  const none = (reason        ) => ({ found: [], reason }), others = (i        ) => [0, 1, 2].filter(j => j !== i)
+  const cosines = (sides          , i        ) => {
+    const [j, k] = others(i), cos = (sides[j] ** 2 + sides[k] ** 2 - sides[i] ** 2) / (2 * sides[j] * sides[k])
+    return Math.acos(Math.min(1, Math.max(-1, cos)))
+  }
+  const cosineLine = (i        , value        ) => {
+    const [j, k] = others(i)
+    steps.push(`\\cos ${ANGLES[i]}=\\frac{${SIDES[j]}^{2}+${SIDES[k]}^{2}-${SIDES[i]}^{2}}{2${SIDES[j]}${SIDES[k]}},\\; ${ANGLES[i]}${show(value)}`)
+  }
+  const lastLine = (i        , value        ) => {
+    const [j, k] = others(i)
+    steps.push(`${ANGLES[i]}=${show(HALF)[0] === '=' ? show(HALF).slice(1) : '\\pi'}-${ANGLES[j]}-${ANGLES[k]}${show(value)}`)
+  }
+  const sineLine = (i        , from        , value        ) =>
+    steps.push(`${SIDES[i]}=\\frac{${SIDES[from]}\\sin ${ANGLES[i]}}{\\sin ${ANGLES[from]}}${equals(value)}`)
+  const has = side.map(value => value !== undefined)
+  if (has.every(Boolean)) {
+    const sides = side            , longest = sides.indexOf(Math.max(...sides))
+    if (total(sides) - 2 * sides[longest] <= 1e-9 * sides[longest]) return none('The longest side has to be shorter than the other two together.')
+    const angles = sides.map((_, i) => cosines(sides, i)), [j, k] = others(longest)
+    cosineLine(longest, angles[longest])
+    cosineLine(j, angles[j])
+    lastLine(k, angles[k])
+    return { found: [{ side: sides, angle: angles }], reason: '' }
+  }
+  if (has.filter(Boolean).length === 2) {
+    const missing = has.indexOf(false), [j, k] = others(missing)
+    if (angle[missing] !== undefined) {
+      const sides = side.slice()            , between = angle[missing]
+      sides[missing] = Math.sqrt(Math.max(0, sides[j] ** 2 + sides[k] ** 2 - 2 * sides[j] * sides[k] * Math.cos(between)))
+      const angles = sides.map((_, i) => (i === missing ? between : cosines(sides, i)))
+      steps.push(near(between, HALF / 2) ? `${SIDES[missing]}=\\sqrt{${SIDES[j]}^{2}+${SIDES[k]}^{2}}${equals(sides[missing])}`
+        : `${SIDES[missing]}=\\sqrt{${SIDES[j]}^{2}+${SIDES[k]}^{2}-2${SIDES[j]}${SIDES[k]}\\cos ${ANGLES[missing]}}${equals(sides[missing])}`)
+      cosineLine(j, angles[j])
+      lastLine(k, angles[k])
+      return { found: [{ side: sides, angle: angles }], reason: '' }
+    }
+    const at = angle[j] !== undefined ? j : k, other = at === j ? k : j
+    const sine = side[other]  * Math.sin(angle[at] ) / side[at]
+    if (sine > 1 + 1e-9) return none(`Side ${SIDES[at]} is too short to reach.`)
+    const first = sine > 1 - 1e-9 ? HALF / 2 : Math.asin(sine), found          = []
+    for (const second of near(first, HALF / 2) ? [first] : [first, HALF - first]) {
+      const third = HALF - angle[at]  - second
+      if (third <= 1e-9) continue
+      const angles           = [], sides = side.slice()
+      angles[at] = angle[at]
+      angles[other] = second
+      angles[missing] = third
+      sides[missing] = side[at]  * Math.sin(third) / Math.sin(angle[at] )
+      if (!found.length) {
+        steps.push(`\\sin ${ANGLES[other]}=\\frac{${SIDES[other]}\\sin ${ANGLES[at]}}{${SIDES[at]}},\\; ${ANGLES[other]}${show(second)}`)
+        lastLine(missing, third)
+        sineLine(missing, at, sides[missing])
+      }
+      found.push({ side: sides, angle: angles })
+    }
+    return { found, reason: found.length ? '' : `Side ${SIDES[at]} is too short for so wide an angle.` }
+  }
+  const angles = angle.slice()            , missing = angle.indexOf(undefined)
+  if (missing >= 0) {
+    angles[missing] = HALF - total(angle)
+    if (angles[missing] <= 1e-9) return none('Two of the angles are already too wide for a triangle.')
+    lastLine(missing, angles[missing])
+  } else if (Math.abs(total(angles) - HALF) > 0.01) return none('The angles don’t add up to half a turn.')
+  const from = has.indexOf(true), sides = angles.map(value => side[from]  * Math.sin(value) / Math.sin(angles[from]))
+  for (const i of others(from)) sineLine(i, from, sides[i])
+  return { found: [{ side: sides, angle: angles }], reason: '' }
+}
+/** Each is typed as its two parts, or as its length and its angle. */
+function addVectors(given         , radians = false)          {
+  const reply = (status                   , reason        , at                = null)          =>
+    ({ status, reason, at, vectors: [], sum: null, dot: null, between: null, steps: [] })
+  if (given.length > MOST) return reply('unread', 'There are too many vectors.')
+  const turn = radians ? 1 : HALF / 180, own           = [], names           = []
+  const vector = (x        , y        )         => {
+    const size = Math.hypot(x, y), least = 1e-12 * Math.max(1, size)
+    ;[x, y] = [Math.abs(x) < least ? 0 : tidy(x), Math.abs(y) < least ? 0 : tidy(y)]
+    const angle = Math.atan2(y, x)
+    return { x, y, size: tidy(size), angle: size < 1e-12 ? null : tidy((angle < 0 ? angle + 2 * HALF : angle) / turn) }
+  }
+  for (const [index, one] of given.entries()) {
+    try {
+      const first = read(one?.first), second = read(one?.second)
+      if (first === undefined && second === undefined) continue
+      if (first === undefined || second === undefined) return reply('more', one?.isPolar ? 'Fill in its length and its angle.' : 'Fill in both of its parts.', index)
+      if (one?.isPolar && first < 0) return reply('unread', 'A length can’t be less than zero.', index)
+      const angle = second * turning(one?.second, radians)
+      own.push({ ...(one?.isPolar ? vector(first * Math.cos(angle), first * Math.sin(angle)) : vector(first, second)), at: index })
+      names.push(`\\vec{${'abcdef'[index]}}`)
+    } catch (error) {
+      if (error instanceof Unreadable || error instanceof TooBig) return reply('unread', error.message || 'It can’t be read.', index)
+      throw error
+    }
+  }
+  if (!own.length) return reply('more', 'Fill in a vector.')
+  const sum = vector(own.reduce((all, { x }) => all + x, 0), own.reduce((all, { y }) => all + y, 0))
+  const show = (angle        ) => equals(angle, radians ? '' : '^{\\circ}'), pair = ({ x, y }        ) => `(${short(x)},\\,${short(y)})`
+  const isRough = [sum.x, sum.y].some(n => !near(Number(short(n)), n))
+  const steps = [`\\vec{R}=${names.join('+')}${isRough ? '\\approx ' : '='}${pair(sum)}`, `|\\vec{R}|=\\sqrt{R_{x}^{2}+R_{y}^{2}}${equals(sum.size)}`]
+  if (sum.angle !== null) steps.push(`\\theta ${show(sum.angle)}`)
+  let dot                = null, between                = null
+  if (own.length === 2) {
+    const [a, b] = own
+    dot = tidy(a.x * b.x + a.y * b.y)
+    steps.push(`${names[0]}\\cdot ${names[1]}${equals(dot)}`)
+    if (a.angle !== null && b.angle !== null) {
+      between = tidy(Math.abs(Math.atan2(a.x * b.y - a.y * b.x, dot)) / turn)
+      steps.push(`\\cos\\varphi=\\frac{${names[0]}\\cdot ${names[1]}}{|${names[0]}||${names[1]}|},\\; \\varphi ${show(between)}`)
+    }
+  }
+  return { status: 'solved', reason: '', at: null, vectors: own, sum, dot, between, steps }
+}
+const short = (n        ) => (n && Math.abs(n) < 0.01 ? String(Number(n.toPrecision(2))) : String(Number(n.toFixed(2)) + 0))
+return { solveTriangle, addVectors }
 })()
 const reply = (work, otherwise) => { try { return JSON.stringify(work()) } catch { return JSON.stringify(otherwise) } }
 const parsed = text => { try { return JSON.parse(text) } catch { return null } }
@@ -2549,5 +3342,15 @@ return {
   },
   checkUnits: latex => reply(() => _units.checkUnits(String(latex)), { status: 'unread', reason: '' }),
   graphMath: source => reply(() => _graph.graph(String(source)), { reason: 'It can’t be drawn.' }),
+  deriveMath: (source, axis) => reply(() => _graph.derivative(String(source), axis ? String(axis) : undefined), { reason: 'Its derivative can’t be found.' }),
+  chemMath: source => reply(() => _chem.chemistry(String(source)), { status: 'unread', reason: 'It can’t be read.', latex: '', balanced: null, substances: [], counts: [] }),
+  elementTable: () => reply(() => _elements.ELEMENTS, []),
+  triangleMath: (given, radians) => reply(() => _triangle.solveTriangle(parsed(given) ?? {}, Boolean(radians)),
+    { status: 'unread', reason: 'It can’t be worked out.', field: null, triangles: [], steps: [] }),
+  vectorMath: (given, radians) => {
+    const all = parsed(given)
+    return reply(() => _triangle.addVectors(Array.isArray(all) ? all : [], Boolean(radians)),
+      { status: 'unread', reason: 'It can’t be worked out.', at: null, vectors: [], sum: null, dot: null, between: null, steps: [] })
+  },
 }
 })();

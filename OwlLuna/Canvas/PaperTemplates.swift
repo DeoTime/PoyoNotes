@@ -173,6 +173,15 @@ extension PageRenderer {
             drawWeekPlanner(rules, ink: ink, unit: unit)
         case .storyboard:
             drawStoryboard(rules, ink: ink, unit: unit)
+        case .axes:
+            drawAxes(rules, ink: ink, unit: unit)
+        case .polar:
+            drawPolar(rules, ink: ink, unit: unit)
+        case .semiLog, .logLog:
+            drawLog(rules, ink: ink, unit: unit, bothWays: template == .logLog)
+        case .hexagonal:
+            rules.hexagons(side: 26 * unit)
+            rules.stroke(ink.line.withAlphaComponent(ink.grid))
         }
         ctx.restoreGState()
     }
@@ -302,6 +311,111 @@ extension PageRenderer {
     }
 }
 
+/// Paper for maths and science.
+extension PageRenderer {
+    /// A grid with an x and a y axis through the middle of the page.
+    private static func drawAxes(_ rules: TemplateRules, ink: TemplateInk, unit: CGFloat) {
+        let ctx = rules.ctx, step = 24 * unit, margin = 40 * unit
+        let middle = CGPoint(x: rules.size.width / 2, y: rules.size.height / 2)
+        // The least bit more, so that rounding doesn't cost a column at some widths. A page may be too low for any rows.
+        let across = max(0, Int((middle.x - margin) / step + 0.001)), up = max(0, Int((middle.y - margin) / step + 0.001))
+        let left = middle.x - CGFloat(across) * step, right = middle.x + CGFloat(across) * step
+        let top = middle.y - CGFloat(up) * step, bottom = middle.y + CGFloat(up) * step
+        let columns = (-across...across).filter { $0 != 0 }, rows = (-up...up).filter { $0 != 0 }
+        rules.vLines(columns.map { middle.x + CGFloat($0) * step }, from: top, to: bottom)
+        rules.hLines(rows.map { middle.y + CGFloat($0) * step }, from: left, to: right)
+        rules.stroke(ink.line.withAlphaComponent(ink.grid))
+
+        ctx.setLineWidth(max(0.75, 1.5 * unit))
+        rules.hLines([middle.y], from: left - 12 * unit, to: right + 12 * unit)
+        rules.vLines([middle.x], from: top - 12 * unit, to: bottom + 12 * unit)
+        for column in columns { rules.vLines([middle.x + CGFloat(column) * step], from: middle.y - 4 * unit, to: middle.y + 4 * unit) }
+        for row in rows { rules.hLines([middle.y + CGFloat(row) * step], from: middle.x - 4 * unit, to: middle.x + 4 * unit) }
+        let end = CGPoint(x: right + 12 * unit, y: middle.y), peak = CGPoint(x: middle.x, y: top - 12 * unit), long = 10 * unit, wide = 5 * unit
+        rules.pieces([CGPoint(x: end.x - long, y: end.y - wide), end, CGPoint(x: end.x - long, y: end.y + wide)])
+        rules.pieces([CGPoint(x: peak.x - wide, y: peak.y + long), peak, CGPoint(x: peak.x + wide, y: peak.y + long)])
+        rules.stroke(ink.strong)
+        TemplateText.draw("x", size: 15 * unit, color: ink.strong, at: CGPoint(x: end.x, y: end.y - 12 * unit), alignment: .center, in: rules)
+        TemplateText.draw("y", size: 15 * unit, color: ink.strong, at: CGPoint(x: peak.x + 16 * unit, y: peak.y + 8 * unit), alignment: .center, in: rules)
+    }
+
+    /// Ten circles about the middle, and a ray every 15 degrees.
+    private static func drawPolar(_ rules: TemplateRules, ink: TemplateInk, unit: CGFloat) {
+        let ctx = rules.ctx, middle = CGPoint(x: rules.size.width / 2, y: rules.size.height / 2)
+        let radius = min(middle.x, middle.y) - 40 * unit, step = radius / 10
+        /// The direction at a whole number of degrees, anticlockwise from the right.
+        let ways = (0...360).map { CGPoint(x: cos(CGFloat($0) * .pi / 180), y: -sin(CGFloat($0) * .pi / 180)) }
+        func circle(_ ring: Int) {
+            let r = CGFloat(ring) * step
+            rules.pieces(ways.map { CGPoint(x: middle.x + $0.x * r, y: middle.y + $0.y * r) })
+        }
+        func ray(_ degrees: Int, from ring: Int) {
+            rules.pieces((ring * 2...20).map { half in
+                let r = CGFloat(half) * step / 2
+                return CGPoint(x: middle.x + ways[degrees].x * r, y: middle.y + ways[degrees].y * r)
+            })
+        }
+        for ring in 1...10 where ring % 5 != 0 { circle(ring) }
+        // Fewer rays reach the middle, where they would run together.
+        for degrees in stride(from: 15, to: 360, by: 15) where degrees % 90 != 0 { ray(degrees, from: degrees % 30 == 0 ? 1 : 2) }
+        rules.stroke(ink.line.withAlphaComponent(min(1, ink.grid * 1.4)))
+        circle(5)
+        circle(10)
+        rules.stroke(ink.line)
+        ctx.setLineWidth(max(0.75, 1.25 * unit))
+        rules.hLines([middle.y], from: middle.x - radius, to: middle.x + radius)
+        rules.vLines([middle.x], from: middle.y - radius, to: middle.y + radius)
+        rules.stroke(ink.strong)
+        for degrees in stride(from: 0, to: 360, by: 30) {
+            let r = radius + 21 * unit
+            TemplateText.draw("\(degrees)°", size: 12 * unit, color: ink.strong,
+                              at: CGPoint(x: middle.x + ways[degrees].x * r, y: middle.y + ways[degrees].y * r + 4 * unit), alignment: .center, in: rules)
+        }
+    }
+
+    /// Powers of ten up the page, and with `bothWays` across it too.
+    private static func drawLog(_ rules: TemplateRules, ink: TemplateInk, unit: CGFloat, bothWays: Bool) {
+        let area = CGRect(x: 72 * unit, y: 80 * unit, width: 696 * unit, height: rules.size.height - 136 * unit)
+        /// How far along a side each line is: the powers of ten, the whole numbers between them, and a few more where there is room.
+        func scale(_ length: CGFloat) -> (powers: [CGFloat], wholes: [CGFloat], parts: [CGFloat]) {
+            let count = max(1, Int((length / (300 * unit)).rounded())), one = length / CGFloat(count)
+            func marks(_ values: [CGFloat]) -> [CGFloat] { (0..<count).flatMap { power in values.map { (CGFloat(power) + log10($0)) * one } } }
+            return ((0...count).map { CGFloat($0) * one }, marks([2, 3, 4, 5, 6, 7, 8, 9]), marks([1.2, 1.4, 1.6, 1.8, 2.5, 3.5, 4.5]))
+        }
+        let up = scale(area.height), across = scale(area.width)
+        func rows(_ places: [CGFloat]) { rules.hLines(places.map { area.maxY - $0 }, from: area.minX, to: area.maxX) }
+        func columns(_ places: [CGFloat]) { rules.vLines(places.map { area.minX + $0 }, from: area.minY, to: area.maxY) }
+        let even = (0...30).map { CGFloat($0) * area.width / 30 }
+
+        rows(up.parts)
+        if bothWays { columns(across.parts) }
+        rules.stroke(ink.line.faded(0.45))
+        rows(up.wholes)
+        columns(bothWays ? across.wholes : even.indices.filter { $0 % 5 != 0 }.map { even[$0] })
+        rules.stroke(ink.line.faded(0.8))
+        rules.ctx.setLineWidth(max(0.75, 1.25 * unit))
+        rows(up.powers)
+        columns(bothWays ? across.powers : even.indices.filter { $0 % 5 == 0 }.map { even[$0] })
+        rules.stroke(ink.strong.faded(0.8))
+
+        /// The first figure of the number a line stands for.
+        func figures(_ scale: (powers: [CGFloat], wholes: [CGFloat], parts: [CGFloat])) -> [(text: String, place: CGFloat)] {
+            var all: [(text: String, place: CGFloat)] = scale.powers.map { (text: "1", place: $0) }
+            for (index, place) in scale.wholes.enumerated() { all.append((text: String(index % 8 + 2), place: place)) }
+            return all
+        }
+        for figure in figures(up) {
+            TemplateText.draw(figure.text, size: 10 * unit, color: ink.strong, at: CGPoint(x: area.minX - 8 * unit, y: area.maxY - figure.place + 3.5 * unit),
+                              alignment: .right, in: rules)
+        }
+        guard bothWays else { return }
+        for figure in figures(across) {
+            TemplateText.draw(figure.text, size: 10 * unit, color: ink.strong, at: CGPoint(x: area.minX + figure.place, y: area.maxY + 16 * unit),
+                              alignment: .center, in: rules)
+        }
+    }
+}
+
 /// Adds only the rules that reach the context's clip, padded so antialiased edges and dots still meet at tile seams.
 struct TemplateRules {
     let ctx: CGContext
@@ -390,6 +504,32 @@ struct TemplateRules {
         }
     }
 
+    /// Joins points up with a line of its own for each piece, so that a curve rasterises identically across tile seams.
+    func pieces(_ points: [CGPoint]) {
+        for (start, end) in zip(points, points.dropFirst()) {
+            guard max(start.x, end.x) >= visible.minX, min(start.x, end.x) <= visible.maxX,
+                  max(start.y, end.y) >= visible.minY, min(start.y, end.y) <= visible.maxY else { continue }
+            ctx.move(to: start)
+            ctx.addLine(to: end)
+        }
+    }
+
+    /// Hexagons standing on a corner, as rings are drawn in organic chemistry.
+    func hexagons(side: CGFloat) {
+        let across = side * CGFloat(3).squareRoot(), up = side * 1.5
+        let area = visible.intersection(CGRect(origin: .zero, size: size))
+        guard !area.isNull, side > 0 else { return }
+        for row in Int((area.minY / up).rounded(.down)) - 1...Int((area.maxY / up).rounded(.up)) + 1 {
+            let y = CGFloat(row) * up, shift = row % 2 == 0 ? 0 : across / 2
+            for column in Int((area.minX / across).rounded(.down)) - 1...Int((area.maxX / across).rounded(.up)) + 1 {
+                // Three sides of each: the rest belong to those beside it.
+                let x = CGFloat(column) * across + shift
+                pieces([CGPoint(x: x - across / 2, y: y - side / 2), CGPoint(x: x, y: y - side), CGPoint(x: x + across / 2, y: y - side / 2),
+                        CGPoint(x: x + across / 2, y: y + side / 2)])
+            }
+        }
+    }
+
     func stroke(_ color: UIColor) {
         ctx.setStrokeColor(color.cgColor)
         ctx.strokePath()
@@ -405,7 +545,7 @@ enum TemplateText {
         let days: [String]
     }
 
-    enum Alignment { case left, right }
+    enum Alignment { case left, center, right }
 
     private static let lines = LRUCache<SharedLine>(capacity: 128)
     private static let cachedLabels = LRUCache<Labels>(capacity: 4)
@@ -429,7 +569,11 @@ enum TemplateText {
     static func draw(_ string: String, size: CGFloat, color: UIColor, at point: CGPoint, alignment: Alignment, in rules: TemplateRules) {
         guard let line = line(string, size: size, color: color)?.line else { return }
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        let x = alignment == .right ? point.x - width : point.x
+        let x = switch alignment {
+        case .left: point.x
+        case .center: point.x - width / 2
+        case .right: point.x - width
+        }
         guard CGRect(x: x, y: point.y - size, width: width, height: size * 1.3).intersects(rules.visible) else { return }
         let ctx = rules.ctx
         ctx.saveGState()

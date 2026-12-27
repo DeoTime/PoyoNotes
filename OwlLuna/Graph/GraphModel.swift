@@ -9,10 +9,12 @@ struct GraphReading: Decodable, Sendable, Equatable {
     var letters: [String]?
     var code: String?
     var reason: String?
+    /// For an inequality.
+    var side: Graph.Side?
 
     var function: Graph.Function? {
         guard let latex, let code else { return nil }
-        return Graph.Function(latex: latex, variable: x ?? "x", code: code)
+        return Graph.Function(latex: latex, variable: x ?? "x", code: code, side: side)
     }
 }
 
@@ -32,12 +34,23 @@ final class GraphModel {
         fileprivate var readText: String?
 
         var isBlank: Bool { text.allSatisfy(\.isWhitespace) }
+        /// Whether it is a curve with a slope and an area, and not the edge of an inequality.
+        var isCurve: Bool { function != nil && function?.side == nil }
         fileprivate var isReady: Bool { isBlank || readText == text && reason == nil && function != nil }
     }
 
     private(set) var rows: [Row]
     private(set) var window: Graph.Window
     var showsPoints: Bool
+    /// The row with the tangent, and where it touches.
+    private(set) var tangentRow: Row.ID?
+    private(set) var tangentX = 0.0
+    /// The row with the area, and what it goes between.
+    private(set) var areaRow: Row.ID?
+    private(set) var areaFrom = 0.0
+    private(set) var areaTo = 1.0
+    /// Why there is no derivative, to be said once.
+    var noDerivative: String?
     /// Width over height of the graph on the page.
     let ratio: Double
     /// Every letter met so far, so that a slider is still where it was when its letter comes back.
@@ -46,14 +59,17 @@ final class GraphModel {
     /// Until someone moves the graph it goes to where there is something to see.
     @ObservationIgnored private var isWindowChosen: Bool
     @ObservationIgnored private let reader: @Sendable (String) async -> GraphReading
+    @ObservationIgnored private let deriver: @Sendable (String, String) async -> GraphReading
 
-    /// Opens `graph`, or starts one with the formulas in `latex`.
+    /// Opens `graph`, or starts one with the formulas in `latex`. `deriver` is given a formula and the letter along its axis.
     init(_ graph: Graph? = nil, latex: String = "", ratio: Double = 4.0 / 3,
-         reader: @escaping @Sendable (String) async -> GraphReading = { await SolveChecker.shared.graph($0) }) {
+         reader: @escaping @Sendable (String) async -> GraphReading = { await SolveChecker.shared.graph($0) },
+         deriver: @escaping @Sendable (String, String) async -> GraphReading = { await SolveChecker.shared.derivative($0, along: $1) }) {
         let ratio = ratio.isFinite && ratio > 0 ? ratio : 4.0 / 3
         original = graph
         self.ratio = ratio
         self.reader = reader
+        self.deriver = deriver
         letters = graph?.letters ?? []
         showsPoints = graph?.showsPoints ?? true
         window = graph?.window ?? .usual(ratio: ratio)
@@ -63,6 +79,8 @@ final class GraphModel {
         } else {
             rows = zip(GraphModel.formulas(in: latex), GraphModel.tints + GraphModel.tints).map { Row(text: $0, tint: $1) }
         }
+        if let tangent = graph?.tangent { (tangentRow, tangentX) = (rows[tangent.function].id, tangent.x) }
+        if let area = graph?.area { (areaRow, areaFrom, areaTo) = (rows[area.function].id, area.from, area.to) }
     }
 
     private static let tints: [TextBox.Tint] = [.cobalt, .tomato, .moss, .plum, .ink]
@@ -86,12 +104,15 @@ final class GraphModel {
     }
 
     var graph: Graph {
-        let functions = rows.compactMap { row -> Graph.Function? in
+        let drawn = rows.filter { $0.function != nil }
+        let functions = drawn.compactMap { row -> Graph.Function? in
             var function = row.function
             function?.tint = row.tint
             return function
         }
-        return Graph(functions: functions, letters: sliders, window: window, showsPoints: showsPoints)
+        let tangent = drawn.firstIndex { $0.id == tangentRow && $0.isCurve }.map { Graph.Tangent(function: $0, x: tangentX) }
+        let area = drawn.firstIndex { $0.id == areaRow && $0.isCurve }.map { Graph.Area(function: $0, from: areaFrom, to: areaTo) }
+        return Graph(functions: functions, letters: sliders, window: window, showsPoints: showsPoints, tangent: tangent, area: area)
     }
 
     /// Whether everything typed is on the graph, and it would be read back as it is.
@@ -131,8 +152,52 @@ final class GraphModel {
     /// The last row is only emptied, so that there is always one to type in.
     func remove(_ id: Row.ID) {
         rows.removeAll { $0.id == id }
+        // The next curve to have one finds a place of its own.
+        if tangentRow == id { tangentRow = nil }
+        if areaRow == id { areaRow = nil }
         if rows.isEmpty { add() }
     }
+
+    /// Adds the derivative of a row under it, or says why it has none.
+    func addDerivative(of id: Row.ID) async {
+        guard canAdd, let function = rows.first(where: { $0.id == id })?.function else { return }
+        let reading = await deriver(SolveAnswer.clean(function.latex), function.variable)
+        // More may have been typed or added meanwhile.
+        guard canAdd, let index = rows.firstIndex(where: { $0.id == id }), rows[index].function == function else { return }
+        guard let latex = reading.latex, reading.function != nil else { return noDerivative = reading.reason ?? String(localized: "This has no derivative that can be worked out here.") }
+        let used = rows.map(\.tint), row = Row(text: latex, tint: Self.tints.first { !used.contains($0) } ?? .cobalt)
+        rows.insert(row, at: index + 1)
+        // As it was worked out, and not read again: y' = t doesn't say that it goes along x.
+        take(reading, for: latex, at: index + 1)
+    }
+
+    /// Puts the tangent on a row's curve, or takes it off.
+    func toggleTangent(_ id: Row.ID) {
+        guard tangentRow != id else { return tangentRow = nil }
+        // In the middle, or where there is a curve to touch.
+        let places = [0.5, 0.6, 0.75, 0.4, 0.25].map { GraphNumber.stepped(window.minX + window.width * $0, over: window.width) }
+        let program = rows.first { $0.id == id }?.function.flatMap { GraphProgram($0.code, letters: letters) }
+        if tangentRow == nil { tangentX = places.first { place in program.map { GraphMath.tangent($0, at: place, in: window) != nil } ?? false } ?? places[0] }
+        tangentRow = id
+    }
+
+    func toggleArea(_ id: Row.ID) {
+        guard areaRow != id else { return areaRow = nil }
+        if areaRow == nil {
+            areaFrom = window.minX < 0 && window.maxX > 0 ? 0 : GraphNumber.stepped(window.minX + window.width / 4, over: window.width)
+            areaTo = GraphNumber.stepped(areaFrom + (window.maxX - areaFrom) / 4, over: window.width)
+        }
+        areaRow = id
+    }
+
+    /// A dragged tangent stops at places that are short to write.
+    func slideTangent(to x: Double) { touch(at: min(max(GraphNumber.stepped(x, over: window.width), window.minX), window.maxX)) }
+
+    func touch(at x: Double) { tangentX = Self.kept(x) }
+
+    func measure(from: Double, to: Double) { (areaFrom, areaTo) = (Self.kept(from), Self.kept(to)) }
+
+    private static func kept(_ value: Double) -> Double { value.isFinite ? min(max(value, -Graph.Letter.limit), Graph.Letter.limit) : 0 }
 
     func write(_ text: String, in id: Row.ID) {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
@@ -151,6 +216,11 @@ final class GraphModel {
         var reading: GraphReading?
         if !row.isBlank { reading = await reader(SolveAnswer.clean(text)) }
         guard let index = rows.firstIndex(where: { $0.id == id }), rows[index].text == text else { return }
+        take(reading, for: text, at: index)
+    }
+
+    /// Puts what a row's text came to on the graph, or why it can't be there. Nil is for a blank row.
+    private func take(_ reading: GraphReading?, for text: String, at index: Int) {
         rows[index].readText = text
         rows[index].reason = nil
         guard let reading else { return rows[index].function = nil }

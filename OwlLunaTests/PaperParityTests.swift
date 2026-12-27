@@ -320,6 +320,14 @@ final class PaperParityTests: XCTestCase {
         print("TILE AT 5x (median, densest tile): \(report.joined(separator: ", "))")
     }
 
+    func testEveryPaperIsDrawnOnAPageOfAnyShape() {
+        for size in [CGSize(width: 612, height: 20), CGSize(width: 612, height: 23), CGSize(width: 120, height: 4), CGSize(width: 40, height: 2000)] {
+            for template in PaperTemplate.allCases {
+                _ = Bitmap(size: size) { PageRenderer.drawTemplate(template, color: .white, in: $0, size: size) }
+            }
+        }
+    }
+
     func testPaperFamiliesCoverEveryTemplateOnce() {
         let listed = PaperFamily.allCases.flatMap(\.templates)
         XCTAssertEqual(listed.count, PaperTemplate.allCases.count)

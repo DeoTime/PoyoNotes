@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What can be done with circled maths, besides moving it about.
 enum InkTool: String, CaseIterable, Identifiable {
-    case solve, work, graph, table, formula
+    case solve, work, reaction, graph, table, formula
 
     var id: String { rawValue }
 
@@ -11,6 +11,7 @@ enum InkTool: String, CaseIterable, Identifiable {
         switch self {
         case .solve: "Solve"
         case .work: "Check My Work"
+        case .reaction: "Check Reaction"
         case .graph: "Graph"
         case .table: "Table to Stats"
         case .formula: "Turn into Formula"
@@ -21,6 +22,7 @@ enum InkTool: String, CaseIterable, Identifiable {
         switch self {
         case .solve: "x.squareroot"
         case .work: "checklist"
+        case .reaction: "testtube.2"
         case .graph: "chart.xyaxis.line"
         case .table: "tablecells"
         case .formula: "textformat.superscript"

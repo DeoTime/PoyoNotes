@@ -62,6 +62,8 @@ struct GraphEditor: View {
                 VStack(alignment: .leading, spacing: Space.x5) {
                     GraphRows(model: model)
                     GraphSliders(model: model)
+                    GraphTangentControls(model: model)
+                    GraphAreaControls(model: model)
                     GraphPointsToggle(model: model)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,6 +137,7 @@ struct GraphRows: View {
                 Text("That needs more sliders than a graph has room for. Use fewer letters.").font(.footnote).foregroundStyle(Color.tomato)
             }
         }
+        .notice("No Derivative", message: Binding(get: { model.noDerivative }, set: { model.noDerivative = $0 }))
     }
 }
 
@@ -148,6 +151,7 @@ private struct GraphRow: View {
             HStack(spacing: Space.x2) {
                 GraphTintMenu(tint: Binding(get: { row.tint }, set: { model.paint($0, row.id) }))
                 field
+                GraphCalculusMenu(model: model, row: row)
                 Button { model.remove(row.id) } label: { Label("Remove Function", systemImage: "trash").labelStyle(.iconOnly) }
                     .buttonStyle(.plateIcon)
                     .disabled(model.rows.count == 1 && row.isBlank)
@@ -177,6 +181,117 @@ private struct GraphRow: View {
             .focused($focused)
             .owlLunaField(focused: focused) { focused = true }
             .accessibilityIdentifier("graph.function")
+    }
+}
+
+/// What calculus adds to a curve.
+private struct GraphCalculusMenu: View {
+    let model: GraphModel
+    let row: GraphModel.Row
+
+    var body: some View {
+        OwlLunaMenu {
+            Button { Task { await model.addDerivative(of: row.id) } } label: { Label("Add Derivative", systemImage: "function") }
+                .disabled(!model.canAdd)
+                .accessibilityIdentifier("graph.derivative")
+            Button { model.toggleTangent(row.id) } label: { Label("Tangent Line", systemImage: "line.diagonal") }
+                .menuChosen(model.tangentRow == row.id)
+                .accessibilityIdentifier("graph.tangent")
+            Button { model.toggleArea(row.id) } label: { Label("Area Under Curve", systemImage: "chart.line.flattrend.xyaxis") }
+                .menuChosen(model.areaRow == row.id)
+                .accessibilityIdentifier("graph.area")
+        } label: {
+            Label("Calculus", systemImage: "sum").labelStyle(.iconOnly)
+        }
+        .buttonStyle(.plateIcon)
+        .disabled(!row.isCurve)
+        .accessibilityIdentifier("graph.calculus")
+    }
+}
+
+/// A number to type. The graph follows as it is typed, and what isn't a number goes back to the last that was.
+private struct GraphNumberField: View {
+    let name: LocalizedStringKey
+    let value: Double
+    let identifier: String
+    let set: (Double) -> Void
+    @State private var typed = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField(name, text: $typed)
+            .multilineTextAlignment(.trailing)
+            .monospacedDigit()
+            .keyboardType(.numbersAndPunctuation)
+            .submitLabel(.done)
+            .focused($focused)
+            .owlLunaField(focused: focused) { focused = true }
+            .frame(width: 104)
+            .accessibilityLabel(Text(name))
+            .accessibilityIdentifier(identifier)
+            .onAppear { typed = GraphNumber.text(value) }
+            .onChange(of: value) { if !focused { typed = GraphNumber.text(value) } }
+            .onChange(of: typed) { if focused, let value = GraphNumber.read(typed) { set(value) } }
+            .onChange(of: focused) { if !focused { typed = GraphNumber.text(value) } }
+    }
+}
+
+private struct GraphTangentControls: View {
+    let model: GraphModel
+
+    var body: some View {
+        let graph = model.graph
+        if let tangent = graph.tangent {
+            let window = model.window, line = graph.tangentLine
+            VStack(alignment: .leading, spacing: Space.x3) {
+                Text("Tangent Line").font(.headline).foregroundStyle(Color.ink).accessibilityAddTraits(.isHeader)
+                HStack(spacing: Space.x3) {
+                    Slider(value: Binding(get: { min(max(tangent.x, window.minX), window.maxX) }, set: { model.slideTangent(to: $0) }), in: window.minX...window.maxX) {
+                        Text("Where it touches")
+                    }
+                    .tint(Color.accentColor)
+                    .accessibilityValue(Text(verbatim: GraphNumber.text(tangent.x)))
+                    .accessibilityIdentifier("graph.tangent.slider")
+                    GraphNumberField(name: "Where it touches", value: tangent.x, identifier: "graph.tangent.x") { model.touch(at: $0) }
+                }
+                if let line {
+                    let slope = GraphNumber.measured(line.slope)
+                    Text(slope.isExact ? "Slope \(slope.text)" : "Slope ≈ \(slope.text)").monospacedDigit().foregroundStyle(Color.ink)
+                        .accessibilityIdentifier("graph.tangent.slope")
+                } else {
+                    Text("The curve has no tangent there.").font(.footnote).foregroundStyle(Color.textSecondary)
+                }
+            }
+        }
+    }
+}
+
+private struct GraphAreaControls: View {
+    let model: GraphModel
+
+    var body: some View {
+        let graph = model.graph
+        if let area = graph.area {
+            VStack(alignment: .leading, spacing: Space.x3) {
+                Text("Area Under Curve").font(.headline).foregroundStyle(Color.ink).accessibilityAddTraits(.isHeader)
+                HStack(spacing: Space.x3) {
+                    Text("From").foregroundStyle(Color.ink).accessibilityHidden(true)
+                    GraphNumberField(name: "From", value: area.from, identifier: "graph.area.from") { model.measure(from: $0, to: area.to) }
+                    Text("To").foregroundStyle(Color.ink).accessibilityHidden(true)
+                    GraphNumberField(name: "To", value: area.to, identifier: "graph.area.to") { model.measure(from: area.from, to: $0) }
+                }
+                if let value = graph.areaValue {
+                    let shown = GraphNumber.measured(value)
+                    Text(shown.isExact ? "Area \(shown.text)" : "Area ≈ \(shown.text)").monospacedDigit().foregroundStyle(Color.ink)
+                        .accessibilityIdentifier("graph.area.value")
+                    Text("What is below the axis counts as less than nothing, as in an integral.")
+                        .font(.footnote).foregroundStyle(Color.textSecondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("The curve has a break between these, so the area can't be measured.")
+                        .font(.footnote).foregroundStyle(Color.textSecondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 }
 
@@ -231,8 +346,6 @@ private struct GraphSliders: View {
 private struct GraphSlider: View {
     let model: GraphModel
     let letter: Graph.Letter
-    @State private var typed = ""
-    @FocusState private var focused: Bool
 
     private var spoken: String { MathFormula.spoken(letter.name) ?? letter.name }
 
@@ -247,22 +360,8 @@ private struct GraphSlider: View {
             .tint(Color.accentColor)
             .accessibilityValue(Text(verbatim: GraphNumber.text(letter.value)))
             .accessibilityIdentifier("graph.slider.\(letter.name)")
-            TextField("Value", text: $typed)
-                .multilineTextAlignment(.trailing)
-                .monospacedDigit()
-                .keyboardType(.numbersAndPunctuation)
-                .submitLabel(.done)
-                .focused($focused)
-                .owlLunaField(focused: focused) { focused = true }
-                .frame(width: 104)
-                .accessibilityLabel(Text("Value of \(spoken)"))
-                .accessibilityIdentifier("graph.value.\(letter.name)")
+            GraphNumberField(name: "Value of \(spoken)", value: letter.value, identifier: "graph.value.\(letter.name)") { model.set(letter.name, to: $0) }
         }
-        .onAppear { typed = GraphNumber.text(letter.value) }
-        .onChange(of: letter.value) { if !focused { typed = GraphNumber.text(letter.value) } }
-        // The graph follows as it is typed. What isn't a number goes back to the last that was.
-        .onChange(of: typed) { if focused, let value = GraphNumber.read(typed) { model.set(letter.name, to: value) } }
-        .onChange(of: focused) { if !focused { typed = GraphNumber.text(letter.value) } }
     }
 }
 
@@ -273,7 +372,7 @@ private struct GraphPointsToggle: View {
         Toggle(isOn: Binding(get: { model.showsPoints }, set: { model.showsPoints = $0 })) {
             VStack(alignment: .leading, spacing: Space.x1) {
                 Text("Show Points").foregroundStyle(Color.ink)
-                Text(model.isCrowded ? "There are too many to mark here. Zoom in to see them." : "Zeros, turning points and where it crosses the vertical axis. They are measured from the curve, not proved.")
+                Text(model.isCrowded ? "There are too many to mark here. Zoom in to see them." : "Zeros, turning points, where it crosses the vertical axis and where curves meet. They are measured from the curve, not proved.")
                     .font(.footnote).foregroundStyle(Color.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
         }

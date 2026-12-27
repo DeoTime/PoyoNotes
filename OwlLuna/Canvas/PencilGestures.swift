@@ -160,7 +160,7 @@ enum PencilGestures {
         return (drawing.removingStrokes(at: hit), hit.count)
     }
 
-    /// The formulas and other text boxes `scribble` scratches out. Pictures, graphs and tape are drawn on and shaded, so they stay,
+    /// The formulas and other text boxes `scribble` scratches out. Pictures, graphs, circuits and tape are drawn on and shaded, so they stay,
     /// and so does what one of them hides.
     static func scratchedOut(by scribble: PKStroke, among items: [PageItem], _ thresholds: ScribbleRecognizer.Thresholds = .standard) -> Set<UUID> {
         let boxes = items.enumerated().filter { place, item in
@@ -169,7 +169,7 @@ enum PencilGestures {
             return !items.enumerated().contains { other, cover in
                 switch cover.content {
                 case .tape: cover.contains(middle)
-                case .image, .graph: other > place && cover.contains(middle)
+                case .image, .graph, .circuit: other > place && cover.contains(middle)
                 default: false
                 }
             }

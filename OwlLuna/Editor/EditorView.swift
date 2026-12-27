@@ -607,7 +607,7 @@ fileprivate struct EditorContent: View {
         }
     }
 
-    /// Flashcards, the study guide and graphs.
+    /// Flashcards, the study guide, graphs, circuits and what else is worked out for science.
     private func studySheets<Content: View>(_ content: Content) -> some View {
         content
         .sheet(isPresented: $showingDeck) {
@@ -649,6 +649,22 @@ fileprivate struct EditorContent: View {
             AnyView(GraphSheet(draft.graph, ratio: draft.ratio) { session.saveGraph($0, from: draft) })
                 .presentationCornerRadius(Radius.sheet)
                 .appModels()
+        }
+        .sheet(item: $session.circuitDraft) { draft in
+            AnyView(CircuitSheet(draft.circuit) { session.saveCircuit($0, from: draft) })
+                .presentationCornerRadius(Radius.sheet)
+                .appModels()
+        }
+        .sheet(item: $session.scienceTool) { tool in
+            scienceSheet(tool).presentationCornerRadius(Radius.sheet).appModels()
+        }
+    }
+
+    private func scienceSheet(_ tool: ScienceTool) -> AnyView {
+        switch tool {
+        case .elements: AnyView(PeriodicTableSheet(session: session))
+        case .reaction: AnyView(ReactionSheet(session: session))
+        case .triangle: AnyView(TriangleSheet(session: session))
         }
     }
 
@@ -866,6 +882,7 @@ fileprivate struct EditorContent: View {
         switch target.tool {
         case .solve: solveSheet(target)
         case .work: WorkSheet(circled: target, page: circledPage(target))
+        case .reaction: InkReactionSheet(circled: target, page: circledPage(target))
         case .graph: InkGraphSheet(circled: target, page: circledPage(target))
         case .table: StatsSheet(circled: target, page: circledPage(target))
         case .formula: InkFormulaSheet(ink: target.ink, canReplace: !document.isReadOnly) { replaceInk(withFormulas: $0) }
@@ -876,7 +893,7 @@ fileprivate struct EditorContent: View {
         showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || importingPDF || showingPhotoPicker || renaming || goToPage || paperMode != nil
             || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || noteBusy || editingNotes != nil
             || readingInk != nil || circled != nil || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil
-            || (pane != .secondary && window?.pickingTab == true) || tagging != nil || homeworkDraft != nil || session.graphDraft != nil
+            || (pane != .secondary && window?.pickingTab == true) || tagging != nil || homeworkDraft != nil || session.showsToolSheet
             || wrongDraft != nil || showingWrongBook || showingFormulas || editingFormula != nil || needsMathKey
     }
 
@@ -1307,6 +1324,10 @@ fileprivate struct EditorContent: View {
                 arrangeButton("Edit Graph", "slider.horizontal.3") { session.editGraph() }
                     .accessibilityIdentifier("editor.arrange.graph")
             }
+            if item?.circuit != nil {
+                arrangeButton("Edit Circuit", "slider.horizontal.3") { session.editCircuit() }
+                    .accessibilityIdentifier("editor.arrange.circuit")
+            }
             if let item, let note = item.voice {
                 AnyView(VoiceNoteControls(session: session, item: item, note: note, isBusy: $noteBusy))
                 arrangeButton("Duplicate", "plus.square.on.square") { session.duplicateSelection() }
@@ -1323,7 +1344,7 @@ fileprivate struct EditorContent: View {
                         .accessibilityIdentifier("editor.arrange.card")
                 }
                 arrangeButton("Duplicate", "plus.square.on.square") { session.duplicateSelection() }
-            } else if isCompact, item?.text != nil || item?.link != nil || item?.assetFile != nil || item?.graph != nil {
+            } else if isCompact, item?.text != nil || item?.link != nil || item?.assetFile != nil || item?.graph != nil || item?.circuit != nil {
                 OwlLunaMenu {
                     if let box = item?.text, box.hasFormulas { formulaButtons(box) }
                     Button { session.duplicateSelection() } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
@@ -1805,6 +1826,15 @@ fileprivate struct EditorContent: View {
             Button { session.addTape() } label: { Label("Study Tape", systemImage: "rectangle.dashed") }
             Button { session.newGraph() } label: { Label("Graph…", systemImage: InkTool.graph.symbol) }
                 .accessibilityIdentifier("editor.add.graph")
+            OwlLunaMenu {
+                Button { session.newCircuit() } label: { Label("Circuit…", systemImage: "bolt") }
+                    .accessibilityIdentifier("editor.add.circuit")
+                ForEach(ScienceTool.allCases) { tool in
+                    Button { session.scienceTool = tool } label: { Label(tool.title, systemImage: tool.symbol) }
+                        .accessibilityIdentifier("editor.add.\(tool.rawValue)")
+                }
+            } label: { Label("Science", systemImage: "atom") }
+                .accessibilityIdentifier("editor.add.science")
             Button(action: addAgenda) { Label("Today's Events", systemImage: "calendar") }
         } label: {
             Label("Add", systemImage: "plus")

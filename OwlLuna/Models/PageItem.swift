@@ -305,6 +305,8 @@ struct PageItem: Sendable, Hashable, Identifiable {
         case voice(VoiceNote)
         /// Lies under the ink, so it can be written on.
         case graph(Graph)
+        /// Lies under the ink too.
+        case circuit(Circuit)
         /// Made by a newer version; kept as read and not drawn.
         case unknown
     }
@@ -360,6 +362,11 @@ struct PageItem: Sendable, Hashable, Identifiable {
 
     var graph: Graph? {
         if case .graph(let graph) = content { return graph }
+        return nil
+    }
+
+    var circuit: Circuit? {
+        if case .circuit(let circuit) = content { return circuit }
         return nil
     }
 
@@ -504,6 +511,8 @@ struct PageItem: Sendable, Hashable, Identifiable {
                                        levels: VoiceNote.levels(from: object["levels"]?.stringValue ?? ""), title: object["title"]?.stringValue ?? ""))
         case ("graph", _, _):
             content = object["graph"].flatMap(Graph.init(json:)).map(Content.graph) ?? .unknown
+        case ("circuit", _, _):
+            content = object["circuit"].flatMap(Circuit.init(json:)).map(Content.circuit) ?? .unknown
         default: content = .unknown
         }
         raw = object
@@ -568,6 +577,9 @@ struct PageItem: Sendable, Hashable, Identifiable {
             object["kind"] = .string("graph")
             // Left as it was read unless it changed, with whatever a newer version keeps in it.
             if object["graph"].flatMap(Graph.init(json:)) != graph { object["graph"] = graph.json }
+        case .circuit(let circuit):
+            object["kind"] = .string("circuit")
+            if object["circuit"].flatMap(Circuit.init(json:)) != circuit { object["circuit"] = circuit.json }
         case .unknown:
             break
         }

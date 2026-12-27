@@ -1930,7 +1930,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         return true
     }
 
-    /// A tap on the box that is picked up ticks a line of its checklist, or starts typing in it. One on a graph opens it.
+    /// A tap on the box that is picked up ticks a line of its checklist, or starts typing in it. One on a graph or a circuit opens it.
     private func tappedSelection(at point: CGPoint) {
         if let selection = session.selection, let item = item(selection), item.text?.list == .check,
            let line = item.text?.checkbox(at: point, width: item.size.width) {
@@ -1939,6 +1939,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         }
         if session.selectedItem?.graph != nil {
             if !isLocked { session.editGraph() }
+            return
+        }
+        if session.selectedItem?.circuit != nil {
+            if !isLocked { session.editCircuit() }
             return
         }
         editText()

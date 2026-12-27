@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Add › Science has a periodic table. Tap an element for its mass, group, electronegativity and electrons, and tap several to build a formula with its molar mass and how much of it each element is.
+- Check Reaction. Circle a reaction with the lasso, or type one under Add › Science, to see whether its atoms and charges balance. The right numbers show when you ask for them.
+- Add › Science › Triangle or Vectors finds the missing sides and angles of a triangle, both triangles when two fit, and adds vectors up. The drawing and the working can go on the page.
+- Circuit diagrams, under Add › Science. Parts snap to a grid, wires join up, and a part dropped on a wire opens it. Tap a circuit on the page to change it.
+- Graphs shade inequalities such as y > x², mark where curves meet, and have a Calculus button for each curve: its derivative, a tangent line to slide along it, and the area under it.
+- Five papers for maths and science: axes, polar, semi-log, log-log and hexagonal for organic chemistry.
 - Scribbling over a formula or typed text with a pen deletes it, as it does ink. One Undo brings everything back.
 - Check My Work takes any subject: chemistry with its Lewis structures and equations, physics, biology, written answers, languages and drawings. OpenAI checks what isn’t maths, names every mistake it finds, and the app says that only OpenAI did. If a printed question was circled with the work, it is read too. It has a button of its own beside Solve.
 - Math Pen, Solve and Turn into Formula tell chemistry from maths. Lewis structures and other drawings stay as ink, and a reaction written along a line is set with its arrow and upright symbols.

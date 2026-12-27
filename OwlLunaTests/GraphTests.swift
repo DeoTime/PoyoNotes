@@ -252,6 +252,138 @@ final class GraphTests: XCTestCase {
         XCTAssertTrue(graph.spoken.hasPrefix("Graph of"), graph.spoken)
     }
 
+    // MARK: Calculus and inequalities
+
+    private func parabolaWithWork() -> Graph {
+        Graph(functions: [.init(latex: "y=x^{2}", code: "x 2 ^"), .init(latex: "y<x+2", code: "x 2 +", tint: .moss, side: .below)],
+              tangent: .init(function: 0, x: 1), area: .init(function: 0, from: 0, to: 3))
+    }
+
+    func testTangentsAndAreasAreMeasured() throws {
+        let window = Graph.Window.usual()
+        let line = try XCTUnwrap(GraphMath.tangent(try program("x 3 ^"), at: 2, in: window))
+        XCTAssertEqual(line.slope, 12, accuracy: 1e-7)
+        XCTAssertEqual(line.y, 8)
+        XCTAssertEqual(try XCTUnwrap(GraphMath.tangent(try program("x sin"), at: 0, in: window)).slope, 1, accuracy: 1e-9)
+        let untouched: [(String, Double)] = [("x abs", 0), ("x sqrt", 0), ("1 x /", 0), ("x 3 root", 0), ("x sqrt", -1)]
+        for (code, x) in untouched {
+            XCTAssertNil(GraphMath.tangent(try program(code), at: x, in: window), "\(code) has no tangent at \(x)")
+        }
+        let level: [(String, Double)] = [("x 4 3 rootq", 0), ("x 5 3 rootq", 0), ("x x abs *", 0), ("x 4 3 rootq x +", 1)]
+        for (code, slope) in level {
+            XCTAssertEqual(try XCTUnwrap(GraphMath.tangent(try program(code), at: 0, in: window), code).slope, slope, accuracy: 1e-6, code)
+        }
+        XCTAssertEqual(try XCTUnwrap(GraphMath.area(try program("x 2 ^"), from: 0, to: 3)), 9, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(GraphMath.area(try program("x 2 ^"), from: 3, to: 0)), -9, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(GraphMath.area(try program("x sin"), from: 0, to: 2 * .pi)), 0, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(GraphMath.area(try program("x sqrt"), from: 0, to: 4)), 16.0 / 3, accuracy: 1e-8)
+        XCTAssertEqual(GraphMath.area(try program("0"), from: -1, to: 1), 0)
+        let broken: [(String, Double, Double)] = [("1 x /", -1, 2), ("x tan", 0, 3), ("x sqrt", -1, 1), ("1 x /", -1.2, 2), ("1 x 0.3 - /", 0.1, 0.5)]
+        for (code, from, to) in broken {
+            XCTAssertNil(GraphMath.area(try program(code), from: from, to: to), "\(code) has a break")
+        }
+        let steep = try XCTUnwrap(GraphMath.area(try program("x exp"), from: -50, to: 30))
+        XCTAssertEqual(steep / exp(30), 1, accuracy: 1e-9, "a steep curve has no break")
+        XCTAssertEqual(GraphNumber.measured(2.0000000001).text, "2")
+        XCTAssertFalse(GraphNumber.measured(1.0 / 3).isExact)
+    }
+
+    func testWhereCurvesMeet() {
+        XCTAssertEqual(parabolaWithWork().crossings, [GraphPoint(x: -1, y: 1, isExact: true), GraphPoint(x: 2, y: 4, isExact: true)])
+        let same = Graph(functions: [.init(latex: "y=x", code: "x"), .init(latex: "y=1x", code: "1 x *")])
+        XCTAssertTrue(same.crossings.isEmpty, "one on top of the other has no place where it meets it")
+        let thirds = Graph(functions: [.init(latex: "y=(x+1)/3", code: "x 1 + 3 /"), .init(latex: "y=x/3+1/3", code: "x 3 / 1 3 / +")])
+        XCTAssertTrue(thirds.crossings.isEmpty, "nor where they differ by rounding")
+        let steep = Graph(functions: [.init(latex: "y=x^{20}", code: "x 20 ^"), .init(latex: "y=x^{20}+x", code: "x 20 ^ x +")])
+        XCTAssertEqual(steep.crossings.map(\.x), [0])
+        let spoken = parabolaWithWork().spokenPoints
+        XCTAssertTrue(spoken.contains("(2, 4)") && spoken.contains("slope 2") && spoken.contains("9"), spoken)
+    }
+
+    func testWorkOnAGraphIsStoredAndAnOlderGraphIsAsItWas() throws {
+        let graph = parabolaWithWork()
+        XCTAssertEqual(Graph(json: graph.json), graph)
+        let plain = try XCTUnwrap(parabola().json.objectValue)
+        XCTAssertEqual(Set(plain.keys), ["view", "points", "functions", "letters"])
+        XCTAssertEqual(plain["functions"]?.arrayValue?.first?.objectValue.map { Set($0.keys) }, ["latex", "x", "code", "tint"])
+        let damage: [(String, JSONValue)] = [("tangent", .object(["function": .number(4), "x": .number(1)])), ("area", .object(["function": .number(0)]))]
+        for (key, value) in damage {
+            var broken = plain
+            broken[key] = value
+            XCTAssertNil(Graph(json: .object(broken)), key)
+        }
+        XCTAssertNil(Graph(functions: graph.functions, tangent: .init(function: 0, x: .infinity)).tangent)
+    }
+
+    func testAnInequalityIsShadedOnItsSide() throws {
+        func graph(_ side: Graph.Side) -> Graph { Graph(functions: [.init(latex: "y", code: "0", tint: .tomato, side: side)], showsPoints: false) }
+        // Well clear of the lines of the grid, above the axis and below it.
+        let above = CGPoint(x: 300, y: 72), below = CGPoint(x: 300, y: 200)
+        let sides: [(Graph.Side, CGPoint, CGPoint)] = [(.above, above, below), (.upToAndBelow, below, above)]
+        for (side, shaded, clear) in sides {
+            let image = drawn(graph(side))
+            XCTAssertEqual(try pixel(image, x: Int(clear.x), y: Int(clear.y)), [255, 255, 255], side.rawValue)
+            let colour = try pixel(image, x: Int(shaded.x), y: Int(shaded.y))
+            XCTAssertTrue(colour[0] > colour[2], "\(colour) isn't shaded for \(side.rawValue)")
+        }
+    }
+
+    func testCalculusFollowsItsRow() async throws {
+        let model = GraphModel(latex: "\\begin{cases}y=x^2\\\\y=x\\end{cases}") { source in
+            switch source {
+            case "y=x^2": GraphReading(latex: "y=x^{2}", x: "x", letters: [], code: "x 2 ^")
+            case "y'=2x": GraphReading(latex: "y'=2x", x: "x", letters: [], code: "2 x *")
+            default: GraphReading(latex: "y=x", x: "x", letters: [], code: "x")
+            }
+        } deriver: { source, _ in
+            source == "y=x^{2}" ? GraphReading(latex: "y'=2x", x: "x", letters: [], code: "2 x *") : GraphReading(reason: "No.")
+        }
+        await read(model)
+        let first = model.rows[0].id, second = model.rows[1].id
+        await model.addDerivative(of: first)
+        XCTAssertEqual(model.graph.functions.map(\.latex), ["y=x^{2}", "y'=2x", "y=x"])
+        XCTAssertFalse(model.graph.functions[1].isDifference)
+        await model.addDerivative(of: second)
+        XCTAssertEqual(model.noDerivative, "No.")
+        XCTAssertEqual(model.rows.count, 3)
+
+        model.toggleTangent(second)
+        model.touch(at: 4)
+        model.toggleArea(second)
+        model.measure(from: 0, to: 2)
+        XCTAssertEqual(model.graph.tangent, Graph.Tangent(function: 2, x: 4))
+        XCTAssertEqual(try XCTUnwrap(model.graph.areaValue), 2, accuracy: 1e-9)
+        XCTAssertTrue(model.canSave)
+        model.remove(first)
+        XCTAssertEqual(model.graph.tangent?.function, 1, "it stays with its curve")
+        model.toggleArea(second)
+        XCTAssertNil(model.graph.area)
+        model.remove(second)
+        XCTAssertNil(model.graph.tangent)
+        XCTAssertNil(model.tangentRow, "the next curve finds a place of its own")
+
+        let reopened = self.model(parabolaWithWork())
+        XCTAssertEqual(reopened.graph, parabolaWithWork())
+        XCTAssertFalse(reopened.isChanged)
+    }
+
+    func testTheScriptReadsInequalitiesAndDerivatives() async throws {
+        let shaded = await SolveChecker.shared.graph("y > x^2")
+        XCTAssertEqual(shaded.function?.side, .above)
+        let slope = await SolveChecker.shared.derivative("y=x^3")
+        let latex = try XCTUnwrap(slope.latex)
+        XCTAssertEqual(try program(XCTUnwrap(slope.code))(2), 12)
+        let again = await SolveChecker.shared.graph(latex)
+        XCTAssertEqual(again.code, slope.code, "a derivative can be typed as it is written")
+
+        let model = GraphModel(latex: "y=tx")
+        await read(model)
+        await model.addDerivative(of: model.rows[0].id)
+        await read(model)
+        await model.addDerivative(of: model.rows[1].id)
+        XCTAssertEqual(model.graph.functions.map(\.code), ["$t x *", "$t", "0"], "each goes along x, as the first does")
+    }
+
     // MARK: The sheet
 
     /// Reads a few formulas as the script would, without it.

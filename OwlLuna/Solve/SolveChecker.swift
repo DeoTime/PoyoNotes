@@ -38,6 +38,28 @@ actor SolveChecker {
         call("graphMath", [source]).flatMap { try? JSONDecoder().decode(GraphReading.self, from: $0) } ?? GraphReading()
     }
 
+    /// The derivative of something to draw, ready to be drawn itself. `axis` is the letter to go by where the source doesn't say.
+    func derivative(_ source: String, along axis: String = "") -> GraphReading { read("deriveMath", [source, axis]) ?? GraphReading() }
+
+    /// What a chemical formula weighs, or whether a reaction balances.
+    func chemistry(_ source: String) -> ChemReading { read("chemMath", [source]) ?? ChemReading() }
+
+    func elements() -> [ChemElement] { read("elementTable", []) ?? [] }
+
+    /// The parts of a triangle that are missing. `given` is what was typed for a, b, c, A, B and C.
+    func triangle(_ given: [String: String], radians: Bool) -> TriangleReading { typed("triangleMath", given, radians: radians) ?? TriangleReading() }
+
+    func vectors(_ given: [VectorEntry], radians: Bool) -> VectorReading { typed("vectorMath", given, radians: radians) ?? VectorReading() }
+
+    private func typed<Given: Encodable, Reply: Decodable>(_ name: String, _ given: Given, radians: Bool) -> Reply? {
+        guard let data = try? JSONEncoder().encode(given) else { return nil }
+        return read(name, [String(decoding: data, as: UTF8.self), radians])
+    }
+
+    private func read<Reply: Decodable>(_ name: String, _ arguments: [Any]) -> Reply? {
+        call(name, arguments).flatMap { try? JSONDecoder().decode(Reply.self, from: $0) }
+    }
+
     private func call(_ name: String, _ arguments: [Any]) -> Data? {
         guard let context = context ?? load(), let function = context.objectForKeyedSubscript(name), !function.isUndefined, let reply = function.call(withArguments: arguments), reply.isString else { return nil }
         return reply.toString()?.data(using: .utf8)
