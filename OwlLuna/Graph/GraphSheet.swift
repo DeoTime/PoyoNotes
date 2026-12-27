@@ -49,7 +49,7 @@ struct GraphEditor: View {
     let model: GraphModel
     let isNew: Bool
     /// Nil where the page can't be changed.
-    let save: (@MainActor () -> Void)?
+    let save: (() -> Void)?
     @State private var height: CGFloat = 700
     @Environment(\.colorScheme) private var colorScheme
 

@@ -370,7 +370,7 @@ private struct ServerRestoreSheet: View {
 }
 
 private extension Text {
-    func serverRow(color: Color = .textSecondary) -> some View {
+    @MainActor func serverRow(color: Color = .textSecondary) -> some View {
         font(.subheadline).foregroundStyle(color).settingsRow()
     }
 }

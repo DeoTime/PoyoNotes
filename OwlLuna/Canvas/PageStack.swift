@@ -84,7 +84,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     private var lastTyped: InkTyping.Last?
     private var saysMathPen = false
     /// The Math Pen's side of the same: what was written for it, and its readings.
-    lazy var mathPen = MathPen(document: session.document, toolbox: toolbox) { [weak self] in self?.holdsInk ?? true }
+    lazy var mathPen = MathPen(document: session.document, toolbox: toolbox) { [weak self] in self?.inkIsInUse ?? true }
     private let laser = LaserTrailView()
     private lazy var laserGesture = UILongPressGestureRecognizer(target: self, action: #selector(pointLaser))
     private(set) var isPresenting = false
@@ -1296,7 +1296,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
     }
 
     /// Whether the ink is being written, caught, looked back on or typed over, so that nothing may be put in its place now.
-    private var holdsInk: Bool {
+    private var inkIsInUse: Bool {
         allCanvases.contains(where: \.isInUse) || !inkSelection.isEmpty || inkTrial != nil || textView != nil
             || session.mode == .selecting || session.mode == .replaying
     }
