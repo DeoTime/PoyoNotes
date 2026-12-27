@@ -104,6 +104,18 @@ final class FindTests: XCTestCase {
         XCTAssertEqual(finder.matches.first?.rect.midY ?? 0, 108, accuracy: 8)
     }
 
+    func testAPlaceFoundBothWaysIsOneMatch() async throws {
+        let document = try await makeDocument(printing: ["The area = r² here"], items: [textBox("$$A=r^{2}$$", at: CGPoint(x: 200, y: 500))])
+        let finder = NotebookFinder(document: document)
+        finder.delay = .zero
+        finder.search("area = r²")
+        await finish(finder)
+        // The formula has the power and the print the word, so the page is found the first way, and the print whole the second.
+        XCTAssertEqual(finder.matches.count, 2, "the equation in print once, not its word and its sign as well")
+        XCTAssertEqual(finder.matches.first?.rect.midY ?? 0, 108, accuracy: 8)
+        XCTAssertEqual(finder.matches.last?.rect.midY, 500)
+    }
+
     func testMathsReadInInkIsMarkedOverTheInk() async throws {
         var page = paper.newPage()
         let ink = PKDrawing(strokes: [stroke(from: CGPoint(x: 100, y: 300), to: CGPoint(x: 180, y: 340))])

@@ -324,10 +324,17 @@ final class NotebookFinder {
     private func rects(for search: SearchQuery, on page: NotebookPage) async -> [CGRect] {
         var marked: [CGRect] = []
         for way in search.ways {
-            let found = await rects(forOneWay: marked.isEmpty ? way : way.whole, on: page), known = marked
-            marked += found.filter { !known.contains($0) }
+            let found = await rects(forOneWay: marked.isEmpty ? way : way.whole, on: page)
+            // A place found both ways is one match, the larger: a formula read in ink over its words, or the whole equation over one of them.
+            let new = found.filter { !Self.isInside($0, marked) }
+            marked = marked.filter { !Self.isInside($0, new) } + new
         }
         return NotebookFind.inReadingOrder(marked)
+    }
+
+    /// To within a point, as the same words measured twice may differ by less.
+    private static func isInside(_ rect: CGRect, _ others: [CGRect]) -> Bool {
+        others.contains { $0.insetBy(dx: -1, dy: -1).contains(rect) }
     }
 
     /// Marks only a page that has every term somewhere on it.
