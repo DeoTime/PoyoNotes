@@ -107,23 +107,30 @@ struct EmptyShelf<Actions: View, Illustration: View>: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let title: String
     let message: String
+    /// Stands in the page, under what is there, rather than over the whole of it.
+    var isInline = false
     @ViewBuilder var actions: Actions
     @ViewBuilder var illustration: Illustration
 
-    init(title: String, message: String, @ViewBuilder actions: () -> Actions = { EmptyView() },
+    init(title: String, message: String, isInline: Bool = false, @ViewBuilder actions: () -> Actions = { EmptyView() },
          @ViewBuilder illustration: () -> Illustration = { EmptyView() }) {
         self.title = title
         self.message = message
+        self.isInline = isInline
         self.actions = actions()
         self.illustration = illustration()
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            ScrollView {
-                content.frame(minHeight: geometry.size.height)
+        if isInline {
+            content
+        } else {
+            GeometryReader { geometry in
+                ScrollView {
+                    content.frame(minHeight: geometry.size.height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
     }
 

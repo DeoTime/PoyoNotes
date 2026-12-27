@@ -12,6 +12,7 @@ struct StorageRoot: Sendable, Hashable {
     var indexStore: URL { url.appending(path: "LibraryIndex.store") }
     var activityFile: URL { library.appending(path: "activity.json") }
     var smartShelvesFile: URL { library.appending(path: "smart-shelves.json") }
+    var homeworkFile: URL { library.appending(path: "homework.json") }
     var deleting: URL { url.appending(path: "Deleting", directoryHint: .isDirectory) }
     /// Where a notebook coming in from the synced copy is assembled before it is swapped into the library.
     var arriving: URL { url.appending(path: "Arriving", directoryHint: .isDirectory) }

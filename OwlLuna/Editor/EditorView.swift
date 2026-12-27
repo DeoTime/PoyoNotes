@@ -171,6 +171,7 @@ fileprivate struct EditorContent: View {
     @State private var studyGuide: StudyGuideRequest?
     @State private var showingBoardGuide = false
     @State private var tagging: TagTarget?
+    @State private var homeworkDraft: HomeworkDraft?
     @AppStorage(SettingsKey.whiteboardTipSeen) private var boardTipSeen = false
     @AppStorage(SettingsKey.leftHanded) private var leftHanded = false
     @AppStorage(SettingsKey.secondScreen) private var secondScreen = SecondScreen.mirror
@@ -619,6 +620,7 @@ fileprivate struct EditorContent: View {
                 .presentationDetents([.medium, .large])
                 .presentationBackground(Color.surface)
         }
+        .homeworkEditor($homeworkDraft)
     }
 
     private func makeCardFromInk() {
@@ -704,7 +706,7 @@ fileprivate struct EditorContent: View {
     private var isPresentingModal: Bool {
         showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || importingPDF || showingPhotoPicker || renaming || goToPage || paperMode != nil
             || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || noteBusy || editingNotes != nil || readingInk != nil || circled != nil
-            || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil || (pane != .secondary && window?.pickingTab == true) || tagging != nil
+            || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil || (pane != .secondary && window?.pickingTab == true) || tagging != nil || homeworkDraft != nil
     }
 
     private func enter(_ mode: EditorMode) {
@@ -913,6 +915,8 @@ fileprivate struct EditorContent: View {
                 Button { toggleLock() } label: { Label(locked ? "Remove Lock…" : "Lock…", systemImage: locked ? "lock.open" : "lock") }
                 Button { tagging = .notebook } label: { Label("Tags…", systemImage: "tag") }
                 MoveToShelfMenu(current: document.manifest.library.folderID, move: moveToShelf)
+                Button(action: addToHomework) { Label("Add to Homework…", systemImage: "checklist") }
+                    .accessibilityIdentifier("editor.addToHomework")
             }
             if let window, pane != .secondary {
                 MenuBreak()
@@ -1840,6 +1844,12 @@ extension EditorContent {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    /// Homework done on the page on show, for the course this notebook is in.
+    private func addToHomework() {
+        homeworkDraft = HomeworkDraft(item: Homework(title: "", courseID: document.manifest.library.folderID, notebookID: document.id,
+                                                     pageID: session.shownPage?.id))
     }
 
     private func moveToShelf(_ folder: FolderRecord?) {

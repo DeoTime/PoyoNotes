@@ -10,8 +10,8 @@ extension UTType {
     static let legacyBackup = UTType(importedAs: "com.owais.swiftscribe.backup")
 }
 
-/// The whole library as one file: every notebook package, the folders, the smart shelves, the writing history and
-/// your own stickers and paper, in an Apple Archive. Thumbnails are left out; they are made again when needed.
+/// The whole library as one file: every notebook package, the folders, the smart shelves, the homework, the writing
+/// history and your own stickers and paper, in an Apple Archive. Thumbnails are left out; they are made again when needed.
 enum LibraryBackup {
     static let fileExtension = "owllunabackup"
     /// Files providers can report a backup as generic data, including after it was saved by this app.
@@ -42,12 +42,13 @@ enum LibraryBackup {
         var stickers = 0
         var papers = 0
         var smartShelves = 0
+        var homework = 0
         /// The notebook the backup's library used as its daily journal, if it was restored under its own ID.
         var journal: UUID?
         /// The notebooks that came into the library, new or as copies, under the IDs they have now.
         var arrived: [UUID] = []
 
-        var isEmpty: Bool { added + copies + cardsMerged + folders + stickers + papers + smartShelves == 0 }
+        var isEmpty: Bool { added + copies + cardsMerged + folders + stickers + papers + smartShelves + homework == 0 }
         /// Every notebook the backup held.
         var notebooks: Int { added + copies + unchanged + cardsMerged + unreadable }
     }
@@ -398,6 +399,10 @@ enum LibraryBackup {
             summary.smartShelves = filters.count
         }
 
+        var homework = HomeworkFile.read(root)
+        summary.homework = homework.addMissing(from: HomeworkFile.read(backup), at: .now)
+        if summary.homework > 0 { try homework.write(root) }
+
         summary.stickers = try addFiles(from: backup.stickers, to: root.stickers)
         summary.papers = try addFiles(from: backup.papers, to: root.papers) { PaperShelf.paper(at: $0) != nil }
 
@@ -527,6 +532,7 @@ extension LibraryBackup.Summary {
         if stickers > 0 { parts.append(String(localized: "\(stickers) stickers were added.")) }
         if papers > 0 { parts.append(String(localized: "\(papers) papers were added.")) }
         if smartShelves > 0 { parts.append(String(localized: "\(smartShelves) smart shelves were added.")) }
+        if homework > 0 { parts.append(String(localized: "\(homework) homework tasks were added.")) }
         if unreadable > 0 { parts.append(String(localized: "\(unreadable) notebooks in the backup couldn't be read and were left out.")) }
         return parts.isEmpty ? String(localized: "The backup had nothing in it.") : parts.asSentences
     }

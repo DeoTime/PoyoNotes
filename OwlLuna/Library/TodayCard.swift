@@ -25,6 +25,8 @@ struct DeskCards: View {
     @State private var newJournalID = UUID()
     @State private var failure: String?
     @State private var isOpening = false
+    /// Keeps the homework card while its list is over it, though the last of it may be ticked off there.
+    @State private var showsHomework = false
 
     private var journal: NotebookRecord? {
         guard let id = UUID(uuidString: journalID) else { return nil }
@@ -36,11 +38,16 @@ struct DeskCards: View {
         let offersJournal = journal == nil && !promptHidden && records.contains { !$0.isTrashed }
         let memory = memory(journal: journal)
         let studies = !StudyCard.notebooks(in: records).allSatisfy { flashcards.cards(in: $0).isEmpty }
+        // Coming back to the front draws this again, on whatever day it is by then.
+        let days = HomeworkDays(today: scenePhase == .active ? DailyJournal.dayKey(for: .now) : today)
+        let homework = HomeworkCard.due(in: store.homework, days: days)
+        let hasHomework = !homework.isEmpty || showsHomework
         if asRows {
             todaySlot(journal, offersJournal: offersJournal).listRowBackground(Color.surface)
             if let memory { memoryCard(memory).listRowBackground(Color.surface) }
             if studies { studyCard.listRowBackground(Color.surface) }
-        } else if journal != nil || offersJournal || memory != nil || studies {
+            if hasHomework { homeworkCard(homework, days: days).listRowBackground(Color.surface) }
+        } else if journal != nil || offersJournal || memory != nil || studies || hasHomework {
             let sideBySide = sizeClass == .regular && !dynamicTypeSize.isAccessibilitySize && width >= 680
             let layout = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: Space.x4))
                                     : AnyLayout(VStackLayout(alignment: .leading, spacing: Space.x3))
@@ -48,13 +55,15 @@ struct DeskCards: View {
             // Two cards share a row; a third starts a row of its own, and one alone stays card-sized.
             let ownRow = studies && others == 2
             VStack(alignment: .leading, spacing: sideBySide ? Space.x4 : Space.x3) {
-                layout {
-                    todaySlot(journal, offersJournal: offersJournal)
-                    if let memory { memoryCard(memory) }
-                    if studies, !ownRow { studyCard }
+                if others > 0 || studies {
+                    layout {
+                        todaySlot(journal, offersJournal: offersJournal)
+                        if let memory { memoryCard(memory) }
+                        if studies, !ownRow { studyCard }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: others + (studies && !ownRow ? 1 : 0) >= 2 ? .infinity : 520, alignment: .leading)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: others + (studies && !ownRow ? 1 : 0) >= 2 ? .infinity : 520, alignment: .leading)
                 if ownRow {
                     layout {
                         studyCard
@@ -62,10 +71,16 @@ struct DeskCards: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 }
+                if hasHomework { homeworkCard(homework, days: days) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
+    }
+
+    private func homeworkCard(_ due: [Homework], days: HomeworkDays) -> some View {
+        HomeworkCard(due: due, days: days, asRow: asRows, showsList: $showsHomework, onOpen: onOpen)
+            .keepsDayCurrent($today, scenePhase: scenePhase)
     }
 
     private var studyCard: some View {
@@ -424,7 +439,7 @@ enum BlankPages {
     }
 }
 
-private extension View {
+extension View {
     /// Moves `today` on at midnight and when the app comes back to the front.
     func keepsDayCurrent(_ today: Binding<String>, scenePhase: ScenePhase) -> some View {
         onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in

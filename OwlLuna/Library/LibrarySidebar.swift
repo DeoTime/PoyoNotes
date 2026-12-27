@@ -68,7 +68,7 @@ struct LibrarySidebar: View {
                         .folderMenu(folder, tree: tree, folders: folders, desk: folderDesk) { if scope == .folder(folder.id) { scope = .all } }
                 }
                 Button { folderDesk.create() } label: {
-                    addLabel("New Folder", systemImage: "folder.badge.plus")
+                    addLabel("New Course", systemImage: "folder.badge.plus")
                 }
                 .background(CellFocusRing(shown: true))
                 .background(FolderRowDrop(row: nil, tree: tree, opened: false, landing: $landing, move: move))
@@ -78,7 +78,7 @@ struct LibrarySidebar: View {
                 }
                 .padding(.horizontal, Space.x2))
             } header: {
-                Text("Shelves").metaStyle(.footnote).sidebarInset()
+                Text("Courses").metaStyle(.footnote).sidebarInset()
             }
             // Tags appear once something is tagged; a shelf saved earlier stays reachable after its tags have gone.
             if !tags.isEmpty || !store.smartShelves.isEmpty {

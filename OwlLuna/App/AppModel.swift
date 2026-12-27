@@ -114,7 +114,8 @@ final class AppModel {
         // Read while the index is brought up to date and taken in together, so the library is laid out once with all of it.
         let held = flashcards.held
         let files = Task.detached(priority: .userInitiated) {
-            (shelves: SmartShelfFile.read(root).shelves, log: WritingActivity.read(root), cards: FlashcardLibrary.read(root))
+            (shelves: SmartShelfFile.read(root).shelves, homework: HomeworkFile.read(root).homework, log: WritingActivity.read(root),
+             cards: FlashcardLibrary.read(root))
         }
         // An index made by an older build reads every manifest once, for what that build didn't keep.
         let indexSchema = UserDefaults.standard.integer(forKey: SettingsKey.indexSchema)
@@ -126,6 +127,7 @@ final class AppModel {
         BenchProbes.phase("journalSettled")
         let read = await files.value
         library.takeSmartShelves(read.shelves)
+        library.takeHomework(read.homework)
         BenchProbes.phase("shelvesLoaded")
         activity.take(read.log)
         BenchProbes.phase("activityLoaded")

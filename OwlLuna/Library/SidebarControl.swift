@@ -66,7 +66,7 @@ struct PlateBack: ViewModifier {
                 .navigationBarBackButtonHidden(true)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button(action: action) { Label { folder.map { Text($0) } ?? Text("Shelves") } icon: { Image(systemName: "chevron.backward") } }
+                        Button(action: action) { Label { folder.map { Text($0) } ?? Text("Courses") } icon: { Image(systemName: "chevron.backward") } }
                             .buttonStyle(.plateIcon)
                             .accessibilityIdentifier("library.back")
                     }

@@ -67,7 +67,7 @@ Expect: A shows "from B" in place within seconds. Live lines reach the other iPa
 
 The lock and folder passed in October 2026.
 
-1. On A, Lock… "Sync 2", Favourite "Sync 3", put "Sync 3" in a New Folder "Trip" with a Spine Colour, tag "Sync 4" with "device-check", and add a sticker from a photo (+ › Sticker… › My Stickers › From Photo…). Sync A, then B.
+1. On A, Lock… "Sync 2", Favourite "Sync 3", put "Sync 3" in a New Course "Trip" with a Spine Colour, tag "Sync 4" with "device-check", and add a sticker from a photo (+ › Sticker… › My Stickers › From Photo…). Sync A, then B.
 2. On B, rename "Trip" to "Trip 2". Sync B, then A.
 
 Expect: B has the lock (asking for Face ID or Touch ID), the favourite, the coloured folder, the tag and the sticker, and A gets the rename. A lock is never lost.
@@ -424,8 +424,8 @@ Expect: nothing in the library is ever replaced, a file that arrives while a not
 
 1. In the sidebar, hold a folder until it lifts and drop it on the one next to it, quickly and then slowly. Drop it on the top edge of a row at the top level to take it out again, and undo that.
 2. Open the folder. Drop a notebook on one of its cases, then one case on another.
-3. Hold New and choose New Folder Inside. Then use New Folder in the sidebar and choose a place under Inside.
-4. On an iPhone, do step 1 in the list of shelves, then go down through three cases and back up with the plate at the top left. On a folded Duo, open a folder and hold New.
+3. Hold New and choose New Unit. Then use New Course in the sidebar and choose a place under Inside.
+4. On an iPhone, do step 1 in the list of courses, then go down through three cases and back up with the plate at the top left. On a folded Duo, open a folder and hold New.
 5. On a Mac, do steps 1 and 2 with the pointer.
 
 Expect: every drop lands. While a folder is held over a row, the row has a cobalt outline if the folder would go inside, or a dashed mustard line at the edge it would go beside. A case has the outline for what it would take. A new folder's case is in sight as soon as it is made, and Back returns through each folder to the list.

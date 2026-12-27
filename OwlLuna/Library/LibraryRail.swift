@@ -6,7 +6,7 @@ import SwiftData
 final class ShelfRequests {
     var importPDF = false
     var scan = false
-    /// A new folder inside the one on show.
+    /// A new unit in the folder on show, or a new course.
     var newFolder = false
     /// Files of notebooks are chosen and brought in by the window, whichever shelf is on show.
     var importNotebooks = false
@@ -69,7 +69,7 @@ struct ThumbIndex: View {
         }
         .dynamicTypeSize(...barTextLimit)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text("Shelves"))
+        .accessibilityLabel(Text("Courses"))
     }
 
     private func column(_ bar: VerticalBar) -> some View {
@@ -147,8 +147,8 @@ struct ThumbIndex: View {
 
     @ViewBuilder
     private var foot: some View {
-        Button(action: onShelves) { Label("Shelves", systemImage: "sidebar.leading") }
-            .accessibilityHint(Text("Shows every shelf, to add, rename or move them"))
+        Button(action: onShelves) { Label("Courses", systemImage: "sidebar.leading") }
+            .accessibilityHint(Text("Shows every course, to add, rename or move them"))
             .accessibilityIdentifier("index.shelves")
         Button(action: onSettings) { Label("Settings", systemImage: "gearshape") }
             .keyboardShortcut(",", modifiers: .command)
@@ -172,9 +172,13 @@ struct ThumbIndex: View {
                 Button { adding = true } label: { Label("Add Notebooks…", systemImage: "books.vertical") }
                     .accessibilityIdentifier("index.new.addNotebooks")
                 if FolderTree(folders: folders).canAddFolder(inside: folder?.id) {
-                    Button { requests.newFolder = true } label: { Label("New Folder Inside", systemImage: "folder.badge.plus") }
+                    Button { requests.newFolder = true } label: { Label("New Unit", systemImage: "folder.badge.plus") }
                         .accessibilityIdentifier("index.new.folderInside")
                 }
+            } else {
+                MenuBreak()
+                Button { requests.newFolder = true } label: { Label("New Course", systemImage: "folder.badge.plus") }
+                    .accessibilityIdentifier("index.new.course")
             }
         } label: {
             Label("New", systemImage: "plus").labelStyle(.iconOnly)

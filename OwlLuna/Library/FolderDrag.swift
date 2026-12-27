@@ -39,7 +39,7 @@ struct LiftedLabel: View {
     }
 }
 
-/// Where a folder held over the sidebar would go, and the part of the row that shows it. New Folder's row is no folder's.
+/// Where a folder held over the sidebar would go, and the part of the row that shows it. New Course's row is no folder's.
 struct FolderLanding: Equatable {
     let row: UUID?
     let part: FolderTree.RowPart
@@ -49,7 +49,7 @@ struct FolderLanding: Equatable {
 /// Takes a folder dropped on a row of the sidebar. SwiftUI's own drops never hear a drag that began in the same list, so this
 /// listens on the list's cell.
 struct FolderRowDrop: UIViewRepresentable {
-    /// Nil for New Folder's row, which stands after every folder.
+    /// Nil for New Course's row, which stands after every folder.
     let row: UUID?
     let tree: FolderTree
     /// The folders inside this one show under it.
