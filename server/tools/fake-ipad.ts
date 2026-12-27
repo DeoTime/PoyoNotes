@@ -108,6 +108,11 @@ if (import.meta.main) {
   }
   const ipad = new IPad(address.replace(/\/$/, ''), randomUUID(), 'Sample iPad')
   ok(await ipad.pair(code))
+  // Made-up homework among somebody's own would be hard to tell apart.
+  if (ok(await ipad.ask('GET', '/v1/hello')).rev !== 0) {
+    console.error('This server has notes already. Samples only go into an empty one, such as one with a DATA_DIR of its own.')
+    process.exit(1)
+  }
   const notes = await fill(ipad, console.log)
   for (let i = 1; process.argv.includes('--live') && i <= 8; i++) {
     await new Promise(resolve => setTimeout(resolve, 5000))
