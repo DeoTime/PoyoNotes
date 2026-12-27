@@ -71,6 +71,27 @@ final class FindTests: XCTestCase {
                        "a turned box is marked by the room it takes")
     }
 
+    func testAFormulaIsFoundHoweverItIsTyped() {
+        var page = paper.newPage()
+        page.items = [textBox("$$x^{2}-4=0$$", at: CGPoint(x: 200, y: 100)), textBox("$$y=3$$", at: CGPoint(x: 200, y: 300))]
+        for typed in ["x²", "x^2", "x^2 - 4 = 0", "x squared"] {
+            XCTAssertEqual(NotebookFind.typed(SearchQuery(typed), on: page).rects, [CGRect(x: 100, y: 80, width: 200, height: 40)], typed)
+        }
+    }
+
+    func testMathsReadInInkIsMarkedOverTheInk() async throws {
+        var page = paper.newPage()
+        let ink = PKDrawing(strokes: [stroke(from: CGPoint(x: 100, y: 300), to: CGPoint(x: 180, y: 340))])
+        page.inkMath = [InkFormula(latex: "x^{2}=9", strokes: ink.strokes)]
+        let document = try await makeDocument([page], ink: [page.id: ink])
+        let finder = NotebookFinder(document: document)
+        finder.delay = .zero
+        finder.search("x² = 9")
+        await finish(finder)
+        XCTAssertEqual(finder.matches.count, 1)
+        XCTAssertEqual(try XCTUnwrap(finder.matches.first).rect.midY, 320, accuracy: 10)
+    }
+
     func testWordsInAPDFAreFoundWhereTheyArePrinted() throws {
         let url = FileManager.default.temporaryDirectory.appending(path: "find-\(UUID().uuidString).pdf")
         let bounds = CGRect(origin: .zero, size: PageSize.letter.points)

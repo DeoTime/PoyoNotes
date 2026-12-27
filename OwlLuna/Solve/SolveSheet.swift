@@ -6,8 +6,13 @@ struct SolveSheet: View {
     let canAdd: Bool
     /// Puts the answer on the page. False when the page is gone.
     let add: (SolvedProblem) -> Bool
+    /// Told the problem once it has been looked over, each time it is solved.
+    var confirmed: ((String) -> Void)?
+    /// Keeps formulas on the course's formula sheet.
+    var pin: (([String]) -> Void)?
     @State private var model: SolveModel
     @State private var copied = false
+    @State private var pinned = false
     @State private var pageGone = false
     @FocusState private var editing: Bool
     @Environment(\.dismiss) private var dismiss
@@ -43,6 +48,7 @@ struct SolveSheet: View {
         .interactiveDismissDisabled(model.holdsWork)
         .onAppear { if model.phase == .needsKey { model.read() } }
         .onDisappear { model.cancel() }
+        .onChange(of: model.phase) { _, phase in if phase == .solving { confirmed?(SolveAnswer.clean(model.problem)) } }
         // It may be added in Settings in another window.
         .onChange(of: SolveKey.shared.value) { _, key in if key != nil, model.phase == .needsKey { model.tryAgain() } }
         .notice("Couldn't Add the Answer", message: Binding(get: { pageGone ? String(localized: "The page it belongs to can't be changed any more. You can still copy the answer.") : nil },
@@ -149,6 +155,19 @@ struct SolveSheet: View {
                 }
                 .buttonStyle(.owlLuna)
                 .accessibilityIdentifier("solve.copy")
+                if let pin {
+                    Button {
+                        // Worked out, an expression means nothing without what it came from.
+                        pin(solved.answer.kind == .expression ? ["\(solved.problem) = \(SolveAnswer.clean(solved.answer.latex))"] : solved.answer.formulas)
+                        pinned = true
+                        AccessibilityNotification.Announcement(String(localized: "Pinned to the formula sheet")).post()
+                    } label: {
+                        Label(pinned ? "Pinned" : "Pin", systemImage: pinned ? "pin.fill" : "pin")
+                    }
+                    .buttonStyle(.owlLuna)
+                    .disabled(pinned)
+                    .accessibilityIdentifier("solve.pin")
+                }
                 if canAdd {
                     Button { if add(solved) { dismiss() } else { pageGone = true } } label: { Label("Add to Page", systemImage: "plus") }
                         .buttonStyle(.owlLuna(.primary))
@@ -158,7 +177,7 @@ struct SolveSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(Space.x4)
         }
-        .onAppear { copied = false }
+        .onAppear { copied = false; pinned = false }
     }
 
     private var failed: some View {
@@ -281,7 +300,7 @@ struct SolveSettingsSection: View {
     @State private var isReplacing = false
 
     var body: some View {
-        SettingsSection("Solve", note: "Circle maths with the lasso and tap Solve. The ink you circled is sent to OpenAI with your own key, and each problem costs a little. Nothing else is sent. The key stays in this device's Keychain. Use a separate key with a monthly spending limit, set on OpenAI's website.") {
+        SettingsSection("Solve", note: "Circle maths with the lasso to solve it, check your work, graph it, turn it into a formula or read a table. The ink you circled is sent to OpenAI with your own key. While Math Pen is on, everything you write with a pen is sent too, each time you pause. Each of these costs a little, and nothing is sent otherwise. The key stays in this device's Keychain. Use a separate key with a monthly spending limit, set on OpenAI's website.") {
             if key.value != nil, !isReplacing {
                 HStack(spacing: Space.x3) {
                     VStack(alignment: .leading, spacing: Space.x1) {

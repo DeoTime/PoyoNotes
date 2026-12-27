@@ -189,7 +189,7 @@ final class ShapeStripTests: XCTestCase {
         let known: Set = ["picture", "text", "sticker", "link", "tape", "ruler", "zoomWindow", "typing"]
         let data = try XCTUnwrap(defaults.data(forKey: SettingsKey.toolbox))
         let older = try JSONDecoder().decode(Older.self, from: data)
-        XCTAssertEqual(older.extras, ["picture", "text", "ruler", "shapes"])
+        XCTAssertEqual(older.extras, ["math", "picture", "text", "ruler", "shapes"])
         XCTAssertEqual(older.extras?.filter(known.contains), ["picture", "text", "ruler"])
         XCTAssertEqual(older.choice, .eraser)
         XCTAssertEqual(older.eraser, Eraser(kind: .part, width: 30))
@@ -199,9 +199,9 @@ final class ShapeStripTests: XCTestCase {
         let defaults = try freshDefaults()
         defaults.set(Data(#"{"extras":["picture","stamp"]}"#.utf8), forKey: SettingsKey.toolbox)
         let toolbox = Toolbox(defaults: defaults)
-        XCTAssertEqual(toolbox.extras, [.picture])
+        XCTAssertEqual(toolbox.extras, [.math, .picture])
         toolbox.setExtra(.shapes, shown: true)
         let saved = try JSONSerialization.jsonObject(with: XCTUnwrap(defaults.data(forKey: SettingsKey.toolbox))) as? [String: Any]
-        XCTAssertEqual(saved?["extras"] as? [String], ["picture", "shapes", "stamp"])
+        XCTAssertEqual(saved?["extras"] as? [String], ["math", "picture", "shapes", "stamp"])
     }
 }

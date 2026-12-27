@@ -84,7 +84,7 @@ enum NotebookFind {
         guard page.hasItems else { return found }
         for item in page.items {
             guard let box = item.text else { continue }
-            let text = SearchQuery.collapsed(box.string)
+            let text = SearchQuery.collapsed(MathRun.searchable(box.string))
             found.texts.append(text)
             if contains(text, anyOf: search) { found.rects.append(item.boundingBox) }
         }
@@ -344,6 +344,8 @@ final class NotebookFinder {
         if page.inkHash != nil || unsaved {
             let ink = await document.ink(page.id)
             found += await reader.inkRects(for: search, page: page, ink: ink, assets: package.assetsDirectory)
+            let math = page.livingMath(in: ink)
+            found += FindRects(texts: math.map { $0.text }, rects: math.filter { NotebookFind.contains($0.text, anyOf: search) }.map { $0.frame })
         }
         return found.holds(search) ? NotebookFind.inReadingOrder(found.rects) : []
     }

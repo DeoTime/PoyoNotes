@@ -10,7 +10,8 @@ protocol InkObserver: AnyObject {
 }
 
 struct DocumentNotice: Identifiable, Hashable, Sendable {
-    enum Kind: Sendable { case quarantined, recovered, readOnly, unreadablePages, saveFailed, newerVersion, keptCopy, recordingStopped, onlyPencilDraws, twoFingersScroll }
+    enum Kind: Sendable { case quarantined, recovered, readOnly, unreadablePages, saveFailed, newerVersion, keptCopy, recordingStopped, onlyPencilDraws, twoFingersScroll,
+                              mathPen, mathPenTrouble }
     let id = UUID()
     let kind: Kind
     let message: String
@@ -557,7 +558,14 @@ final class NotebookDocument {
         lastRun = run.map { ($0, pageID, undoManager.registrations) }
     }
 
-    /// The ink's hash stays as the last save left it: the ink has undo steps of its own.
+    /// What ink on the page says as maths, which goes with the ink: it has no undo step of its own.
+    func setInkMath(_ math: [InkFormula], onPage pageID: UUID) {
+        guard !isReadOnly, let index = index(of: pageID), manifest.pages[index].inkMath != math else { return }
+        manifest.pages[index].inkMath = math
+        structureChanged()
+    }
+
+    /// The ink's hash, and what the ink says as maths, stay as they are: the ink has undo steps of its own.
     private func registerPageRestore(_ page: NotebookPage, actionName: String) {
         undoManager.registerUndo(withTarget: self) { document in
             guard let index = document.index(of: page.id) else {
@@ -567,6 +575,7 @@ final class NotebookDocument {
             let current = document.manifest.pages[index]
             document.manifest.pages[index] = page
             document.manifest.pages[index].inkHash = current.inkHash
+            document.manifest.pages[index].extra["math"] = current.extra["math"]
             document.structureChanged()
             document.registerPageRestore(current, actionName: actionName)
         }
@@ -751,6 +760,15 @@ final class NotebookDocument {
     /// Keep Both kept the other version as a notebook of its own.
     func noteKeptCopy(_ message: String) {
         note(.keptCopy, message, replacing: [.newerVersion, .keptCopy])
+    }
+
+    /// Said for as long as the Math Pen is on, since ink then leaves the device without being asked for each time.
+    func noteMathPen() {
+        noteOnce(.mathPen, String(localized: "Math Pen is on. What you write with a pen is sent to OpenAI, and set as a formula when you pause."))
+    }
+
+    func noteMathPenTrouble(_ message: String) {
+        note(.mathPenTrouble, message, replacing: [.mathPenTrouble])
     }
 
     /// Adds a notice of this kind unless one is showing already.

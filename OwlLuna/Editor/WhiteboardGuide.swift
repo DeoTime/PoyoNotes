@@ -152,7 +152,7 @@ struct WhiteboardGuide: View {
     private static var stripControls: [Entry] {
         [library, undoRedo, pens, newPen, eraser, lasso,
          Entry(symbol: "pencil.and.ruler", title: String(localized: "Tools"),
-               detail: String(localized: "Opens Ruler, Shapes, Handwriting to Text and Zoom Window, then Picture, Text Box, Sticker, Link and Study Tape. It turns mustard while Ruler, Shapes or Handwriting to Text is on.")),
+               detail: String(localized: "Opens Math Pen, Ruler, Shapes, Handwriting to Text and Zoom Window, then Picture, Text Box, Sticker, Link and Study Tape. It turns mustard while Math Pen, Ruler, Shapes or Handwriting to Text is on.")),
          add, moreHoldingLists]
     }
 

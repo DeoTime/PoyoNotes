@@ -1,0 +1,270 @@
+import PencilKit
+import SwiftUI
+
+/// The Math Pen: what is written with a pen is read by OpenAI once the pen has rested, and set as a formula in its place.
+/// The wait and the reading are kept apart. Writing on starts the wait again, but never drops a reading, which is paid for.
+@MainActor
+final class MathPen {
+    /// A formula set from ink, and that ink, so that what is written on the end of it can be read with it.
+    private struct Shown {
+        var pageID: UUID
+        var itemID: UUID
+        var string: String
+        var ink: PKDrawing
+    }
+
+    private struct Piece {
+        var pageID: UUID
+        /// The strokes still on the page, each known by when it was begun.
+        var stamps: Set<Date>
+        /// What is read: those strokes, and before them the ink of the formula they carry on.
+        var ink: PKDrawing
+        var after: Shown?
+    }
+
+    /// Reads each drawing as lines of LaTeX. A test puts its own in.
+    var read: @MainActor ([PKDrawing]) async throws -> [[String]] = { try await MathPen.readWithOpenAI($0) }
+    var pause = InkMath.pause
+
+    private let document: NotebookDocument
+    private let toolbox: Toolbox
+    /// Whether the page is being written on or its ink moved about, so that nothing on it may be replaced now.
+    private let isBusy: () -> Bool
+    private var unread: [UUID: Set<Date>] = [:]
+    private var rest: Task<Void, Never>?
+    private var isReading = false
+    /// Readings that came back and wait for the pen to rest.
+    private var landed: [(piece: Piece, lines: [String])] = []
+    /// The formulas set last, the newest at the end.
+    private var shown: [Shown] = []
+    private var isAway = false
+
+    init(document: NotebookDocument, toolbox: Toolbox, isBusy: @escaping () -> Bool) {
+        self.document = document
+        self.toolbox = toolbox
+        self.isBusy = isBusy
+    }
+
+    // MARK: Writing
+
+    /// A stroke landed that is to become part of a formula.
+    func note(_ stroke: PKStroke, onPage pageID: UUID) {
+        unread[pageID, default: []].insert(stroke.path.creationDate)
+        toolbox.keepMathOn()
+        stir()
+    }
+
+    /// The pen went down or came up: what is waiting waits for another whole rest.
+    func stir() {
+        rest?.cancel()
+        rest = nil
+        guard !isAway, !unread.isEmpty || !landed.isEmpty else { return }
+        let pause = pause
+        rest = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(pause))
+            guard !Task.isCancelled, let self else { return }
+            rest = nil
+            settle()
+        }
+    }
+
+    /// Turned off, nothing more is sent: what wasn't read yet stays ink. What was already sent is still set.
+    func toolChanged() {
+        guard !toolbox.typesMath, !unread.isEmpty else { return }
+        unread = [:]
+        stir()
+    }
+
+    /// The pages went off the screen, or came back.
+    func setAway(_ away: Bool) {
+        isAway = away
+        stir()
+    }
+
+    private func settle() {
+        guard !isAway else { return }
+        if isBusy() { return stir() }
+        let replies = landed
+        landed = []
+        for reply in replies { setType(reply.lines, for: reply.piece) }
+        send()
+    }
+
+    // MARK: Reading
+
+    /// Sends everything that waits in one request, unless one is still out.
+    private func send() {
+        guard !isReading, toolbox.typesMath, !document.isReadOnly else { return }
+        let pieces = waiting()
+        guard !pieces.isEmpty else { return }
+        for piece in pieces {
+            unread[piece.pageID]?.subtract(piece.stamps)
+            if unread[piece.pageID]?.isEmpty == true { unread[piece.pageID] = nil }
+        }
+        isReading = true
+        let ink = pieces.map(\.ink), read = read
+        UIApplication.shared.withBackgroundTime("Math Pen") { [weak self] in
+            do {
+                let lines = try await read(ink)
+                guard lines.count == pieces.count else { throw SolveError.badReply }
+                self?.finish(pieces, lines)
+            } catch {
+                self?.fail(pieces, error)
+            }
+        }
+    }
+
+    private static func readWithOpenAI(_ ink: [PKDrawing]) async throws -> [[String]] {
+        guard let key = SolveKey.shared.value else { throw SolveError.wrongKey }
+        let pictures = await SolveInk.pictures(of: ink)
+        guard pictures.count == ink.count else { throw SolveError.badReply }
+        return try await SolveClient(key: key).transcribe(pictures)
+    }
+
+    /// The unread strokes still on their pages, as separate pieces of maths.
+    private func waiting() -> [Piece] {
+        var pieces: [Piece] = []
+        for (pageID, stamps) in unread {
+            guard let page = document.pages.first(where: { $0.id == pageID }) else {
+                unread[pageID] = nil
+                continue
+            }
+            // The ink of a page far off may be out of memory. It is read once it is back.
+            guard let ink = document.loadedInk(pageID) else { continue }
+            let written = ink.strokes.filter { stamps.contains($0.path.creationDate) }
+            unread[pageID] = written.isEmpty ? nil : Set(written.map(\.path.creationDate))
+            for group in InkMath.groups(written) {
+                let stamps = Set(group.map(\.path.creationDate))
+                guard let before = formula(carriedOnBy: group, on: page) else {
+                    pieces.append(Piece(pageID: pageID, stamps: stamps, ink: PKDrawing(strokes: group)))
+                    continue
+                }
+                if let index = pieces.firstIndex(where: { $0.after?.itemID == before.shown.itemID }) {
+                    pieces[index].stamps.formUnion(stamps)
+                    pieces[index].ink = PKDrawing(strokes: pieces[index].ink.strokes + group)
+                } else {
+                    let kept = InkMath.fitted(before.shown.ink, to: InkMath.frame(of: before.item))
+                    pieces.append(Piece(pageID: pageID, stamps: stamps, ink: PKDrawing(strokes: kept.strokes + group), after: before.shown))
+                }
+            }
+        }
+        return Array(pieces.prefix(InkMath.mostPieces))
+    }
+
+    /// The formula set lately that these strokes carry on, if it still says what was read.
+    private func formula(carriedOnBy strokes: [PKStroke], on page: NotebookPage) -> (shown: Shown, item: PageItem)? {
+        let bounds = PKDrawing(strokes: strokes).bounds
+        for shown in self.shown.reversed() where shown.pageID == page.id {
+            guard let item = item(of: shown) else { continue }
+            let lines = shown.string.split(separator: "\n").count
+            if InkMath.continues(bounds, after: InkMath.frame(of: item), lineHeight: item.size.height / CGFloat(max(lines, 1))) { return (shown, item) }
+        }
+        return nil
+    }
+
+    /// Its box, unless that was deleted, turned or changed by hand.
+    private func item(of shown: Shown) -> PageItem? {
+        document.pages.first { $0.id == shown.pageID }?.items.first { $0.id == shown.itemID && $0.rotation == 0 && $0.text?.string == shown.string }
+    }
+
+    // MARK: What comes back
+
+    private func finish(_ pieces: [Piece], _ lines: [[String]]) {
+        isReading = false
+        if document.notices.contains(where: { $0.kind == .mathPenTrouble }) { document.dismissNotices(.mathPenTrouble) }
+        for (piece, lines) in zip(pieces, lines) { landed.append((piece: piece, lines: lines)) }
+        // Otherwise the pen is writing, and its next rest settles it.
+        if rest == nil { settle() }
+    }
+
+    private func fail(_ pieces: [Piece], _ error: any Error) {
+        isReading = false
+        if error is CancellationError { return readAgain(pieces) }
+        let failure = error as? SolveError ?? .badReply
+        switch failure {
+        case .offline, .timedOut, .lost, .busy, .server:
+            // Sent with the next thing written, not by itself: it may have been paid for already.
+            readAgain(pieces)
+            document.noteMathPenTrouble(String(localized: "\(failure.message) What you wrote stays as ink, and is read with what you write next."))
+        case .wrongKey, .noCredit, .spendLimit, .noModel, .noAccess, .rejected:
+            toolbox.typesMath = false
+            document.noteMathPenTrouble(String(localized: "\(failure.message) Math Pen is off."))
+        default:
+            document.noteMathPenTrouble(String(localized: "Math Pen couldn't read that, so it stays as ink."))
+            // What was written meanwhile is another matter.
+            if rest == nil { settle() }
+        }
+    }
+
+    private func readAgain(_ pieces: [Piece]) {
+        guard toolbox.typesMath else { return }
+        for piece in pieces { unread[piece.pageID, default: []].formUnion(piece.stamps) }
+    }
+
+    /// Takes the ink off the page and sets what it read as where it stood, as one undo step: Undo gives the ink back,
+    /// and it then stays ink.
+    private func setType(_ lines: [String], for piece: Piece) {
+        guard let page = document.pages.first(where: { $0.id == piece.pageID }), !document.isReadOnly else { return }
+        guard let ink = document.loadedInk(page.id) else { return landed.append((piece: piece, lines: lines)) }
+        let written = ink.strokes.filter { piece.stamps.contains($0.path.creationDate) }, left = Set(written.map(\.path.creationDate))
+        let before = piece.after.flatMap { item(of: $0) }
+        // Erased in part, written on since, or on the end of a formula that isn't what it was: what is there now is read instead.
+        guard left == piece.stamps, piece.after == nil || before != nil, !isWrittenOn(written, among: ink.strokes, onPage: page.id) else {
+            var now = piece
+            now.stamps = left
+            if !left.isEmpty { readAgain([now]) }
+            return
+        }
+        guard !lines.isEmpty, let first = written.first else { return }
+        let bounds = PKDrawing(strokes: written).bounds, place = before.map { InkMath.frame(of: $0).union(bounds) } ?? bounds
+        guard var new = InkMath.box(for: lines, replacing: place, tint: InkTyping.tint(for: first.ink.color), like: before?.text, pageSize: page.size) else {
+            return document.noteMath(lines, strokes: written, onPage: page.id)
+        }
+        if let before {
+            new.id = before.id
+            new.raw = before.raw
+        }
+        let action = String(localized: "Math Pen"), string = new.text?.string ?? "", set = new
+        guard document.updateInk([page.id: PKDrawing(strokes: ink.strokes.filter { !piece.stamps.contains($0.path.creationDate) })], actionName: action) else { return }
+        document.updateItems(onPage: page.id, actionName: action) { items in
+            if let index = items.firstIndex(where: { $0.id == set.id }) { items[index] = set } else { items.append(set) }
+        }
+        shown.removeAll { $0.itemID == set.id }
+        shown.append(Shown(pageID: page.id, itemID: set.id, string: string, ink: piece.ink))
+        if shown.count > InkMath.mostPieces { shown.removeFirst() }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        AccessibilityNotification.Announcement(String(localized: "Set as a formula: \(MathRun.spoken(string))")).post()
+    }
+
+    /// Whether strokes that aren't read yet have joined these, as a denominator written during the reading has.
+    private func isWrittenOn(_ written: [PKStroke], among strokes: [PKStroke], onPage pageID: UUID) -> Bool {
+        guard let unread = unread[pageID] else { return false }
+        let stamps = Set(written.map(\.path.creationDate)), more = strokes.filter { unread.contains($0.path.creationDate) }
+        return InkMath.groups(written + more).contains { group in
+            group.contains { stamps.contains($0.path.creationDate) } && group.contains { unread.contains($0.path.creationDate) }
+        }
+    }
+}
+
+/// Asked for once, before the Math Pen can be turned on.
+struct MathPenKeySheet: View {
+    let turnOn: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SolveKeyNeeded(why: "Math Pen uses your own OpenAI account. While it is on, everything you write with a pen is sent to OpenAI each time you pause, and each reading costs a little. It turns itself off after 10 minutes without writing.") {
+                dismiss()
+                turnOn()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.surface)
+            .navigationTitle("Math Pen")
+            .barGround(.surface)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { CancelToolbarItem { dismiss() } }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(Color.surface)
+    }
+}

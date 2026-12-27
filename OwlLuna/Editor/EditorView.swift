@@ -163,6 +163,9 @@ fileprivate struct EditorContent: View {
     @State private var presentingSince = Date.now
     @State private var readingInk: InkToRead?
     @State private var circled: CircledInk?
+    @State private var editingFormula: FormulaToEdit?
+    @State private var showingFormulas = false
+    @State private var needsMathKey = false
     @State private var hidesTranscript = false
     @State private var scanning = false
     @State private var takingPhotos = false
@@ -196,6 +199,12 @@ fileprivate struct EditorContent: View {
     private struct InkToRead: Identifiable {
         let id = UUID()
         let ink: [PKDrawing]
+    }
+
+    private struct FormulaToEdit: Identifiable {
+        let id = UUID()
+        let place: ItemSelection
+        let lines: [String]
     }
 
     /// Notes and the next page sit beside the page while a second screen shows it, or when asked for.
@@ -244,7 +253,7 @@ fileprivate struct EditorContent: View {
 
     var body: some View {
         // The layout is a 20 KB value and every modifier below would copy it onto the stack, more than an iPad's main thread has.
-        studySheets(sheets(AnyView(layout)))
+        mathSheets(AnyView(studySheets(sheets(AnyView(layout)))))
     }
 
     private var layout: some View {
@@ -400,6 +409,7 @@ fileprivate struct EditorContent: View {
     /// A shortcut in the tool tray: the same things the Add and More menus do.
     private func use(_ extra: ToolExtra) {
         switch extra {
+        case .math: toggleMathPen()
         case .picture:
             photoBecomesPage = false
             showingPhotoPicker = true
@@ -621,6 +631,61 @@ fileprivate struct EditorContent: View {
         }
     }
 
+    /// What goes with formulas on the page.
+    private func mathSheets<Content: View>(_ content: Content) -> some View {
+        content
+        .sheet(isPresented: $showingFormulas) { FormulaSheet(session: session).presentationCornerRadius(Radius.sheet).appModels() }
+        .sheet(item: $editingFormula) { target in
+            FormulaEditSheet(lines: target.lines) { saveFormulas($0, in: target.place) }.presentationCornerRadius(Radius.sheet).appModels()
+        }
+        .sheet(isPresented: $needsMathKey) { MathPenKeySheet { toggleMathPen() }.presentationCornerRadius(Radius.sheet).appModels() }
+    }
+
+    private func toggleMathPen() {
+        let toolbox = Toolbox.shared
+        guard !toolbox.typesMath else {
+            toolbox.typesMath = false
+            return announce(String(localized: "Math Pen off"))
+        }
+        guard SolveKey.shared.value != nil else { return needsMathKey = true }
+        toolbox.typesMath = true
+        toolbox.takePen()
+        announce(String(localized: "Math Pen is on. What you write with a pen is sent to OpenAI, and set as a formula when you pause."))
+    }
+
+    private func saveFormulas(_ lines: [String], in place: ItemSelection) {
+        guard !lines.isEmpty, let width = document.pages.first(where: { $0.id == place.pageID })?.size.width else { return }
+        document.updateItems(onPage: place.pageID, actionName: String(localized: "Edit Formula")) { items in
+            guard let index = items.firstIndex(where: { $0.id == place.itemID }) else { return }
+            items[index] = items[index].holding(lines, pageWidth: width)
+        }
+    }
+
+    private func pinFormulas(_ lines: [String]) {
+        store.pin(lines, in: document.id)
+        announce(String(localized: "Pinned to the formula sheet"))
+    }
+
+    /// A formula box's own buttons on the bar over it.
+    @ViewBuilder
+    private func formulaButtons(_ box: TextBox) -> some View {
+        let known = Set(document.manifest.formulas.map(\.key))
+        let pinned = box.formulas.allSatisfy { known.contains(MathRun.key($0) ?? $0) }
+        arrangeButton(pinned ? "Pinned" : "Pin", pinned ? "pin.fill" : "pin") { pinFormulas(box.formulas) }
+            .disabled(pinned || document.isReadOnly)
+            .accessibilityHint(Text("Keeps it on the course's formula sheet"))
+            .accessibilityIdentifier("editor.arrange.pin")
+    }
+
+    /// Takes the circled ink off the page and sets the formulas where it was. False when it isn't caught any more.
+    private func replaceInk(withFormulas lines: [String]) -> Bool {
+        guard let placed = session.canvas?.replaceInkSelection(withFormulas: lines) else { return false }
+        session.enter(.writing)
+        session.canvas?.select(placed)
+        announce(String(localized: "Ink replaced with a formula"))
+        return true
+    }
+
     private func makeCardFromInk() {
         document.perform {
             guard let clipping = await session.inkClipping() else { return }
@@ -682,14 +747,24 @@ fileprivate struct EditorContent: View {
         return true
     }
 
+    private func solveSheet(_ target: CircledInk) -> SolveSheet {
+        var sheet = SolveSheet(ink: target.ink, canAdd: !document.isReadOnly) { addSolution($0, to: target) }
+        guard !document.isReadOnly else { return sheet }
+        // The ink stays ink, so what it says is kept for search.
+        sheet.confirmed = { document.noteMath([$0], strokes: target.ink.last?.strokes ?? [], onPage: target.pageID) }
+        sheet.pin = { store.pin($0, in: document.id) }
+        return sheet
+    }
+
     /// What `useSelectedInk` opens. Each tool has a sheet of its own.
     @ViewBuilder
     private func circledSheet(_ target: CircledInk) -> some View {
         switch target.tool {
-        case .solve: SolveSheet(ink: target.ink, canAdd: !document.isReadOnly) { addSolution($0, to: target) }
+        case .solve: solveSheet(target)
         case .work: WorkSheet(circled: target, page: circledPage(target))
         case .graph: InkGraphSheet(circled: target, page: circledPage(target))
         case .table: StatsSheet(circled: target, page: circledPage(target))
+        case .formula: InkFormulaSheet(ink: target.ink, canReplace: !document.isReadOnly) { replaceInk(withFormulas: $0) }
         }
     }
 
@@ -697,6 +772,7 @@ fileprivate struct EditorContent: View {
         showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || importingPDF || showingPhotoPicker || renaming || goToPage || paperMode != nil
             || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || noteBusy || editingNotes != nil || readingInk != nil || circled != nil
             || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil || (pane != .secondary && window?.pickingTab == true) || tagging != nil
+            || showingFormulas || editingFormula != nil || needsMathKey
     }
 
     private func enter(_ mode: EditorMode) {
@@ -1103,11 +1179,18 @@ fileprivate struct EditorContent: View {
         let item = session.selectedItem
         return HStack(spacing: 0) {
             if let box = item?.text {
-                arrangeButton("Edit Text", "keyboard") { session.canvas?.editText() }
-                    .disabled(session.isEditingText)
-                    .accessibilityIdentifier("editor.arrange.edit")
-                AnyView(TextStyleControls(session: session, box: box, roomy: textBarIsRoomy,
+                if let lines = box.onlyFormulas, let place = session.selection {
+                    arrangeButton("Edit Formula", "function") { editingFormula = FormulaToEdit(place: place, lines: lines) }
+                        .disabled(session.isEditingText)
+                        .accessibilityIdentifier("editor.arrange.formula")
+                } else {
+                    arrangeButton("Edit Text", "keyboard") { session.canvas?.editText() }
+                        .disabled(session.isEditingText)
+                        .accessibilityIdentifier("editor.arrange.edit")
+                }
+                AnyView(TextStyleControls(session: session, box: box, roomy: textBarIsRoomy && !box.hasFormulas,
                                           shortcuts: isActivePane && !isPresentingModal))
+                if box.hasFormulas, !isCompact { AnyView(formulaButtons(box)) }
             }
             if let link = item?.link {
                 arrangeButton("Open Link", "arrow.turn.down.right") {
@@ -1139,6 +1222,7 @@ fileprivate struct EditorContent: View {
                 arrangeButton("Duplicate", "plus.square.on.square") { session.duplicateSelection() }
             } else if isCompact, item?.text != nil || item?.link != nil || item?.assetFile != nil {
                 OwlLunaMenu {
+                    if let box = item?.text, box.hasFormulas { formulaButtons(box) }
                     Button { session.duplicateSelection() } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                     Button { session.moveSelection(forward: true) } label: { Label("Bring Forward", systemImage: "square.2.layers.3d.top.filled") }
                     Button { session.moveSelection(forward: false) } label: { Label("Send Backward", systemImage: "square.2.layers.3d.bottom.filled") }
@@ -1546,6 +1630,8 @@ fileprivate struct EditorContent: View {
         switch kind {
         case .onlyPencilDraws:
             NoticeBanner.Action(title: "Let Fingers Draw") { session.drawingInput = .anyInput }
+        case .mathPen:
+            NoticeBanner.Action(title: "Turn Off") { Toolbox.shared.typesMath = false }
         case .newerVersion where app != nil && document.recorder?.isRecording != true:
             NoticeBanner.Action(title: "Keep Both") {
                 let document = document, sync = app?.sync
@@ -1582,6 +1668,8 @@ fileprivate struct EditorContent: View {
             Button { photoBecomesPage = false; showingPhotoPicker = true } label: { Label("Picture on This Page…", systemImage: "photo.on.rectangle.angled") }
             Button { showingStickers = true } label: { Label("Sticker…", systemImage: "seal") }
             Button { session.addText() } label: { Label("Text Box", systemImage: "character.textbox") }
+            Button { showingFormulas = true } label: { Label("Formula…", systemImage: "function") }
+                .accessibilityIdentifier("editor.add.formula")
             Button { pickingLink = true } label: { Label("Link…", systemImage: "link") }
             Button { session.toggleVoiceNote() } label: { Label("Voice Note", systemImage: ToolExtra.voice.symbol) }
                 .disabled(session.recorder.isRecording)
@@ -1702,6 +1790,8 @@ fileprivate struct EditorContent: View {
     private var studyRows: some View {
         Button { showingDeck = true } label: { Label("Flashcards…", systemImage: "rectangle.on.rectangle.angled") }
         Button { studyGuide = StudyGuideRequest(scope: .notebook) } label: { Label("Study Guide…", systemImage: "text.badge.star") }
+        Button { showingFormulas = true } label: { Label("Formula Sheet…", systemImage: "function") }
+            .accessibilityIdentifier("editor.study.formulas")
         if !session.liftedTapes.isEmpty {
             Button { session.coverAllTapes() } label: { Label("Put All Tape Back", systemImage: "eye.slash") }
         }

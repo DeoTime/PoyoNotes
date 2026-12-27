@@ -37,6 +37,7 @@ final class SolveKey {
         SecItemDelete(Self.item as CFDictionary)
         value = nil
         isStored = true
+        Toolbox.shared.typesMath = false
     }
 
     private static var item: [String: Any] {
