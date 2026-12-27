@@ -303,6 +303,8 @@ struct PageItem: Sendable, Hashable, Identifiable {
         case tape(TapeColor)
         /// Plays when it is tapped.
         case voice(VoiceNote)
+        /// Lies under the ink, so it can be written on.
+        case graph(Graph)
         /// Made by a newer version; kept as read and not drawn.
         case unknown
     }
@@ -353,6 +355,11 @@ struct PageItem: Sendable, Hashable, Identifiable {
 
     var voice: VoiceNote? {
         if case .voice(let note) = content { return note }
+        return nil
+    }
+
+    var graph: Graph? {
+        if case .graph(let graph) = content { return graph }
         return nil
     }
 
@@ -495,6 +502,8 @@ struct PageItem: Sendable, Hashable, Identifiable {
             let seconds = object["duration"]?.doubleValue ?? 0
             content = .voice(VoiceNote(file: file, duration: seconds.isFinite ? min(max(seconds, 0), VoiceNote.longest) : 0,
                                        levels: VoiceNote.levels(from: object["levels"]?.stringValue ?? ""), title: object["title"]?.stringValue ?? ""))
+        case ("graph", _, _):
+            content = object["graph"].flatMap(Graph.init(json:)).map(Content.graph) ?? .unknown
         default: content = .unknown
         }
         raw = object
@@ -555,6 +564,10 @@ struct PageItem: Sendable, Hashable, Identifiable {
             object["duration"] = .number(note.duration)
             object["levels"] = note.levels.isEmpty ? nil : .string(note.levelsText)
             object["title"] = note.title.isEmpty ? nil : .string(note.title)
+        case .graph(let graph):
+            object["kind"] = .string("graph")
+            // Left as it was read unless it changed, with whatever a newer version keeps in it.
+            if object["graph"].flatMap(Graph.init(json:)) != graph { object["graph"] = graph.json }
         case .unknown:
             break
         }

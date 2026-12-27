@@ -36,6 +36,9 @@ enum PageItemRenderer {
                 TapeArt.draw(color, in: ctx, rect: rect)
             case .voice(let note):
                 VoiceNoteArt.draw(note, in: ctx, rect: rect)
+            case .graph(let graph):
+                ctx.scaleBy(x: scale, y: scale)
+                GraphArt.draw(graph, in: ctx, rect: CGRect(x: -item.size.width / 2, y: -item.size.height / 2, width: item.size.width, height: item.size.height), onDark: onDark)
             case .unknown:
                 break
             }
