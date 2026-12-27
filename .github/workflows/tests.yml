@@ -36,9 +36,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ['1/2', '2/2']
+        # With the .ipa's, five Macs at once, which is as many as GitHub runs for a free account.
+        part: ['1/4', '2/4', '3/4', '4/4']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Its first boot takes minutes, so it goes on while the app is built.
+      - name: Boot the simulator
+        run: python3 .github/scripts/boot-simulator.py ipad
 
       - name: Build
         run: |
@@ -54,17 +59,16 @@ jobs:
             | xcbeautify --renderer github-actions
           echo "XCTESTRUN=$(ls "$RUNNER_TEMP"/DerivedData/Build/Products/*.xctestrun)" >> "$GITHUB_ENV"
 
-      - name: Boot the simulator
-        run: python3 .github/scripts/boot-simulator.py ipad
-
       - name: Wait for the simulator
         run: python3 .github/scripts/simctl.py bootstatus "$SIMULATOR_UDID"
 
+      # Without the diagnostics of the whole simulator, which take minutes to gather after a failure and aren't kept.
       - name: Unit tests
         timeout-minutes: 35
         run: |
-          python3 .github/scripts/run-tests.py Unit --shard ${{ matrix.part }} --select "-only-testing:OwlLunaTests" -- \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 600
+          python3 .github/scripts/run-tests.py Unit --quick --shard ${{ matrix.part }} --select "-only-testing:OwlLunaTests" -- \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
+            -collect-test-diagnostics never
 
       - name: Report
         if: always()

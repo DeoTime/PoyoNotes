@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-# Usage: run-tests.py <name> [--beautify] [--shard <part>/<parts>] --select "<-only-testing and -skip-testing flags>" [-- <more xcodebuild flags>]
+# Usage: run-tests.py <name> [--beautify] [--quick] [--shard <part>/<parts>] --select "<-only-testing and -skip-testing flags>" [-- <more xcodebuild flags>]
 # Runs the selection on $SIMULATOR_UDID from $XCTESTRUN. A run that fails has its failed tests run once more in a fresh
 # test runner on a rebooted simulator, and fails the step only if they fail again. Leaves <name>-1 and <name>-2 in $RUNNER_TEMP.
 # --shard runs one part of the selected target, whose classes are dealt out by length to even out the time.
+# --quick runs the failed tests again without the reboot, which takes minutes, and not at all past QUICK_MOST of them.
 # In --select, -phone-only:<target> stands for the target's tests that skip themselves on an iPad.
 
 import os
@@ -21,6 +22,8 @@ FUNCTION = re.compile(r"\s*(?:@\w+ |private |override )*func (\w+)")
 PHONE_ONLY = re.compile(r"XCTSkip(?:Unless\(UIDevice\.current\.userInterfaceIdiom == \.phone|If\(UIDevice\.current\.userInterfaceIdiom == \.pad)\b")
 # Past this many, something other than a slow runner is wrong, and the whole selection is run again.
 MOST = 40
+# A slow runner fails a test or two. More than this is a bug, which a second run only takes longer to report.
+QUICK_MOST = 8
 
 
 def class_lines(target):
@@ -109,6 +112,7 @@ def main():
         cut = arguments.index("--")
         arguments, options = arguments[:cut], arguments[cut + 1:]
     name, beautify = arguments[0], "--beautify" in arguments
+    quick = "--quick" in arguments
     selection = []
     for flag in shlex.split(arguments[arguments.index("--select") + 1]):
         selection += phone_only(flag.split(":", 1)[1]) if flag.startswith("-phone-only:") else [flag]
@@ -119,12 +123,17 @@ def main():
     if passed:
         return 0
     failed = failed_tests(log)
+    if quick and len(failed) > QUICK_MOST:
+        print(f"::warning title={name} not run again::{len(failed)} tests failed, too many for a slow runner to be why.", flush=True)
+        return 1
     some = 0 < len(failed) <= MOST
     again = [f"-only-testing:{test}" for test in failed] if some else selection
     what = ", ".join(test.split("/", 1)[1] for test in failed) if some else "the whole selection"
-    print(f"::warning title={name} run again::The first run failed, so these run once more in a fresh test runner "
-          f"on a rebooted simulator%3A {what}", flush=True)
-    reboot()
+    print(f"::warning title={name} run again::The first run failed, so these run once more in a fresh test runner"
+          f"{'' if quick and some else ' on a rebooted simulator'}%3A {what}", flush=True)
+    # A run that failed with no test to blame may be the simulator's own trouble, so that one still gets the reboot.
+    if not (quick and some):
+        reboot()
     passed, _ = run(name, 2, again, options, beautify)
     return 0 if passed else 1
 
