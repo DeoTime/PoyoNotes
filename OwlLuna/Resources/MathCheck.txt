@@ -1,7 +1,7 @@
 // Made by math/build.ts from math/src. Don't edit it here.
 "use strict";
-var checkMath = (() => {
-const latex = (() => {
+var { checkMath, checkLines, checkUnits, graphMath } = (() => {
+const _latex = (() => {
 class Unreadable extends Error {}
 const LIMITS = { length: 2000, nodes: 300, depth: 40, digits: 24 }
 const SPACES = new Set([',', ';', ':', '!', ' ', 'displaystyle', 'textstyle', 'thinspace', 'medspace'])
@@ -419,9 +419,9 @@ function variables(node      , into = new Set        ())              {
   if ('b' in node) variables(node.b, into)
   return into
 }
-return { Unreadable, LIMITS, parseValue, parseProblem, variables }
+return { Unreadable, LIMITS, ending, parseValue, parseProblem, variables }
 })()
-const poly = (() => {
+const _poly = (() => {
 class TooBig extends Error {}
 const MAX_DEGREE = 16
 const MAX_BITS = 400
@@ -564,7 +564,7 @@ function countRootsBetween(p      , low          , high          )         {
 }
 return { TooBig, degree, add, negate, multiply, gcd, distinctRoots, isolate, signAt, countRealRoots, countRootsBetween }
 })()
-const number = (() => {
+const _number = (() => {
 /** There is clearly no real value: a square root of a negative number, say. */
 class Undefined extends Error {}
 /** A value can't be settled: it is too large, too small, or too near the edge of where it is defined. */
@@ -706,10 +706,10 @@ function compare(a      , b      )                                  {
 }
 return { Undefined, Unsure, ONE, nearZero, ratio, minus, plus, product, quotient, wholePower, root, pi, exponential, logarithm, sine, cosine, arctangent, arcsine, arccosine, compare }
 })()
-const check = (() => {
-const { Unreadable, parseProblem, parseValue, variables } = latex
-const { ONE, Undefined, Unsure, arccosine, arcsine, arctangent, compare, cosine, exponential, logarithm, minus, nearZero, pi, plus, product, quotient, ratio, root, sine, wholePower } = number
-const { TooBig, add, countRealRoots, countRootsBetween, degree, distinctRoots, isolate, multiply, negate, signAt } = poly
+const _check = (() => {
+const { Unreadable, parseProblem, parseValue, variables } = _latex
+const { ONE, Undefined, Unsure, arccosine, arcsine, arctangent, compare, cosine, exponential, logarithm, minus, nearZero, pi, plus, product, quotient, ratio, root, sine, wholePower } = _number
+const { TooBig, add, countRealRoots, countRootsBetween, degree, distinctRoots, isolate, multiply, negate, signAt } = _poly
 const checked = (method                 , reason        )        => ({ status: 'checked', method, reason })
 const unchecked = (reason        , method                  = 'none')        => ({ status: 'unchecked', method, reason })
 const mismatch = (method                 , reason        )        => ({ status: 'mismatch', method, reason })
@@ -825,6 +825,26 @@ function hasDecimal(node      )          {
 }
 const sum = (a          , b          )           => ({ n: a.n * b.d + b.n * a.d, d: a.d * b.d })
 const difference = (a          , b          )           => sum(a, { n: -b.n, d: b.d })
+/** What a check came to, or that it couldn't be made. Nothing is called wrong that would be right in degrees. */
+function tried(angles         , run                       )        {
+  try {
+    const first = run(node => node)
+    if (first.status !== 'mismatch' || !angles) return first
+    return run(inDegrees).status === 'mismatch' ? first : unchecked(DEGREES)
+  } catch (error) {
+    if (error instanceof TooBig || error instanceof Undefined || error instanceof Unsure || error instanceof Unreadable) return unchecked('')
+    throw error
+  }
+}
+/** Whether one expression can stand for the other, for the steps of someone's work. */
+function compareSides(from      , to      )        {
+  return tried(hasAngle(from) || hasAngle(to), view => compareExpressions(view(from), view(to)))
+}
+/** Whether a value fits an equation in one letter, tried by putting it in. */
+function tryValue(left      , right      , name        , value      )        {
+  return tried([left, right, value].some(hasAngle), view =>
+    checkSubstitution({ kind: 'equation', left: view(left), right: view(right) }, name, { kind: 'solutions', solutions: [] }, [view(value)]))
+}
 function check(problemLatex        , answer        )        {
   if (typeof problemLatex !== 'string' || !isAnswer(answer)) return unchecked('The answer isn’t in a form this can read.')
   try {
@@ -945,6 +965,7 @@ function locate(roots      , value      )                                       
   const wide = near((at.e + 1n) * 400n)
   return countRootsBetween(roots, wide.low, wide.high) === 0 ? 'wrong' : 'unsure'
 }
+const MAY_BE_OTHERS = 'The solutions fit, but there could be others.'
 /** Any other equation in one letter: the values can be tried, but others can't be ruled out. */
 function checkSubstitution(problem                                        , name        , answer        , values        )        {
   if (answer.kind !== 'solutions') return unchecked('This kind of equation can’t be checked without values to try.')
@@ -967,7 +988,7 @@ function checkSubstitution(problem                                        , name
   const alone = (a      , b      ) => !variables(b).size && isOneToOne(a)
   return alone(problem.left, problem.right) || alone(problem.right, problem.left)
     ? checked('substitution', 'It fits, and there can’t be any other real solutions.')
-    : unchecked('The solutions fit, but there could be others.', 'substitution')
+    : unchecked(MAY_BE_OTHERS, 'substitution')
 }
 /** Whether it surely takes each value once at most as its letter changes, as \ln(2x+1) does. */
 function isOneToOne(node      )          {
@@ -1097,7 +1118,9 @@ function stretches(sides        , names          )                              
 }
 function checkExpression(problem      , answer        , view      )        {
   if (answer.kind !== 'expression') return unchecked('The answer isn’t an expression.')
-  const value = view(parseValue(answer.latex))
+  return compareExpressions(problem, view(parseValue(answer.latex)))
+}
+function compareExpressions(problem      , value      )        {
   if (same(problem, value)) return unchecked('The answer is the same as the problem.')
   const names = [...variables(value, variables(problem))]
   if (!names.length) return checkValue(problem, value)
@@ -1188,11 +1211,1184 @@ function same(a      , b      )          {
     default: return 'b' in b && same(a.a, b.a) && same(a.b, b.b)
   }
 }
-return { check }
+return { MAX_ROOTS_DEGREE, attempt, fraction, exact, rounding, hasDecimal, compareSides, tryValue, check, inDegrees, hasAngle, locate, MAY_BE_OTHERS, stretches, same }
 })()
-return (problem, answer) => {
-  let given
-  try { given = JSON.parse(answer) } catch { given = null }
-  try { return JSON.stringify(check.check(problem, given)) } catch { return JSON.stringify({ status: 'unchecked', method: 'none', reason: '' }) }
+const _lines = (() => {
+const { MAX_ROOTS_DEGREE, MAY_BE_OTHERS, attempt, compareSides, exact, fraction, hasAngle, hasDecimal, inDegrees, locate, rounding, same, stretches, tryValue } = _check
+const { Unreadable, ending, parseValue, variables } = _latex
+const { Undefined, Unsure, compare, nearZero } = _number
+const { TooBig, countRealRoots, countRootsBetween, degree, distinctRoots, gcd, isolate, multiply, signAt } = _poly
+/** One line as it was read: its mathematics, and any words on it. A line that couldn't be read has neither. */
+/** `from` is the line it was compared with, counted from 0. */
+const MAX_LINES = 60
+const MAX_CASES = 8
+/** One statement. "x = 2 or x = 3" has two cases, each a row of sides with equals signs between them. */
+const ARROW = /\\(?:Rightarrow|Longrightarrow|implies|iff|Leftrightarrow|Longleftrightarrow|therefore|rightarrow|to|longrightarrow)(?![A-Za-z])|[⇒⟹⇔→∴]/y
+const OR = /\\(?:text|textrm|mathrm)\s*\{\s*or\s*\}|\\(?:lor|vee)(?![A-Za-z])|\sor\s|∨/y
+const COMMA = /\\(?:text|textrm|mathrm)\s*\{\s*and\s*\}|\\(?:land|wedge|quad|qquad)(?![A-Za-z])|\sand\s|[,;]/y
+const EQUALS = /=/y
+const ABOUT = /\\(?:approx|simeq|doteq)(?![A-Za-z])|[≈≃]/g
+/** Cut wherever `mark` is found outside all brackets. */
+function split(text        , mark        )           {
+  const parts           = []
+  let depth = 0, start = 0
+  for (let i = 0; i < text.length;) {
+    mark.lastIndex = i
+    const found = depth === 0 ? mark.exec(text)?.[0].length : undefined
+    if (found) {
+      parts.push(text.slice(start, i))
+      start = i += found
+      continue
+    }
+    if ('{(['.includes(text[i])) depth++
+    if ('})]'.includes(text[i])) depth--
+    const command = text[i] === '\\' ? /^\\([A-Za-z]+|.?)/.exec(text.slice(i, i + 40)) [0].length : 1
+    if (text[i] === '\\' && '{}'.includes(text[i + 1] ?? ' ')) depth += text[i + 1] === '{' ? 1 : -1
+    i += command
+  }
+  return [...parts, text.slice(start)]
+}
+/** Words that only say what is being done. Any others may be a reason the checker can't weigh, as in "x > 0". */
+const PLAIN = new Set(('so then therefore thus hence and or now next we get gives add subtract multiply multiplied divide divided times plus minus by to from both '
+  + 'each side sides expand factor factorise factorize simplify distribute collect like terms term common denominator lcd isolate solve the for of '
+  + 'cross square root quadratic formula difference squares using use zero product property out equation answer solution solutions find factoring completing').split(' '))
+const isPlain = (words        ) => (words.toLowerCase().match(/[^\s.,:;!'’()+\-−×÷*/=]+/g) ?? []).every(word => PLAIN.has(word) || /^(\d+[a-z]?|[a-z])$/.test(word))
+function read(line      , number        )         {
+  const blank = { line: number, cases: [], continued: false, hedged: false, about: false }
+  const latex = ending(line.latex).replace(/^\s*(\\[,;: !]|\\q?quad(?![A-Za-z])|\s)+/, '').replace(/,\s*$/, '')
+  if (latex.length > 2000) return [{ ...blank, unread: 'It is too long.' }]
+  const parts = split(latex, ARROW).map(part => part.trim()).filter(part => part)
+  if (!parts.length) return [{ ...blank, unread: 'There is nothing here to check.' }]
+  return parts.map(part => {
+    const text = part.replace(ABOUT, '=')
+    const step       = { ...blank, about: text !== part, hedged: text !== part || !isPlain(line.words) }
+    try {
+      step.cases = casesOf(text)
+      step.continued = step.cases[0].length > 1 && step.cases.every(sides => sides[0] === MISSING)
+      if (step.continued) step.cases = step.cases.map(sides => sides.slice(1))
+      if (step.cases.some(sides => sides.includes(MISSING))) throw new Unreadable('It has an equals sign with nothing beside it.')
+    } catch (error) {
+      if (!(error instanceof Unreadable)) throw error
+      step.unread = error.message
+      step.cases = []
+    }
+    return step
+  })
+}
+const MISSING       = { t: 'var', name: '' }
+function casesOf(text        )           {
+  let parts = split(text, OR)
+  const several = parts.length > 1
+  if (!several) {
+    parts = split(text, COMMA).filter(part => part.trim())
+    if (parts.length > 1 && parts.some(part => split(part, EQUALS).length !== 2)) throw new Unreadable('It has more than one thing on it.')
+  }
+  const signed = parts.flatMap(part => {
+    const marks = part.match(/\\(pm|mp)(?![A-Za-z])|[±∓]/g) ?? []
+    const [sign] = marks
+    if (!sign) return [part]
+    if (marks.length > 1 || /mp|∓/.test(sign)) throw new Unreadable('Its plus or minus signs can be read in more than one way.')
+    return [part.replace(sign, '+'), part.replace(sign, '-')]
+  })
+  if (signed.length > MAX_CASES) throw new Unreadable('It has too many cases.')
+  const cases = signed.map(part => {
+    const sides = split(part, EQUALS)
+    if (sides.length > 1 && !sides[sides.length - 1].trim()) sides.pop()
+    if (sides.length > MAX_CASES) throw new Unreadable('It is too long.')
+    return sides.map((side, i) => (i === 0 && !side.trim() && sides.length > 1 ? MISSING : parseValue(side)))
+  })
+  if (cases.length > 1) {
+    if (cases.some(sides => sides.length < 2)) throw new Unreadable('One of its cases has no equals sign.')
+    if (!several && parts.length > 1 && !cases.every(sides => sides[0].t === 'var' && !variables(sides[1]).size)) throw new Unreadable('It has more than one equation.')
+  }
+  return cases
+}
+const number = (n        , d = 1n)       => (n < 0n ? { t: 'neg', a: number(-n, d) } : { t: 'num', n, d })
+const minusOne = (node      )       => ({ t: 'neg', a: node })
+const less = (a      , b      )       => ({ t: 'sub', a, b })
+const toNumber = (a      ) => Number(a.v >> 196n) / 2 ** 60
+const later = (a          , b          ) => a.n * b.d > b.n * a.d
+/** What a decimal's last digit is worth, for a value written as one decimal number. */
+function lastDigit(node      )                     {
+  const half = rounding(node)
+  return half && 2 * Number(half.n) / Number(half.d)
+}
+/** Whether `to` may be the value rounded, or cut off, rather than wrong. */
+function isRounded(value        , isRational         , hasDecimals         , to      )          {
+  const at = attempt(to, new Map())
+  if (typeof at === 'string') return true
+  const gap = Math.abs(value - toNumber(at)), digit = lastDigit(to)
+  if (digit && gap <= digit * 1.000001) return true
+  if (!isRational && gap <= 0.5 && exact(to)?.d === 1n) return true
+  return (!isRational || hasDecimals || (hasDecimal(to) && !digit)) && gap <= 0.01 * Math.abs(value)
+}
+/** Whether `to` can stand for `from`. */
+function equality(from      , to      )         {
+  if (same(from, to)) return 'yes'
+  const result = compareSides(from, to)
+  if (result.status === 'checked') return 'yes'
+  if (result.status === 'unchecked') return result.method === 'value' ? 'rounded' : 'unsure'
+  const names = [...variables(to, variables(from))], decimals = hasDecimal(from) || hasDecimal(to)
+  if (!names.length) {
+    const value = attempt(from, new Map())
+    if (typeof value === 'string') return 'unsure'
+    return isRounded(toNumber(value), !!exact(from), hasDecimal(from), to) ? 'rounded' : 'no'
+  }
+  if (names.length === 1 && !decimals && isRational(from) && isRational(to)) return 'no'
+  let close = decimals
+  for (const at of stretches([from, to], names).groups.flat()) {
+    const x = attempt(from, at), y = attempt(to, at)
+    if (typeof x === 'string' || typeof y === 'string') continue
+    if (compare(x, y) === 'same') return 'unsure'
+    if (Math.abs(toNumber(x) - toNumber(y)) > 0.02 * Math.abs(toNumber(x))) close = false
+  }
+  return close ? 'rounded' : 'no'
+}
+function isRational(node      )          {
+  try { return !!fraction(node) } catch { return false }
+}
+/** The real solutions of one or more equations in one letter, as far as they can be known. */
+                                                                                       
+/** The equation's terms with the letter and without it, where it is a·x + b. */
+function linear(node      , letter        )                                     {
+  if (!variables(node).size) return { b: node }
+  switch (node.t) {
+    case 'var': return node.name === letter ? { a: number(1n) } : undefined
+    case 'neg': {
+      const inner = linear(node.a, letter)
+      return inner && { a: inner.a && minusOne(inner.a), b: inner.b && minusOne(inner.b) }
+    }
+    case 'add': case 'sub': {
+      const p = linear(node.a, letter), q = linear(node.b, letter), t = node.t
+      if (!p || !q) return undefined
+      const join = (x       , y       )                   => (x && y ? { t, a: x, b: y } : x ?? (y && t === 'sub' ? minusOne(y) : y))
+      return { a: join(p.a, q.a), b: join(p.b, q.b) }
+    }
+    case 'mul': case 'div': {
+      const t = node.t, right = !variables(node.b).size
+      if (!right && (t === 'div' || variables(node.a).size)) return undefined
+      const by = right ? node.b : node.a, inner = linear(right ? node.a : node.b, letter)
+      const scale = (x       )                   => x && { t, a: x, b: by }
+      return inner && { a: scale(inner.a), b: scale(inner.b) }
+    }
+    default: return undefined
+  }
+}
+/** Its square without the roots and bars, where that leaves a fraction of polynomials. It has the same value wherever the node has one. */
+function squared(node      )                   {
+  if (isRational(node)) return { t: 'pow', a: node, b: number(2n) }
+  if (node.t === 'neg') return squared(node.a)
+  if (node.t === 'root' && node.index === 2) return isRational(node.a) ? node.a : undefined
+  if (node.t === 'fn' && node.name === 'abs') return squared(node.a)
+  if (node.t === 'mul' || node.t === 'div') {
+    const a = squared(node.a), b = squared(node.b)
+    return a && b && { t: node.t, a, b }
+  }
+  return undefined
+}
+/** The one thing in the equation that isn't a polynomial, if the letter is nowhere else. */
+function coreOf(nodes        )                   {
+  let core
+  const look = (node      )          => {
+    if (!variables(node).size) return true
+    if (core && same(core, node)) return true
+    if (node.t === 'neg') return look(node.a)
+    if (node.t === 'add' || node.t === 'sub' || node.t === 'mul' || node.t === 'div') return look(node.a) && look(node.b)
+    if (node.t === 'pow' && exact(node.b)?.d === 1n) return look(node.a)
+    if (node.t === 'var' || core) return false
+    core = node
+    return true
+  }
+  return nodes.every(look) ? core : undefined
+}
+const CORE = '#'
+function without(core      , node      )       {
+  if (same(core, node)) return { t: 'var', name: CORE }
+  const out = { ...node }
+  if ('a' in out) out.a = without(core, out.a)
+  if ('b' in out) out.b = without(core, out.b)
+  return out
+}
+/** The real roots of a polynomial, written out. */
+function rootsOf(p      )                     {
+  const out         = [], factors         = []
+  const lead = p[p.length - 1] < 0n ? -p[p.length - 1] : p[p.length - 1]
+  for (const { low, high } of isolate(p)) {
+    const near = BigInt(Math.round((low + high) / 2 * Number(lead)))
+    const n = [near, near - 1n, near + 1n].find(n => signAt(p, n, lead) === 0)
+    if (n === undefined) continue
+    factors.push([-n, lead])
+    out.push(rational(n, lead))
+  }
+  const rest = distinctRoots(p, factors)
+  if (countRealRoots(rest) === 0) return out
+  if (degree(rest) !== 2) return undefined
+  const [c, b, a] = rest, root       = { t: 'root', index: 2, a: number(b * b - 4n * a * c) }
+  return [...out, ...(['add', 'sub']         ).map((t)       => ({ t: 'div', a: { t, a: number(-b), b: root }, b: number(2n * a) }))]
+}
+function rational(n        , d        )       {
+  let [a, b] = [n < 0n ? -n : n, d]
+  while (b) [a, b] = [b, a % b]
+  return a ? number(n / a, d / a) : number(0n)
+}
+const listOf = (s       )                     => s.list ?? (s.poly && rootsOf(s.poly))
+function solve({ left, right }          , letter        )                    {
+  const all = less(left, right), f = fraction(all)
+  if (f) {
+    if (!f.top.length) return { all: f.holes }
+    const poly = distinctRoots(f.top, f.holes)
+    return degree(poly) > MAX_ROOTS_DEGREE ? undefined : { poly }
+  }
+  const line = linear(all, letter)
+  if (line?.a) {
+    const by = attempt(line.a, new Map())
+    if (typeof by === 'string' || nearZero(by)) return undefined
+    return { list: [{ t: 'div', a: minusOne(line.b ?? number(0n)), b: line.a }] }
+  }
+  const a = squared(left), b = squared(right), square = a && b && fraction(less(a, b))
+  if (!square?.top.length) return undefined
+  const poly = distinctRoots(square.top, square.holes), roots = degree(poly) > MAX_ROOTS_DEGREE ? undefined : rootsOf(poly)
+  const fits = roots?.map(value => fit(left, right, letter, value))
+  return fits?.every(f => f !== 'unsure') ? { list: roots .filter((_, i) => fits[i] !== 'no') } : undefined
+}
+/** Whether a value makes it true: "only" if nothing else can. */
+function fit(left      , right      , letter        , value      )                                   {
+  if (typeof attempt(value, new Map()) === 'string') return 'unsure'
+  const result = tryValue(left, right, letter, value)
+  if (result.status === 'checked') return 'only'
+  if (result.status === 'mismatch') return 'no'
+  return result.reason === MAY_BE_OTHERS ? 'yes' : 'unsure'
+}
+/** Every solution of any of them. */
+function together(parts         )        {
+  if (parts.length === 1) return parts[0]
+  if (parts.some(part => part.all)) return {}
+  try {
+    if (parts.every(part => part.poly)) {
+      const poly = distinctRoots(parts.reduce      ((p, part) => multiply(p, distinctRoots(part.poly , [p])), [1n]), [])
+      if (degree(poly) <= MAX_ROOTS_DEGREE) return { poly }
+    }
+  } catch (error) { if (!(error instanceof TooBig)) throw error }
+  const lists = parts.map(listOf)
+  return lists.every(list => list) ? { list: lists.flatMap(list => list ) } : {}
+}
+function solutionsOf(cases            , letter        )            {
+  const solved = cases.every(c => c.left.t === 'var' && !variables(c.right).size)
+  const out            = { letter, cases, solved }
+  const known = (parts                       )                   => parts.every(part => part)
+  const attemptAll = (cases            , letter        ) => cases.map(c => {
+    try { return solve(c, letter) } catch (error) {
+      if (error instanceof TooBig || error instanceof Undefined || error instanceof Unsure) return undefined
+      throw error
+    }
+  })
+  if (solved) {
+    const list = cases.map(c => c.right)
+    if (list.some(value => typeof attempt(value, new Map()) === 'string')) return out
+    if (list.some(hasDecimal)) return { ...out, list }
+    out.list = list
+  }
+  const parts = attemptAll(cases, letter)
+  if (known(parts)) return { ...together(parts), ...out }
+  const core = coreOf(cases.flatMap(c => [c.left, c.right]))
+  if (!core) return out
+  const inner = attemptAll(cases.map(c => ({ left: without(core, c.left), right: without(core, c.right) })), CORE)
+  return known(inner) ? { ...out, core, ...together(inner) } : out
+}
+/** Which solutions of the first the second lacks, and which it has of its own. */
+const EQUAL           = { lost: 'none', gained: 'none' }
+const UNKNOWN           = { lost: '?', gained: '?' }
+const flip = (r          )           => ({ lost: r.gained, gained: r.lost, rounded: r.rounded })
+const isKnown = (s       ) => !!(s.poly || s.list || s.all)
+const isEqual = (r          ) => r.lost === 'none' && r.gained === 'none' && !r.rounded
+function relate(a           , b           )           {
+  try {
+    if (a.cases.length === b.cases.length && a.cases.every((c, i) => same(c.left, b.cases[i].left) && same(c.right, b.cases[i].right))) return EQUAL
+    if (a.core && b.core && same(a.core, b.core)) {
+      const r = compareRoots(a, b), known = (s      )       => (s === 'none' ? 'none' : '?')
+      return { lost: known(r.lost), gained: known(r.gained), rounded: r.rounded }
+    }
+    if (!a.core && !b.core && isKnown(a) && isKnown(b)) return compareRoots(a, b)
+    if (!b.core && isKnown(b)) return byTrying(a, b)
+    if (!a.core && isKnown(a)) return flip(byTrying(b, a))
+    return a.cases.length === 1 && b.cases.length === 1 && isScaled(a.cases[0], b.cases[0]) ? EQUAL : UNKNOWN
+  } catch (error) {
+    if (error instanceof TooBig || error instanceof Undefined || error instanceof Unsure) return UNKNOWN
+    throw error
+  }
+}
+function compareRoots(a       , b       )           {
+  if (a.all && b.all) {
+    const holes = (list        ) => list.reduce      ((p, hole) => multiply(p, distinctRoots(hole, [p])), [1n])
+    return isEqual(comparePolys(holes(a.all), holes(b.all))) ? EQUAL : UNKNOWN
+  }
+  if (a.all) {
+    const inHole = a.all.some(hole => !b.poly || countRealRoots(gcd(b.poly, distinctRoots(hole, []))) > 0)
+    return { lost: 'some', gained: !inHole ? 'none' : b.poly ? 'some' : '?' }
+  }
+  if (b.all) return flip(compareRoots(b, a))
+  if (a.poly && b.list && !a.list) return comparePolyAndList(a.poly, b.list)
+  if (a.list && b.poly && !b.list) return flip(comparePolyAndList(b.poly, a.list))
+  if (a.poly && b.poly) return comparePolys(a.poly, b.poly)
+  if (a.list && b.list) return compareLists(a.list, b.list)
+  return UNKNOWN
+}
+function comparePolys(p      , q      )           {
+  const shared = gcd(p, q), count = countRealRoots(shared)
+  const lost = countRealRoots(p) > count, gained = countRealRoots(q) > count
+  if (!lost && !gained && degree(p) > degree(shared) && degree(q) > degree(shared)) return UNKNOWN
+  return { lost: lost ? 'some' : 'none', gained: gained ? 'some' : 'none' }
+}
+function comparePolyAndList(p      , list        )           {
+  const found                                      = []
+  let wrong = false, unsure = false, rounded = false
+  for (const value of list) {
+    let at = locate(p, value)
+    if (at === 'wrong' && hasAngle(value) && locate(p, inDegrees(value)) !== 'wrong') at = 'unsure'
+    if (at === 'wrong') {
+      const lead = p[p.length - 1], size = lead < 0n ? -lead : lead
+      const near = isolate(p).some(({ low, high }) => {
+        const middle = (low + high) / 2, n = BigInt(Math.round(middle * Number(size)))
+        return isRounded(middle, signAt(p, n, size) === 0, false, value)
+      })
+      if (near) unsure = rounded = true
+      else wrong = true
+    } else if (at === 'unsure') unsure = true
+    else {
+      const { low, high } = at
+      rounded ||= at.rounded
+      const again = found.some(r => {
+        const from = later(r.low, low) ? r.low : low, to = later(r.high, high) ? high : r.high
+        return !later(from, to) && countRootsBetween(p, from, to) > 0
+      })
+      if (!again) found.push({ low, high })
+    }
+  }
+  return {
+    lost: found.length === countRealRoots(p) ? 'none' : unsure ? '?' : 'some',
+    gained: wrong ? 'some' : unsure && !rounded ? '?' : 'none',
+    rounded,
+  }
+}
+function compareLists(a        , b        )           {
+  const table = a.map(x => b.map(y => {
+    const there = equality(x, y)
+    return there === 'no' && equality(y, x) !== 'no' ? 'rounded' : there
+  }))
+  const missing = (rows            )       => (rows.some(row => row.every(x => x === 'no')) ? 'some'
+    : rows.every(row => row.includes('yes') || row.includes('rounded')) ? 'none' : '?')
+  return {
+    lost: missing(table), gained: missing(b.map((_, j) => table.map(row => row[j]))),
+    rounded: table.some(row => !row.includes('yes') && row.includes('rounded')) || b.some((_, j) => !table.some(row => row[j] === 'yes') && table.some(row => row[j] === 'rounded')),
+  }
+}
+/** The solutions of b put into a, whose own aren't known. */
+function byTrying(a           , b           )           {
+  const values = listOf(b)
+  if (!values || b.all) return UNKNOWN
+  const fits = values.map(value => {
+    const each = a.cases.map(c => fit(c.left, c.right, a.letter, value))
+    return each.find(f => f === 'only') ?? each.find(f => f === 'yes') ?? each.find(f => f === 'unsure') ?? 'no'
+  })
+  return {
+    lost: a.cases.length === 1 && fits.includes('only') ? 'none' : '?',
+    gained: fits.includes('no') ? 'some' : fits.includes('unsure') ? '?' : 'none',
+  }
+}
+/** Whether the solutions of b are ones that solving a can let in: by squaring both sides, or by clearing a fraction. |x − 4| = 2x + 1 has the case x − 4 = 2x + 1. */
+function letsIn(a           , b           )          {
+  try {
+    let all       = [1n]
+    for (const { left, right } of a.cases) {
+      const p = isRational(left) && isRational(right) ? { left, right } : { left: squared(left), right: squared(right) }
+      const f = p.left && p.right && fraction(less(p.left, p.right))
+      if (f?.top.length) all = multiply(all, distinctRoots(f.top, [all]))
+    }
+    return compareRoots({ poly: all }, b).gained === 'none'
+  } catch (error) {
+    if (error instanceof TooBig || error instanceof Undefined || error instanceof Unsure) return true
+    throw error
+  }
+}
+/** Whether one equation is the other times a number, its sides moved about at will. */
+function isScaled(a          , b          )          {
+  const x = less(a.left, a.right), y = less(b.left, b.right)
+  const names = [...variables(x)], others = variables(y)
+  if (!names.length || names.length > 3 || names.length !== others.size || names.some(name => !others.has(name))) return false
+  for (const at of stretches([x, y], names).groups.flat()) {
+    const p = attempt(x, at), q = attempt(y, at)
+    if (typeof p === 'string' || typeof q === 'string' || nearZero(p) || nearZero(q)) continue
+    const by = asFraction(p.v, q.v)
+    if (!by) return false
+    const scaled       = { t: 'mul', a: by, b: y }
+    return equality(x, scaled) === 'yes' && equality(scaled, x) === 'yes'
+  }
+  return false
+}
+/** The simple fraction that p/q must be, if it is one. */
+function asFraction(p        , q        )                   {
+  const sign = (p < 0n) !== (q < 0n) ? -1n : 1n
+  let a = p < 0n ? -p : p, b = q < 0n ? -q : q
+  const top = a, bottom = b
+  let [n0, n1, d0, d1] = [0n, 1n, 1n, 0n]
+  while (b) {
+    const whole = a / b
+    ;[n0, n1, d0, d1] = [n1, whole * n1 + n0, d1, whole * d1 + d0]
+    if (d1 > 1000000n || n1 > 1000000n) return undefined
+    const gap = top * d1 - n1 * bottom
+    if ((gap < 0n ? -gap : gap) << 100n < bottom) return n1 ? number(sign * n1, d1) : undefined
+    ;[a, b] = [b, a % b]
+  }
+  return undefined
+}
+/** A number short enough to say. */
+function spoken(letter        , node      )                     {
+  const value = exact(node)
+  if (!value || !/^[a-zA-Z]$/.test(letter) || value.d > 999n || value.n > 99999n || value.n < -99999n) return undefined
+  return `${letter} = ${value.n < 0n ? '−' : ''}${value.n < 0n ? -value.n : value.n}${value.d === 1n ? '' : `/${value.d}`}`
+}
+const isLetter = (node       ) => node?.t === 'var'
+const sameLetters = (a      , b      ) => { const x = variables(a), y = variables(b); return x.size === y.size && [...x].every(name => y.has(name)) }
+function decimals(node      , into = new Set        ())              {
+  if (node.t === 'num' && node.decimals !== undefined) into.add(`${node.n}/${node.d}`)
+  if ('a' in node) decimals(node.a, into)
+  if ('b' in node) decimals(node.b, into)
+  return into
+}
+class Work {
+           found              = []
+                   steps
+  /** Letters with a relation to others, or everything, once something couldn't be read: a step may then have a reason that isn't seen. */
+                   tied = new Set        ()
+          lostTrack = false
+  /** A decimal that may be rounded has come in, so small differences prove nothing. */
+          loose = false
+  /** Where the problem now being worked on starts. */
+          base = 0
+                   held                                   = []
+                   known = new Map                  ()
+  /** Whether something said before the first line may be a reason to leave a value out. */
+                   told
+  constructor(steps        , told         ) {
+    this.steps = steps
+    this.told = told
+  }
+          say(status                     , reason        , from                = null)            { return { status, reason, from } }
+          above(from        , at        ) { return from === at - 1 ? 'the line above' : 'an earlier line' }
+  run()              {
+    this.steps.forEach((step, i) => {
+      this.found.push(this.look(step, i))
+      if (i > this.base && this.found[i].status !== 'follows' && (step.about || step.cases.some(sides => sides.some(hasDecimal)))) this.loose = true
+    })
+    this.finish()
+    return this.found
+  }
+          look(step      , i        )            {
+    step.part = this.base
+    if (step.unread !== undefined) {
+      this.lostTrack = true
+      return this.say('unchecked', step.unread)
+    }
+    if (step.continued) return this.carryOn(step, i)
+    const single = step.cases.length === 1 ? step.cases[0] : undefined
+    if (single) { step.last = single[single.length - 1]; if (single.length > 1) step.head = single[0] }
+    if (single?.length === 1) return this.expression(step, i)
+    if (step.cases.every(sides => sides.every(side => !variables(side).size))) return this.arithmetic(step, i)
+    return this.equation(step, i)
+  }
+  /** A line with no equals sign. Nothing says it should equal the line above, so it is never called wrong. */
+          expression(step      , i        )            {
+    if (i === 0) return this.say('start', 'Taken as written.')
+    for (let j = i - 1; j >= this.base; j--) {
+      const from = this.steps[j].last
+      if (from && equality(from, step.last ) === 'yes') return this.say('follows', `It is equal to ${this.above(j, i)}.`, j)
+    }
+    return this.say('unchecked', this.steps[i - 1].last ? 'It isn’t shown to equal the line above.' : 'There is nothing above to compare it with.')
+  }
+  /** Whether every equals sign between numbers holds: the first that doesn't decides. */
+          sums(sides        )         {
+    let worst         = 'yes'
+    for (let k = 1; k < sides.length; k++) {
+      if (variables(sides[k - 1]).size || variables(sides[k]).size) continue
+      const there = equality(sides[k - 1], sides[k])
+      if (there === 'no') return equality(sides[k], sides[k - 1]) === 'no' ? 'no' : 'rounded'
+      if (there !== 'yes') worst = there
+    }
+    return worst
+  }
+          arithmetic(step      , i        )            {
+    const worst = step.cases.map(sides => this.sums(sides)).reduce((a, b) => (a === 'yes' ? b : a))
+    const before = this.steps.slice(this.base, i).findLastIndex(s => s.set) + this.base
+    const equation = before >= this.base ? this.steps[before].set : undefined
+    if (worst === 'yes') {
+      if (equation) return equation.all && !equation.core ? this.say('follows', 'It is true, as the line above always is.', before) : this.say('unchecked', 'It is true, but it says nothing about the line above.')
+      return i === 0 ? this.say('start', 'Taken as written.') : this.lostTrack ? this.say('unchecked', 'It is true on its own.') : this.say('follows', 'It is true.')
+    }
+    if (worst !== 'no') return this.say('unchecked', worst === 'rounded' ? 'It is right once rounded.' : 'Its value is too close to call.')
+    if (equation) {
+      if (!equation.core && step.cases.length === 1 && equation.poly && countRealRoots(equation.poly) === 0) {
+        return this.say('follows', 'It can’t be true, so there are no real solutions.', before)
+      }
+      this.lostTrack = true
+      return this.say('unchecked', 'It isn’t true. That is only right if it rules a value out.')
+    }
+    if (this.lostTrack || step.hedged || this.tied.size || step.cases.length > 1) return this.say('unchecked', 'It isn’t true on its own.')
+    return this.say('wrong', 'The two sides aren’t equal.')
+  }
+  /** "= …" under a line: the end of that line and this must be equal. */
+          carryOn(step      , i        )            {
+    const above = this.steps[i - 1]
+    const isValue = step.cases.every(sides => sides.every(side => !variables(side).size))
+    if (above?.set?.solved && isValue) {
+      const head       = { t: 'var', name: above.set.letter }
+      step.cases = step.cases.map(sides => [head, ...sides])
+      step.head = head
+      if (step.cases.length === 1) step.last = step.cases[0][step.cases[0].length - 1]
+      step.renamed = above.renamed
+      const result = this.equation(step, i)
+      if (result.status === 'unchecked' && !step.hedged && this.crosses(i - 1, i)) return this.say('wrong', NOT_EQUAL, i - 1)
+      return result
+    }
+    if (step.cases.length > 1) { this.lostTrack = true; return this.say('unchecked', 'It has more than one value.') }
+    const [sides] = step.cases
+    step.last = sides[sides.length - 1]
+    if (!above?.last) return this.say(i ? 'unchecked' : 'start', i ? 'The line above couldn’t be read, so there is nothing to compare it with.' : 'Taken as written.')
+    step.head = above.head
+    const result = this.link(step, i, [above.last, ...sides])
+    if (step.head) {
+      const names = variables(step.last, variables(step.head))
+      if (names.size === 1) step.set = solutionsOf([{ left: step.head, right: step.last }], [...names][0])
+    }
+    return result
+  }
+          link(step      , i        , sides        )            {
+    const { head } = step
+    const plain = !head || (isLetter(head) && !sides.some(side => variables(side).has((head                    ).name))) || !!this.steps[i - 1].set?.all
+    let doubt = ''
+    for (let k = 1; k < sides.length; k++) {
+      const a = sides[k - 1], b = sides[k], there = equality(a, b)
+      if (there === 'yes') continue
+      if (there !== 'no' || step.hedged || !plain || !sameLetters(a, b) || !this.isFree(a, i)) {
+        doubt ||= there === 'rounded' ? 'It is right once rounded.' : there === 'no' ? 'It isn’t equal to the line above, unless something else on the page explains it.' : 'It couldn’t be shown to equal the line above.'
+        continue
+      }
+      if (k === 1 && sides.length === 2) {
+        for (let j = i - 2; j >= this.base && this.steps[j + 1].continued; j--) {
+          const earlier = this.steps[j].last
+          if (earlier && equality(earlier, b) === 'yes') return this.say('follows', 'It is equal to an earlier line.', j)
+        }
+      }
+      return this.say('wrong', k === 1 ? NOT_EQUAL : 'The two sides aren’t equal.', i - 1)
+    }
+    return doubt ? this.say('unchecked', doubt) : this.say('follows', 'It is equal to the line above.', i - 1)
+  }
+  /** Whether nothing so far says anything about its letters, so that it means the same for all their values. */
+          isFree(node      , i        )          {
+    const names = variables(node)
+    if (!names.size) return true
+    if (this.lostTrack) return false
+    let first = i
+    while (first > 0 && this.steps[first].continued) first--
+    return !this.steps.slice(0, first).some(s => !s.set?.all && s.cases.some(sides => sides.length > 1 && sides.some(side => [...variables(side)].some(name => names.has(name)))))
+  }
+          equation(step      , i        )            {
+    const letters = [...new Set(this.steps.slice(this.base, i).flatMap(s => (s.set ? [s.set.letter] : [])))]
+    const seen = new Set(this.steps.slice(this.base, i).flatMap(s => (s.renamed ? [] : s.cases.flatMap(sides => sides.flatMap(side => [...variables(side)])))))
+    step.cases = step.cases.map(sides => {
+      const [head] = sides, base = head.t === 'var' ? letters.find(name => head.name.startsWith(`${name}_`) && !seen.has(head.name)) : undefined
+      if (!base || sides.slice(1).some(side => variables(side).size)) return sides
+      step.renamed = true
+      return [{ t: 'var', name: base }, ...sides.slice(1)]
+    })
+    const names = new Set        ()
+    for (const sides of step.cases) for (const side of sides) variables(side, names)
+    const sums = step.cases.map(sides => this.sums(sides))
+    const equations = step.cases.map(sides => this.oneEquation(sides))
+    const isStart = i === 0
+    if (sums.includes('no') && !step.hedged) {
+      if (names.size === 1 && equations.every(e => e)) step.set = solutionsOf(equations              , [...names][0])
+      return this.say('wrong', 'Two of its sides aren’t equal.')
+    }
+    if (sums.includes('rounded')) this.loose = true
+    if (equations.some(e => !e)) {
+      for (const name of names) this.tied.add(name)
+      return this.say(isStart ? 'start' : 'unchecked', isStart ? 'Taken as written.' : 'It holds more than one equation.')
+    }
+    if (names.size > 1) return this.formula(i, equations              , names)
+    const [letter] = names, set = step.set = solutionsOf(equations              , letter)
+    if (isStart) return this.say('start', 'Taken as written.')
+    const rivals = this.rivals(i, letter)
+    if (set.all && !rivals.some(j => this.steps[j].set .all)) return this.identity(i)
+    if (!rivals.length) {
+      return this.steps.slice(0, i).every(s => s.unread !== undefined && !s.cases.length) && !this.lostTrack
+        ? this.say('start', 'Taken as written.') : this.say('unchecked', 'There is nothing above to compare it with.')
+    }
+    return this.judge(step, i, rivals)
+  }
+  /** An equation in more than one letter: only moving its terms about, or scaling it, can be followed. */
+          formula(i        , equations            , names             )            {
+    for (const name of names) this.tied.add(name)
+    if (i === 0) return this.say('start', 'Taken as written.')
+    if (equations.length === 1) {
+      for (let j = i - 1; j >= this.base; j--) {
+        const other = this.steps[j], before = other.head && other.last && other.cases.length === 1 ? { left: other.head, right: other.last } : undefined
+        if (before && isScaledSafely(before, equations[0])) return this.say('follows', `It says the same as ${this.above(j, i)}.`, j)
+      }
+    }
+    return this.say('unchecked', 'It has more than one letter.')
+  }
+  /** The one equation a = b = c comes to, if all but one of its equals signs always hold. */
+          oneEquation(sides        )                       {
+    if (sides.length === 2) return { left: sides[0], right: sides[1] }
+    const open           = []
+    for (let k = 1; k < sides.length; k++) {
+      const numbers = !variables(sides[k - 1]).size && !variables(sides[k]).size
+      if (!numbers && equality(sides[k - 1], sides[k]) !== 'yes') open.push(k)
+    }
+    if (open.length > 1) return undefined
+    const k = open[0] ?? 1
+    return { left: sides[k - 1], right: sides.slice(k).every(side => !variables(side).size) ? sides[sides.length - 1] : sides[k] }
+  }
+          identity(i        )            {
+    const step = this.steps[i], above = this.steps[i - 1].last, [sides] = step.cases
+    if (above && step.cases.length === 1 && !step.set .core && sides.some(side => equality(above, side) === 'yes')) {
+      return this.say('follows', 'It is equal to the line above.', i - 1)
+    }
+    return this.say('unchecked', 'It is true for every value, so it says nothing about the line above.')
+  }
+  /** Earlier equations in the same letter, the latest first, back to where its problem starts or to `start`. */
+          rivals(i        , letter        , start = this.steps[i].part )           {
+    const out           = []
+    for (let j = i - 1; j >= start; j--) if (this.steps[j].set?.letter === letter) out.push(j)
+    return out
+  }
+          relation(j        , i        )           {
+    const key = j * 1000 + i
+    let known = this.known.get(key)
+    if (!known) {
+      known = relate(this.steps[j].set , this.steps[i].set )
+      this.known.set(key, known)
+    }
+    return known
+  }
+  /** Whether each of the two has a solution that the other lacks. */
+          crosses(j        , i        )          {
+    const r = this.relation(j, i)
+    return r.lost === 'some' && r.gained === 'some'
+  }
+          judge(step      , i        , rivals          )            {
+    const set = step.set
+    const equal = this.rivals(i, set.letter, 0).find(j => isEqual(this.relation(j, i)))
+    if (equal !== undefined) return this.say('follows', `It has the same solutions as ${this.above(equal, i)}.`, equal)
+    if (rivals.some(j => { const r = this.relation(j, i); return r.rounded && r.gained === 'none' })) {
+      this.loose = true
+      return this.say('unchecked', 'It is right once rounded.')
+    }
+    const alike = (j        ) => rivals.filter(k => k === j || isEqual(this.relation(Math.min(j, k), Math.max(j, k))))
+    const isCase = (j        ) => letsIn(this.steps[j].set , set)
+    if (rivals.every(j => alike(j).some(k => this.crosses(k, i))) && !rivals.some(isCase)) {
+      const last = this.steps[rivals[0]].set
+      const first = rivals[rivals.length - 1]
+      if (last.solved && !set.solved && alike(rivals[0]).includes(first) && rivals.length > 1) {
+        this.base = step.part = i
+        return this.say('unchecked', 'It doesn’t go with the lines above, so it may be a new problem.')
+      }
+      const before = new Set        ()
+      for (const s of this.steps.slice(this.base, i)) for (const sides of s.cases) for (const side of sides) decimals(side, before)
+      const fresh = !set.solved && step.cases.some(sides => sides.some(side => [...decimals(side)].some(d => !before.has(d))))
+      if (this.isCertain(step) && !this.loose && !fresh) return this.say('wrong', `It doesn’t have the same solutions as ${this.above(rivals[0], i)}.`, rivals[0])
+      return this.say('unchecked', 'It doesn’t have the same solutions as the lines above, but something else on the page may explain it.')
+    }
+    const wider = rivals.find(j => { const r = this.relation(j, i); return r.gained === 'none' && r.lost !== 'none' })
+    if (wider !== undefined) {
+      this.held.push({ step: i, from: wider })
+      return this.say('unchecked', this.relation(wider, i).lost === '?' ? MAY_FIT : 'It is only some of the solutions.', wider)
+    }
+    const narrower = rivals.find(j => { const r = this.relation(j, i); return r.gained === 'some' && (r.lost !== 'some' || isCase(j)) })
+    if (narrower === undefined) return this.say('unchecked', 'It couldn’t be compared with the lines above.')
+    const extra = this.extra(narrower, i)
+    return this.say('unchecked', extra ? `It lets in ${extra}, which doesn’t fit ${this.above(narrower, i)}.` : 'It lets in a value that doesn’t fit the line above.', narrower)
+  }
+  /** Whether a root that was left out may only be one that makes no sense, as a negative length does. x, y and z are letters for any number. */
+          mayBeALength(letter        , dropped      )          {
+    const at = attempt(dropped, new Map())
+    return !/^[xyz]$/.test(letter) && (typeof at === 'string' || at.v <= 0n)
+  }
+          isCertain(step      )          {
+    return !step.hedged && !step.renamed && !this.lostTrack && !this.tied.has(step.set .letter)
+  }
+  /** A solution of line i that line j hasn't. */
+          extra(j        , i        )                     {
+    const a = this.steps[j].set , b = this.steps[i].set
+    if (b.core || b.all) return undefined
+    const value = listOf(b)?.find(value => relate(a, { letter: b.letter, cases: [{ left: { t: 'var', name: b.letter }, right: value }], solved: true, list: [value] }).gained === 'some')
+    return value && spoken(b.letter, value)
+  }
+  /** What can only be known once every line has been read. */
+          finish() {
+    const reasons = this.told || this.lostTrack || this.tied.size > 0 || this.steps.some(s => s.hedged)
+    const blamed = new Set        ()
+    for (const { step: i, from } of this.held) {
+      const whole = this.steps[from].set , step = this.steps[i]
+      const parts              = []
+      let back = false
+      for (let j = from + 1; j < this.steps.length; j++) {
+        const s = this.steps[j].set
+        if (!s || s.letter !== whole.letter || this.steps[j].part !== step.part) continue
+        const r = this.relation(from, j)
+        if (isEqual(r)) back ||= j > i
+        else if (r.gained === 'none') parts.push(s)
+      }
+      const union            = { letter: whole.letter, cases: parts.flatMap(s => s.cases), solved: false, ...(parts.every(s => s.core) ? { core: parts[0].core } : {}), ...unionOf(parts) }
+      const r = relate(whole, union)
+      if (isEqual(r)) {
+        this.found[i] = this.say('follows', `It is one of the cases of ${this.above(from, i)}.`, from)
+        continue
+      }
+      if (r.lost !== 'some' || r.rounded || back) {
+        if (back) this.found[i] = this.say('unchecked', 'It leaves out a solution, which comes back further down.', from)
+        continue
+      }
+      const dropped = this.dropped(whole, union), name = dropped && spoken(whole.letter, dropped)
+      const isExtra = dropped !== undefined && this.fitsFirst(dropped, i) === false
+      const reason = `It leaves out ${name ?? 'a solution'}${isExtra ? ', which doesn’t fit the first line' : ''}.`
+      const certain = !reasons && !this.loose && !step.renamed && !whole.solved && !blamed.has(from) && dropped !== undefined && !this.mayBeALength(whole.letter, dropped) && this.fitsFirst(dropped, i) === true
+      if (certain) { this.found[i] = this.say('wrong', reason, from); blamed.add(from) }
+      else this.found[i] = this.say('unchecked', blamed.has(from) ? 'It is only some of the solutions.' : reason, from)
+    }
+    const i = this.steps.length - 1, step = this.steps[i]
+    if (!step?.set?.solved || this.steps.some((s, j) => s.part === step.part && this.found[j].status === 'wrong') || !this.isCertain(step) || this.loose) return
+    const first = this.rivals(i, step.set.letter).pop()
+    if (first === undefined || this.steps[first].hedged || this.relation(first, i).gained !== 'some') return
+    const start = this.steps[first].set , reason = `${this.extra(first, i) ?? 'A solution'} doesn’t fit the first line.`
+    const slip = this.found[i].status === 'unchecked' && step.set.list?.some(value => start.cases.every(c => isNeverLetIn(c, start.letter, value)))
+    this.found[i] = this.say(slip ? 'wrong' : 'unchecked', reason, first)
+  }
+  /** A solution of `whole` that `part` lacks. */
+          dropped(whole           , part           )                   {
+    if (whole.core || whole.all) return undefined
+    return listOf(whole)?.find(value => {
+      const one            = { letter: whole.letter, cases: [{ left: { t: 'var', name: whole.letter }, right: value }], solved: true, list: [value] }
+      return relate(part, one).gained === 'some'
+    })
+  }
+  /** Whether a value that was left out fits the line the work started from, so that leaving it out isn't the right thing to do. */
+          fitsFirst(value      , i        )                      {
+    const letter = this.steps[i].set .letter, first = this.rivals(i, letter).pop()
+    if (first === undefined) return undefined
+    const one            = { letter, cases: [{ left: { t: 'var', name: letter }, right: value }], solved: true, list: [value] }
+    const { gained } = relate(this.steps[first].set , one)
+    return gained === '?' ? undefined : gained === 'none'
+  }
+}
+/** Whether a value that doesn't fit can't have come from solving the equation properly either. */
+function isNeverLetIn({ left, right }          , letter        , value      )          {
+  if (fit(left, right, letter, value) !== 'no') return false
+  const at = new Map([[letter, attempt(value, new Map())]])
+  if (typeof attempt(left, at) === 'string' || typeof attempt(right, at) === 'string') return false
+  const has = (node      )          => node.t === 'root' || (node.t === 'fn' && !['ln', 'exp'].includes(node.name)) || ('a' in node && has(node.a)) || ('b' in node && has(node.b))
+  if (!has(left) && !has(right)) return true
+  const a = squared(left), b = squared(right)
+  return !!a && !!b && fit(a, b, letter, value) === 'no'
+}
+const NOT_EQUAL = 'It isn’t equal to the line above.'
+const MAY_FIT = 'It fits the line above, but there could be other solutions.'
+function unionOf(parts             )        {
+  try { return parts.length && parts.every(isKnown) ? together(parts.map(({ poly, list, all }) => ({ poly, list, all }))) : {} } catch { return {} }
+}
+function isScaledSafely(a          , b          )          {
+  try { return isScaled(a, b) } catch { return false }
+}
+/** Checks each line against those above it. There are as many answers as lines, in the same order. */
+function checkLines(lines        )              {
+  const steps         = []
+  let started = false, spokenFor = false
+  lines.slice(0, MAX_LINES).forEach((line, number) => {
+    if (line.latex.trim()) {
+      steps.push(...read(line, number))
+      started = true
+    } else if (!/\p{L}/u.test(line.words) || /^unreadable$/i.test(line.words.trim())) {
+      steps.push(...read({ latex: '', words: '' }, number))
+      started = true
+    } else if (!isPlain(line.words)) {
+      if (started) steps.push(...read({ latex: '', words: '' }, number))
+      else spokenFor = true
+    }
+  })
+  const work = new Work(steps, spokenFor), checks = work.run()
+  return lines.map((line, number)            => {
+    const own = steps.flatMap((step, i) => (step.line === number ? [checks[i]] : []))
+    if (!own.length) return { status: 'unchecked', reason: number < MAX_LINES ? 'Words aren’t checked.' : 'There are too many lines.', from: null }
+    if (!line.latex.trim()) return { status: 'unchecked', reason: /\p{L}/u.test(line.words) ? 'Words aren’t checked.' : 'It couldn’t be read.', from: null }
+    const worst = own.find(c => c.status === 'wrong') ?? own.find(c => c.status === 'unchecked') ?? own[0]
+    const from = worst.from === null ? null : steps[worst.from].line
+    return { ...worst, from: from === number ? null : from }
+  })
+}
+return { equality, checkLines }
+})()
+const _units = (() => {
+const { attempt, exact, hasAngle, hasDecimal } = _check
+const { Unreadable, ending, parseValue, variables } = _latex
+/** Powers of m, kg, s, A, K, mol and cd. */
+const PLAIN       = [0, 0, 0, 0, 0, 0, 0]
+const unit = (factor        , m = 0, kg = 0, s = 0, a = 0, k = 0, mol = 0, cd = 0)                 => [factor, [m, kg, s, a, k, mol, cd]]
+/** Read whole before anything is taken for a prefix: min is not a milli-inch, nor cd a hundredth of a day. */
+const WHOLE = new Map(Object.entries({
+  min: unit(60, 0, 0, 1), h: unit(3600, 0, 0, 1), hr: unit(3600, 0, 0, 1), hrs: unit(3600, 0, 0, 1), d: unit(86400, 0, 0, 1), t: unit(1000, 0, 1),
+  ha: unit(10000, 2), L: unit(0.001, 3), l: unit(0.001, 3), mi: unit(1609.344, 1), in: unit(0.0254, 1), ft: unit(0.3048, 1), yd: unit(0.9144, 1),
+  lb: unit(0.45359237, 0, 1), mph: unit(0.44704, 1, 0, -1), cd: unit(1, 0, 0, 0, 0, 0, 0, 1), mol: unit(1, 0, 0, 0, 0, 0, 1), rad: unit(1), Pa: unit(1, -1, 1, -2),
+}))
+const BASE = new Map(Object.entries({
+  m: unit(1, 1), g: unit(0.001, 0, 1), s: unit(1, 0, 0, 1), A: unit(1, 0, 0, 0, 1), K: unit(1, 0, 0, 0, 0, 1), mol: unit(1, 0, 0, 0, 0, 0, 1),
+  N: unit(1, 1, 1, -2), J: unit(1, 2, 1, -2), W: unit(1, 2, 1, -3), Wh: unit(3600, 2, 1, -2), Pa: unit(1, -1, 1, -2), Hz: unit(1, 0, 0, -1),
+  C: unit(1, 0, 0, 1, 1), V: unit(1, 2, 1, -3, -1), 'Ω': unit(1, 2, 1, -3, -2), F: unit(1, -2, -1, 4, 2), L: unit(0.001, 3), l: unit(0.001, 3),
+  eV: unit(1.602176634e-19, 2, 1, -2), bar: unit(100000, -1, 1, -2), cal: unit(4.184, 2, 1, -2),
+}))
+const PREFIXES = new Map(Object.entries({ p: 1e-12, n: 1e-9, 'µ': 1e-6, 'μ': 1e-6, u: 1e-6, m: 1e-3, c: 0.01, d: 0.1, k: 1e3, M: 1e6, G: 1e9, T: 1e12 }))
+const times = (a      , b      , by = 1)       => a.map((n, i) => n + b[i] * by)
+const alike = (a      , b      ) => a.every((n, i) => Math.abs(n - b[i]) < 1e-9)
+function symbol(name        )                             {
+  const known = WHOLE.get(name) ?? BASE.get(name)
+  if (known) return known
+  const prefix = PREFIXES.get(name[0]), base = BASE.get(name.slice(1))
+  return prefix && base ? [prefix * base[0], base[1]] : undefined
+}
+/** What is inside \mathrm{}: kg·m/s^{2}, J/(kg·K). Undefined if it isn't units, or could be read in two ways. */
+function readUnit(source        )                   {
+  const text = source.replace(/\\(mu|Omega)(?![A-Za-z])\s*/g, (_, name) => (name === 'mu' ? 'µ' : 'Ω')).replace(/\\(cdot|times)(?![A-Za-z])|⋅|\*/g, '·')
+    .replace(/\\[,;: ]|~|\s/g, ' ').replace(/\s*([·/()^])\s*/g, '$1').trim()
+  let at = 0
+  const take = (s        ) => text[at] === s && ++at > 0
+  const product = (nested         )                   => {
+    let out                  , below = false
+    for (;;) {
+      let next
+      if (take('(')) {
+        next = product(true)
+        if (!next || !take(')')) return undefined
+      } else if (!out && text.startsWith('1/', at)) {
+        at++
+        next = { size: PLAIN, factor: 1, name: '' }
+      } else {
+        const name = /^[A-Za-zµμΩ]+/.exec(text.slice(at))?.[0], found = name ? symbol(name) : undefined
+        if (!found) return undefined
+        at += name .length
+        next = { size: found[1], factor: found[0], name: name  }
+      }
+      const raised = /^\^(?:(\d)|\{([-−]?\d{1,2})\})|^[²³]/.exec(text.slice(at))
+      if (raised) {
+        at += raised[0].length
+        const power = raised[0] === '²' ? 2 : raised[0] === '³' ? 3 : Number(raised[1] ?? raised[2].replace('−', '-'))
+        next = { ...next, size: next.size.map(n => n * power), factor: next.factor ** power }
+      }
+      const by         = below ? -1 : 1
+      out = out ? { size: times(out.size, next.size, by), factor: out.factor * next.factor ** by, name: '' } : next
+      if (at === text.length || (nested && text[at] === ')')) return out
+      if (take('/')) below = true
+      else if (!below && (take('·') || take(' '))) continue
+      else return undefined
+    }
+  }
+  const out = product(false)
+  return out && at === text.length ? { ...out, name: text } : undefined
+}
+const MARK = '\\omega_{u'
+/** The line with each unit as a letter of its own, and those units. "none" if what looked like units is words or a name. */
+function mark(source        )                                                       {
+  const units         = []
+  let unknown = false, amount = false
+  let text = ''
+  for (let i = 0; i < source.length;) {
+    const open = /^\\(?:mathrm|text|textrm|operatorname)\s*\{/.exec(source.slice(i, i + 24))
+    if (!open) { text += source[i++]; continue }
+    let end = i + open[0].length, depth = 1
+    for (; end < source.length && depth; end++) depth += source[end] === '{' ? 1 : source[end] === '}' ? -1 : 0
+    const found = depth ? undefined : readUnit(source.slice(i + open[0].length, end - 1))
+    if (!found || /[_^]\s*\{?\s*$/.test(text) || /^\s*[A-Za-z]/.test(source.slice(end))) {
+      unknown = true
+      amount ||= open[0].startsWith('\\mathrm') && /\d(\\[,;: ]|~|\s)*$/.test(text)
+    } else {
+      text += `${MARK}${units.length}}`
+      units.push(found)
+    }
+    i = end
+  }
+  return !unknown ? { text, units } : units.length || amount ? undefined : 'none'
+}
+const ONE_UNIT = String.raw`\\omega_\{u\d+\}(?:\^(?:\d|\{-?\d+\}))?`, GAP = String.raw`(?:\\[,;: ]|~|\s)*`
+/** 100 m / 5 s: a number and its unit are one thing, so the unit goes under the slash with it. */
+const QUANTITY = new RegExp(String.raw`(?<![\d.^_])(\d+(?:\.\d+)?)${GAP}(${ONE_UNIT})(${GAP}(?:\\cdot${GAP}|·${GAP})?${ONE_UNIT})?`, 'g')
+function group(text        )         {
+  return text.replace(QUANTITY, (all, _number, _unit, more                    , at        ) => {
+    const before = text.slice(0, at).trimEnd()
+    if (before.endsWith('/') && (more || !/[})]\s*\/$/.test(before))) throw new Unreadable('What is under the slash can be read in two ways.')
+    return `(${all})`
+  })
+}
+/** What a part of the line measures. "open" has a letter in it whose units aren't known. */
+class Judge {
+  wrong = ''
+  /** Set when one side has units and the other none. */
+  bare = false
+                   units
+  constructor(units        ) { this.units = units }
+  /** Two things that are added, or said to be equal. */
+  match(a      , b      , how        )       {
+    if (a.open || b.open) return { ...(a.open ? b : a), open: a.open && b.open }
+    if (a.carries && b.carries) { if (!alike(a.size, b.size)) this.wrong ||= how }
+    else if (a.carries !== b.carries && !alike((a.carries ? a : b).size, PLAIN)) this.bare = true
+    return a.carries ? a : b
+  }
+  kind(node      )       {
+    switch (node.t) {
+      case 'num': case 'const': return { size: PLAIN, carries: false, open: false }
+      case 'var': {
+        const own = this.units[unitIndex(node.name)]
+        return own ? { size: own.size, carries: true, open: false } : { size: PLAIN, carries: false, open: true }
+      }
+      case 'neg': return this.kind(node.a)
+      case 'add': case 'sub': {
+        const a = this.kind(node.a), b = this.kind(node.b)
+        if (isZero(node.a)) return b
+        if (isZero(node.b)) return a
+        return this.match(a, b, node.t === 'add' ? 'It adds units that don’t match.' : 'It subtracts units that don’t match.')
+      }
+      case 'mul': case 'div': {
+        const a = this.kind(node.a), b = this.kind(node.b)
+        return { size: times(a.size, b.size, node.t === 'div' ? -1 : 1), carries: a.carries || b.carries, open: a.open || b.open }
+      }
+      case 'root': { const a = this.kind(node.a); return { ...a, size: a.size.map(n => n / node.index) } }
+      case 'pow': {
+        const a = this.kind(node.a), b = this.kind(node.b), power = exact(node.b)
+        if (b.carries) throw new Unreadable('It has a power with units.')
+        if (!power && a.carries) throw new Unreadable('It has units to a power this can’t read.')
+        return power ? { ...a, size: a.size.map(n => n * Number(power.n) / Number(power.d)) } : { size: PLAIN, carries: false, open: a.open || b.open }
+      }
+      case 'fn': {
+        const a = this.kind(node.a)
+        if (node.name === 'abs') return a
+        if (!alike(a.size, PLAIN)) throw new Unreadable('It takes a function of something with units.')
+        return { size: PLAIN, carries: false, open: a.open }
+      }
+    }
+  }
+}
+const unitIndex = (name        ) => Number(/^\\omega_u(\d+)$/.exec(name)?.[1] ?? NaN)
+function isZero(node      )          {
+  if (node.t === 'mul') return isZero(node.a) || isZero(node.b)
+  return node.t === 'num' && node.n === 0n
+}
+/** Its value in the base units, if it has no letters. */
+function inBase(node      , units        )                     {
+  if ([...variables(node)].some(name => !units[unitIndex(name)])) return undefined
+  const work = (n      )         => {
+    switch (n.t) {
+      case 'num': return Number(n.n) / Number(n.d)
+      case 'var': return units[unitIndex(n.name)].factor
+      case 'neg': return -work(n.a)
+      case 'add': return work(n.a) + work(n.b)
+      case 'sub': return work(n.a) - work(n.b)
+      case 'mul': return work(n.a) * work(n.b)
+      case 'div': return work(n.a) / work(n.b)
+      case 'root': return work(n.a) ** (1 / n.index)
+      case 'pow': return work(n.a) ** work(n.b)
+      default: {
+        const value = attempt(n, new Map())
+        return typeof value === 'string' ? NaN : Number(value.v >> 196n) / 2 ** 60
+      }
+    }
+  }
+  const value = work(node)
+  return Number.isFinite(value) ? value : undefined
+}
+function unitsIn(node      , units        )         {
+  return [...variables(node)].map(name => units[unitIndex(name)]?.name ?? '').sort().join(' ')
+}
+/** Whether the units in a line agree. "none" if it has none. */
+function checkUnits(latex        )            {
+  const none            = { status: 'none', reason: '' }
+  const unread = (reason        )            => ({ status: 'unread', reason })
+  if (!/\\(mathrm|text|textrm|operatorname)\s*\{/.test(latex)) return none
+  try {
+    if (latex.length > 2000) return unread('It is too long.')
+    const marked = mark(ending(latex).replace(/\\(?:approx|simeq|doteq)(?![A-Za-z])|≈/g, '='))
+    if (marked === 'none') return none
+    if (!marked) return unread('It has units this can’t read.')
+    const { units } = marked, sides = group(marked.text).split('=').map(side => side.trim())
+    if (sides.length > 8) return unread('It is too long.')
+    if (sides.length > 1 && !sides[0]) sides.shift()
+    if (sides.length > 1 && !sides[sides.length - 1]) sides.pop()
+    const nodes = sides.map(parseValue), judge = new Judge(units), kinds = nodes.map(node => judge.kind(node))
+    let open = false
+    for (let i = 0; i < kinds.length; i++) {
+      if (kinds[i].open) { open ||= nodes[i].t !== 'var'; continue }
+      for (let j = i + 1; j < kinds.length; j++) {
+        if (!kinds[j].open && !isZero(nodes[i]) && !isZero(nodes[j])) judge.match(kinds[i], kinds[j], 'The two sides have units that don’t match.')
+      }
+    }
+    if (judge.wrong) return { status: 'wrong', reason: judge.wrong }
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i - 1], b = nodes[i], x = inBase(a, units), y = inBase(b, units)
+      if (hasAngle(a) || hasAngle(b) || x === undefined || y === undefined || !kinds[i - 1].carries || !kinds[i].carries || unitsIn(a, units) === unitsIn(b, units)) continue
+      if (Math.abs(x - y) > (hasDecimal(a) || hasDecimal(b) ? 0.05 : 0.02) * Math.max(Math.abs(x), Math.abs(y))) {
+        return { status: 'wrong', reason: 'The units are of one kind, but they aren’t converted right.' }
+      }
+    }
+    if (judge.bare) return unread('Units are left out on one side.')
+    return open ? unread('It has letters whose units aren’t known.') : { status: 'ok', reason: 'The units agree.' }
+  } catch (error) {
+    if (error instanceof Unreadable) return unread(error.message)
+    throw error
+  }
+}
+return { checkUnits }
+})()
+const _graph = (() => {
+const { exact } = _check
+const { Unreadable, ending, parseValue, variables } = _latex
+const { Undefined } = _number
+const { TooBig } = _poly
+const MAX_LETTERS = 8
+const MAX_CODE = 4000
+/** Names as they are typed, the longest first, so that asin isn't a times sin. */
+const NAMES                     = [
+  ['arcsin', '\\arcsin'], ['arccos', '\\arccos'], ['arctan', '\\arctan'], ['asin', '\\arcsin'], ['acos', '\\arccos'], ['atan', '\\arctan'],
+  ['sqrt', '\\sqrt'], ['cbrt', '\\sqrt[3]'], ['sin', '\\sin'], ['cos', '\\cos'], ['tan', '\\tan'], ['sec', '\\sec'], ['csc', '\\csc'], ['cot', '\\cot'],
+  ['exp', '\\exp'], ['log', '\\log'], ['ln', '\\ln'], ['abs', '\\abs'], ['theta', '\\theta'], ['pi', '\\pi'],
+]
+const NAME = new RegExp(NAMES.map(([name]) => name).join('|'), 'g')
+const POWERS = new Map([...'⁰¹²³⁴⁵⁶⁷⁸⁹'].map((c, i) => [c, String(i)]))
+/** Where the bracket opened at `at` is closed. */
+function closing(text        , at        )         {
+  const open = text[at], close = open === '(' ? ')' : open === '[' ? ']' : '}'
+  for (let i = at, depth = 0; i < text.length; i++) {
+    if (text[i] === open) depth++
+    if (text[i] === close && --depth === 0) return i
+  }
+  throw new Unreadable('A bracket is missing or doesn’t match.')
+}
+/** sqrt(x), x^(1/3) and log(x), which the reader wants written as \sqrt{x}, x^{1/3} and \log_{10}(x). */
+function toLatex(source        )         {
+  if (source.length > 2000) throw new Unreadable('It is too long.')
+  let text = source.replace(/\\left\s*(?=[([])|\\right\s*(?=[)\]])/g, '').replace(/\\operatorname\s*\{([a-z]+)\}/g, '\\$1')
+    .replace(/π/g, '\\pi ').replace(/θ/g, '\\theta ').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, run => `^{${[...run].map(c => POWERS.get(c)).join('')}}`)
+    .replace(/√\s*(?=\()/g, '\\sqrt').replace(/√\s*(\d+|[A-Za-z])/g, '\\sqrt{$1}')
+  text = text.replace(/\\[A-Za-z]+|\\.|[A-Za-z]+/g, run => {
+    if (run.startsWith('\\')) return run
+    if (/sinh|cosh|tanh/.test(run)) throw new Unreadable('It has a function this can’t draw.')
+    return run.replace(NAME, name => `${NAMES.find(([known]) => known === name) [1]} `)
+  })
+  text = text.replace(/\\log(?![A-Za-z])(?!\s*_)/g, '\\log_{10}').replace(/(\\[A-Za-z]+)\s+(?=[(^_[])/g, '$1')
+  for (let i = 0; i < text.length; i++) {
+    const root = /^\\sqrt(\[\d+\])?\s*\(/.exec(text.slice(i, i + 16)), size = /^\\abs\s*\(/.exec(text.slice(i, i + 16))
+    if (root || size) {
+      const open = i + (root ?? size) [0].length - 1, close = closing(text, open), inside = text.slice(open + 1, close)
+      text = `${text.slice(0, i)}${root ? `\\sqrt${root[1] ?? ''}{${inside}}` : `\\left|${inside}\\right|`}${text.slice(close + 1)}`
+    } else if (text[i] === '^') {
+      const rest = text.slice(i + 1), raised = /^\s*[-−]?\s*(\d+(\.\d+)?|\.\d+|\\pi(?![A-Za-z])|[A-Za-z])/.exec(rest)
+      const gap = /^\s*/.exec(rest) [0].length
+      if (rest[gap] === '(') {
+        const close = closing(text, i + 1 + gap)
+        text = `${text.slice(0, i)}^{${text.slice(i + 2 + gap, close)}}${text.slice(close + 1)}`
+      } else if (raised) text = `${text.slice(0, i)}^{${raised[0].trim()}}${text.slice(i + 1 + raised[0].length)}`
+    }
+  }
+  return text.replace(/ {2,}/g, ' ').trim()
+}
+const NAMED = /^(\\?[A-Za-z]+(?:_(?:\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?)\s*(?:\(\s*(\\?[A-Za-z]+)\s*\))?$/
+/** The letters an axis is most likely to be, the likeliest first. */
+const AXES = ['x', 't', '\\theta']
+/** A letter alone, or the name of a function and its letter, as in f(x). */
+function subject(side        )                                            {
+  const [, name, of] = NAMED.exec(side.trim()) ?? []
+  if (!name) return undefined
+  try {
+    const node = parseValue(name), letter = of === undefined ? undefined : parseValue(of)
+    if (node.t !== 'var' || (letter && letter.t !== 'var')) return undefined
+    return { name: node.name, of: letter?.name }
+  } catch { return undefined }
+}
+/** What to draw, or why it can't be. */
+function graph(source        )                             {
+  try { return read(source) } catch (error) {
+    if (error instanceof Unreadable) return { reason: error.message.replace('this can’t check', 'this can’t draw') }
+    if (error instanceof TooBig || error instanceof Undefined) return { reason: 'It has no value anywhere.' }
+    throw error
+  }
+}
+/** Reads y = …, f(x) = … or an expression alone. Any other equation is drawn as its left side less its right, which is zero at its solutions. */
+function read(source        )        {
+  const latex = ending(toLatex(source)), sides = latex.split('=')
+  if (!latex) throw new Unreadable('There is nothing here to draw.')
+  if (sides.length > 2) throw new Unreadable('It has more than one equals sign.')
+  let body                  , x
+  if (sides.length === 1) body = parseValue(latex)
+  else {
+    for (const [left, right] of [sides, [sides[1], sides[0]]]) {
+      const name = subject(left)
+      if (!name) continue
+      const node = parseValue(right), names = variables(node)
+      if (names.has(name.name) || (!name.of && AXES.includes(name.name) && !names.size)) continue
+      body = node
+      x = name.of
+      break
+    }
+    body ??= { t: 'sub', a: parseValue(sides[0]), b: parseValue(sides[1]) }
+  }
+  const names = [...variables(body)]
+  if (x !== 'y' && names.includes('y')) throw new Unreadable('Solve it for y first.')
+  x ??= AXES.find(name => names.includes(name))
+  if (!x && names.length === 1 && body.t !== 'var') x = names[0]
+  x ??= 'x'
+  const letters = names.filter(name => name !== x)
+  if (letters.length > MAX_LETTERS) throw new Unreadable('It has too many letters.')
+  const code = compile(body, x).join(' ')
+  if (code.length > MAX_CODE) throw new Unreadable('It is too long.')
+  return { latex, x, letters, code }
+}
+const SIGNS = { add: '+', sub: '-', mul: '*', div: '/', pow: '^' }
+/** A number that is a whole one over a power of ten, as every number in the LaTeX is. */
+function plain(n        , d        )         {
+  let places = 0
+  for (; d > 1n && n % d !== 0n && places < 30; places++) n *= 10n
+  const digits = (n / d).toString().padStart(places + 1, '0')
+  return places ? `${digits.slice(0, -places)}.${digits.slice(-places)}` : digits
+}
+function compile(node      , x        )           {
+  switch (node.t) {
+    case 'num': return [plain(node.n, node.d)]
+    case 'const': return [node.name]
+    case 'var': return [node.name === x ? 'x' : `$${node.name}`]
+    case 'neg': return [...compile(node.a, x), 'neg']
+    case 'fn': return [...compile(node.a, x), node.name]
+    case 'root': return node.index === 2 ? [...compile(node.a, x), 'sqrt'] : [...compile(node.a, x), String(node.index), 'root']
+    case 'pow': {
+      if (node.a.t === 'const' && node.a.name === 'e') return [...compile(node.b, x), 'exp']
+      const power = exact(node.b)
+      if (!power || node.b.t === 'num') break
+      let [a, b] = [power.n < 0n ? -power.n : power.n, power.d]
+      while (b) [a, b] = [b, a % b]
+      const p = power.n / a, q = power.d / a
+      if (q === 1n || q % 2n === 0n) break
+      const root = [...compile(node.a, x), String(p < 0n ? -p : p), String(q), 'rootq']
+      return p < 0n ? ['1', ...root, '/'] : root
+    }
+  }
+  return [...compile(node.a, x), ...compile(node.b, x), SIGNS[node.t]]
+}
+return { graph }
+})()
+const reply = (work, otherwise) => { try { return JSON.stringify(work()) } catch { return JSON.stringify(otherwise) } }
+const parsed = text => { try { return JSON.parse(text) } catch { return null } }
+const unchecked = { status: 'unchecked', reason: '', from: null }
+return {
+  checkMath: (problem, answer) => reply(() => _check.check(problem, parsed(answer)), { status: 'unchecked', method: 'none', reason: '' }),
+  checkLines: text => {
+    const given = parsed(text), lines = Array.isArray(given) ? given : []
+    return reply(() => _lines.checkLines(lines.map(line => ({ latex: String(line?.latex ?? ''), words: String(line?.words ?? '') }))), lines.map(() => unchecked))
+  },
+  checkUnits: latex => reply(() => _units.checkUnits(String(latex)), { status: 'unread', reason: '' }),
+  graphMath: source => reply(() => _graph.graph(String(source)), { reason: 'It can’t be drawn.' }),
 }
 })();

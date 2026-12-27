@@ -58,6 +58,16 @@ jobs:
             const got = JSON.parse(checkMath(problem, JSON.stringify(answer))).status
             if (got !== wanted) throw new Error(problem + ' came back ' + got)
           }
+          const same = (what, got, wanted) => { if (got !== wanted) throw new Error(what + ' came back ' + got + ', not ' + wanted) }
+          const work = (...lines) => JSON.parse(checkLines(JSON.stringify(lines.map(latex => ({ latex, words: '' }))))).map(line => line.status).join(' ')
+          same('Two cases', work('x^2=4', 'x=2', 'x=-2'), 'start follows follows')
+          same('A sign slip', work('2x+3=7', '2x=10', 'x=5'), 'start wrong follows')
+          same('A dropped root', work('x^2=3x', 'x=3'), 'start wrong')
+          same('What can’t be read', work('\\sqrt{x}=x-2', '\\int x', '\\text{so }'), 'start unchecked unchecked')
+          same('Units that differ', JSON.parse(checkUnits('5\\mathrm{m}+3\\mathrm{s}')).status, 'wrong')
+          same('Units that agree', JSON.parse(checkUnits('90\\mathrm{km/h}=25\\mathrm{m/s}')).status, 'ok')
+          same('A parabola', JSON.parse(graphMath('y=ax^2+bx+c')).code, '$a x 2 ^ * $b x * + $c +')
+          same('A cube root', JSON.parse(graphMath('x^(1/3)')).code, 'x 1 3 rootq')
           'All right'
           JS
           cat OwlLuna/Resources/MathCheck.txt /tmp/try.js > /tmp/all.js
