@@ -17,6 +17,8 @@ export const GRACE = DAY
 const CODE_LIFE = 10 * 60_000
 /** How long a PDF is one iPad's to bring in before another may, and how long desktops are told what became of it. */
 const HOLD = 15 * 60_000
+/** The part of the space that PDFs from desktops leave for the notes. */
+const NOTES_SHARE = 1 / 4
 const TELL = 7 * DAY
 /** The most PDFs that can wait at once. */
 const MOST_WAITING = 50
@@ -331,7 +333,7 @@ export class Store {
     let have = this.sizeOf(file)
     if (offset !== have) throw new HttpError(409, 'offset', 'Continue from the offset given.', { offset: have })
     if (makesRoom) this.makeRoom(blob.size - have)
-    else if (blob.size - have > this.free()) throw full()
+    else if (blob.size - have > this.free() - this.config.limit * NOTES_SHARE) throw full()
 
     const handle = await open(file, have > 0 ? 'r+' : 'w', 0o600)
     try {
@@ -402,10 +404,20 @@ export class Store {
     })
   }
 
+  /** The iPad is still at work on what it was handed, so the others go on waiting. */
+  hold(device: string) {
+    this.run('UPDATE inbox SET held = ? WHERE holder = ? AND done IS NULL', this.now() + HOLD, device)
+  }
+
   /** The iPad has it, or can't bring it in and says why. */
-  finish(id: string, problem: string | null) {
-    const { changes } = this.run('UPDATE inbox SET done = ?, problem = ? WHERE id = ? AND done IS NULL', this.now(), problem, id)
-    if (changes === 0 && !this.one('SELECT 1 FROM inbox WHERE id = ?', id)) throw notFound('This PDF was taken back.')
+  finish(id: string, problem: string | null, device: string) {
+    this.write(() => {
+      const { changes } = this.run('UPDATE inbox SET done = ?, problem = ? WHERE id = ? AND done IS NULL', this.now(), problem, id)
+      if (changes === 0 && !this.one('SELECT 1 FROM inbox WHERE id = ?', id)) throw notFound('This PDF was taken back.')
+      // No notebook will name it, so it doesn't wait out the day that a file in no list is kept.
+      if (problem !== null) this.run('UPDATE blobs SET touched = 0 WHERE sha256 = (SELECT sha256 FROM inbox WHERE id = ?)', id)
+      this.hold(device)
+    })
     this.wake()
   }
 
@@ -490,6 +502,8 @@ export class Store {
     for (const hash of checked.blobs.keys()) refer.run(rev, hash)
     if (kind !== 'library') {
       this.run(`INSERT INTO notebooks (id, rev, ${kind}) VALUES (?1, ?2, ?2) ON CONFLICT (id) DO UPDATE SET rev = ?2, ${kind} = ?2, deleted = NULL`, id, rev)
+      // The notebook of a PDF is here, even if the iPad never got to say so.
+      this.run('UPDATE inbox SET done = ? WHERE id = ? AND done IS NULL', now, id)
     }
     if (kind !== 'backup') this.index(id, checked.entries)
     this.run('UPDATE devices SET sent = ?, seen = ? WHERE id = ?', now, now, device)

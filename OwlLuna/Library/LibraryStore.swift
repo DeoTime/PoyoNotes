@@ -157,9 +157,9 @@ final class LibraryStore {
     /// A notebook of a PDF's pages, named after the file unless it is given a `title`. A locked PDF is opened with what `password`
     /// gives and kept without its lock.
     @discardableResult
-    func importPDF(from url: URL, folder: FolderRecord?, id: UUID = UUID(), title: String? = nil, password: PDFImport.Password? = nil,
+    func importPDF(from url: URL, folder: FolderRecord?, folderID: UUID? = nil, id: UUID = UUID(), title: String? = nil, password: PDFImport.Password? = nil,
                    progress: PDFImport.Progress? = nil) async throws -> UUID {
-        try await importPages(id: id, folder: folder) { package in
+        try await importPages(id: id, folder: folder, folderID: folderID) { package in
             let file = try await package.importAsset(from: url, ext: "pdf")
             let pages = try await PDFImport.pages(in: package, file: file, password: password, progress: progress)
             return (title ?? url.deletingPathExtension().lastPathComponent, pages)
@@ -176,11 +176,12 @@ final class LibraryStore {
     }
 
     /// A notebook of the pages `bring` puts in its package, on blank paper with the first on the cover, read for search once it is in.
-    private func importPages(id: UUID = UUID(), folder: FolderRecord?,
+    /// `folderID` names a folder that may not have come to this device yet; the notebook goes into it when it does.
+    private func importPages(id: UUID = UUID(), folder: FolderRecord?, folderID later: UUID? = nil,
                              _ bring: @MainActor (NotebookPackage) async throws -> (title: String, pages: [NotebookPage])) async throws -> UUID {
         WorkUnderWay.begin()
         defer { WorkUnderWay.end() }
-        let folderID = folder?.id
+        let folderID = folder?.id ?? later
         let manifest = try await assemble(id) { package in
             let brought = try await bring(package)
             var cover = CoverSpec.defaultCloth(for: id)

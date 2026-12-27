@@ -95,9 +95,9 @@ extension EditorSession {
         return WrongDraft(notebook: document.id, pageID: pageID, region: region, clip: clip)
     }
 
-    /// What is circled on a page as a picture for Solve, since print has no ink to send.
-    func circledPicture(_ area: CaughtArea) async -> Data? {
-        guard let page = document.pages.first(where: { $0.id == area.pageID }),
+    /// What is circled on a page as a picture for Solve, since print has no ink to send. `changed` is the page as it should look instead.
+    func circledPicture(_ area: CaughtArea, of changed: NotebookPage? = nil) async -> Data? {
+        guard let page = changed ?? document.pages.first(where: { $0.id == area.pageID }),
               let region = CardClipping.region(circled: area.rect, ink: nil, on: page) else { return nil }
         let image = await questionImage(of: region, on: page)
         return await Task.detached(priority: .userInitiated) { image.pngData() }.value

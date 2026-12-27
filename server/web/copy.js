@@ -48,6 +48,7 @@ export class Copy {
     this.pictures = { have: 0, all: 0, full: false }
     /** The PDFs sent to the iPad from any computer lately, as the server lists them. */
     this.sent = []
+    this.knowsSent = false
     this.wakeUp = () => {}
   }
 
@@ -94,6 +95,7 @@ export class Copy {
     this.meta = { ...EMPTY }
     this.isRead = false
     this.sent = []
+    this.knowsSent = false
     this.pictures = { have: 0, all: 0, full: false }
     if (this.database) {
       const transaction = this.database.transaction(['notebooks', 'meta'], 'readwrite')
@@ -149,6 +151,9 @@ export class Copy {
     const sent = news.sent ?? []
     const isNews = news.rev !== this.meta.since || !this.isRead || !this.online || JSON.stringify(sent) !== JSON.stringify(this.sent)
     this.online = true
+    // Before the rest is fetched, which may take a while: a PDF sent meanwhile is added to it.
+    this.sent = sent
+    this.knowsSent = true
     const removed = news.notebooks.filter(notebook => notebook.deleted || notebook.viewRev === 0).map(notebook => notebook.id)
     if (isAll) {
       const listed = new Set(news.notebooks.map(notebook => notebook.id))
@@ -180,7 +185,6 @@ export class Copy {
     }
     await Promise.all([take(), take(), take(), take()])
     this.meta = { ...this.meta, since: news.rev, server: news.server, device: news.device, ipad: news.ipad }
-    this.sent = sent
     this.isRead = true
     await this.write()
     this.onChange(isNews)

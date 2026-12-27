@@ -53,7 +53,9 @@ export const snippet = parts => h('span', { class: 'snippet' }, parts.map(({ tex
 export function picture(image, alt, { width, height } = {}) {
   const gone = () => h('div', { class: 'no-picture', role: 'img', 'aria-label': alt }, 'This picture isn’t on this computer yet.')
   if (!/^[0-9a-f]{64}$/.test(image?.sha256 ?? '')) return gone()
-  const element = h('img', { src: `/v1/blobs/${image.sha256}`, alt, loading: 'lazy', decoding: 'async', width, height })
+  const element = h('img', { src: `/v1/blobs/${image.sha256}`, alt, loading: 'lazy', decoding: 'async', width, height,
+    // Dragged, it would count as a file dropped on the page.
+    draggable: 'false' })
   element.addEventListener('error', () => element.replaceWith(gone()))
   return element
 }
@@ -63,7 +65,7 @@ export const empty = (shape, title, line) => h('div', { class: 'empty plate' }, 
 export const chip = (folder, color) => h('span', { class: 'chip', cloth: color }, folder)
 
 export function chooser(label, options, value, onchoose) {
-  const select = h('select', { 'aria-label': label, onchange: () => onchoose(select.value) }, options.map(([key, name]) => h('option', { value: key, selected: key === value }, name)))
+  const select = h('select', { 'aria-label': label, 'data-key': `choose-${label}`, onchange: () => onchoose(select.value) }, options.map(([key, name]) => h('option', { value: key, selected: key === value }, name)))
   return h('label', { class: 'chooser' }, h('span', {}, label), select)
 }
 

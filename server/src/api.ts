@@ -161,8 +161,10 @@ async function isPDF(path: string): Promise<boolean> {
   }
 }
 
-async function sendBlob({ req, res, store, parts }: Call) {
+async function sendBlob({ req, res, store, parts, device }: Call) {
   const { path, size } = store.blob(parts[0])
+  // It may be a PDF it is bringing in, piece by piece.
+  if (device.kind === 'ipad') store.hold(device.id)
   const range = readRange(req.headers.range, size)
   const head = Buffer.alloc(16)
   // Gone from the disk, which `check` finds. That is no fault of the request, and the rest can still be had.
@@ -261,10 +263,10 @@ function routes(limiter: Limiter): Route[] {
         if (!await changed(call, 'ipad', left)) return
       }
     } },
-    { method: 'POST', path: new RegExp(`^/v1/inbox/${ID}/done$`), name: '/v1/inbox/:id/done', who: 'ipad', run: async ({ req, res, store, parts }) => {
+    { method: 'POST', path: new RegExp(`^/v1/inbox/${ID}/done$`), name: '/v1/inbox/:id/done', who: 'ipad', run: async ({ req, res, store, parts, device }) => {
       const body = await readJSON(req, 4096) as { problem?: unknown } | null, problem = body?.problem ?? null
       if (problem !== null && !PROBLEMS.has(problem as string)) throw invalid('problem has to be one of the known ones.')
-      store.finish(parts[0].toLowerCase(), problem as string | null)
+      store.finish(parts[0].toLowerCase(), problem as string | null, device.id)
       send(res, 200, {})
     } },
     { method: 'GET', path: /^\/v1\/changes$/, name: '/v1/changes', who: 'device', run: ({ res, url, store }) => {

@@ -80,8 +80,10 @@ final class ServerInbox {
         var failures = 0
         while !Task.isCancelled, let client = center.inboxClient {
             let asked = ContinuousClock.now
+            var isAnswered = false
             do {
                 let parcels = try await client.takeParcels()
+                isAnswered = true
                 try await bringIn(parcels, from: client)
                 failures = 0
                 // A server that has nothing holds the answer back. One that didn't is stopping.
@@ -98,7 +100,9 @@ final class ServerInbox {
             } catch {
                 failures += 1
                 log.error("bringing PDFs in failed: \(error.localizedDescription)")
-                try? await Task.sleep(for: ServerCenter.backoff(after: failures))
+                // A server that can't be reached is soon asked again. A PDF that won't come in isn't, as it is fetched whole each time.
+                let pause = ServerCenter.backoff(after: failures)
+                try? await Task.sleep(for: isAnswered ? pause : min(pause, .seconds(60)))
             }
         }
         if !Task.isCancelled { isOn = false }
@@ -150,7 +154,7 @@ final class ServerInbox {
         try Task.checkCancellation()
         defer { try? FileManager.default.removeItem(at: folder) }
         do {
-            try await library.importPDF(from: file, folder: library.folder(parcel.courseID), id: parcel.id, title: parcel.name)
+            try await library.importPDF(from: file, folder: library.folder(parcel.courseID), folderID: parcel.courseID, id: parcel.id, title: parcel.name)
             return nil
         } catch let error as ImportError {
             return ServerParcel.Problem(error)

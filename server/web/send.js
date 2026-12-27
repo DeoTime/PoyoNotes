@@ -1,6 +1,6 @@
 // PDFs on their way to the iPad: chosen or dropped here, sent in pieces, and followed until the iPad has made a notebook of each.
 import { ask, SignedOut } from './copy.js'
-import { chooser, empty, h, icon } from './parts.js'
+import { chooser, empty, h, icon, question } from './parts.js'
 import { timeText } from './text.js'
 
 const PIECE = 4 * 1024 * 1024
@@ -22,14 +22,15 @@ class Refused extends Error {}
 
 /** Sends one file after another. What is on its way is only here; what has arrived is in the server's list. */
 export class Sender {
-  /** `onChange` is called when the list is different, and `onArrive` with each PDF the server has taken. */
-  constructor({ onChange = () => {}, onArrive = () => {}, pause = length => new Promise(resolve => setTimeout(resolve, length)) } = {}) {
-    Object.assign(this, { onChange, onArrive, pause })
+  /** `onChange` is called when the list is different, `onArrive` with each PDF the server has taken and `onFail` with each it hasn’t. */
+  constructor({ onChange = () => {}, onArrive = () => {}, onFail = () => {}, pause = length => new Promise(resolve => setTimeout(resolve, length)) } = {}) {
+    Object.assign(this, { onChange, onArrive, onFail, pause })
     this.items = []
     this.running = null
   }
 
-  get isBusy() { return this.items.some(item => !item.error) }
+  /** Whether something would be lost with the page: what is on its way, and what can be tried again. */
+  get hasUnsent() { return this.items.some(item => !item.error || item.canRetry) }
 
   add(files, courseID) {
     for (const file of files) this.items.push({ id: crypto.randomUUID(), file, name: titleOf(file.name), courseID: courseID || null, gone: 0, error: null, stop: new AbortController() })
@@ -66,7 +67,9 @@ export class Sender {
         this.onArrive(item)
       } catch (error) {
         item.error = error instanceof SignedOut ? 'This computer is no longer connected.' : error instanceof Refused ? error.message : 'The server couldn’t be reached.'
-        item.canRetry = !(error instanceof Refused)
+        item.canRetry = !(error instanceof Refused) || error.canRetry === true
+        // One that was cancelled is no longer listed.
+        if (this.items.includes(item)) this.onFail(item)
       }
       this.onChange()
     }
@@ -111,7 +114,8 @@ export class Sender {
           isAsking = true
           isThere = false
         } else if (error.status >= 400 && error.status < 500 || error.status === 507) {
-          throw new Refused(error.message)
+          // Room may be made for it.
+          throw Object.assign(new Refused(error.message), { canRetry: ['too_many_waiting', 'full'].includes(error.code) })
         } else {
           if (++failures > MOST_TRIES) throw error
           await this.pause(Math.min(30_000, 1000 * 2 ** (failures - 1)))
@@ -152,7 +156,7 @@ async function takeBack(app, item) {
     app.copy.sent = app.copy.sent.filter(other => other.id !== item.id)
     app.draw()
   } catch {
-    app.say('The server couldn’t be reached.')
+    question('It is still listed', 'The server couldn’t be reached. Try again when this computer is online.', 'OK')
   }
 }
 
@@ -161,7 +165,7 @@ function sentRow(app, item) {
   if (item.problem) return row(app, item, PROBLEMS[item.problem] ?? 'The iPad couldn’t bring it in.', true, strike('Remove'))
   if (!item.doneAt) return row(app, item, 'Waiting for the iPad. Open the app on it.', false, strike('Take Back'))
   return row(app, item, `On the iPad since ${timeText(new Date(item.doneAt))}`, false,
-    app.copy.notebooks.has(item.id) && h('a', { class: 'button small', href: `#/notebook/${item.id}` }, 'Open'), strike('Remove'))
+    app.copy.notebooks.has(item.id) && h('a', { class: 'button small', 'data-key': `open-${item.id}`, href: `#/notebook/${item.id}` }, 'Open'), strike('Remove'))
 }
 
 /** The page for sending. `state.course` is the folder the next files go in. */
@@ -174,7 +178,8 @@ export function sending(app, state) {
       all.length > 0 && chooser('Course', [['', 'No Course'], ...all.map(folder => [folder.id, app.courses.path(folder.id)])], state.course, value => { state.course = value }),
       h('button', { type: 'button', class: 'button primary', 'data-key': 'choose', onclick: () => picker.click() }, 'Choose PDFs…'), picker,
       h('p', { class: 'quiet' }, 'Or drop them anywhere on this page. The iPad makes a notebook of each one.')),
-    items.length + sent.length === 0 ? empty('send', 'Nothing sent yet', 'PDFs you send are listed here until the iPad has them.')
+    items.length + sent.length === 0 ? app.copy.knowsSent ? empty('send', 'Nothing sent yet', 'PDFs you send are listed here until the iPad has them.')
+      : h('p', { class: 'quiet' }, app.copy.online ? 'Looking for what was sent…' : 'What was sent can’t be shown while the server can’t be reached.')
       : [items.length > 0 && h('section', { class: 'plate' }, h('h2', {}, 'Sending'), h('ul', { class: 'rows' }, items.map(item => goingRow(app, item)))),
         sent.length > 0 && h('section', { class: 'plate' }, h('h2', {}, 'Sent'), h('ul', { class: 'rows' }, sent.map(item => sentRow(app, item))))])
 }

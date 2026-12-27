@@ -35,6 +35,18 @@ final class IncomingPDFTests: XCTestCase {
         XCTAssertTrue(IncomingPDFs.isPDF(temporaryRoot(self).url.appending(path: "Scan.PDF")))
     }
 
+    func testAPDFThatComesBeforeItsCourseGoesInWhenTheCourseDoes() async throws {
+        let store = try makeStore(), course = UUID()
+        let id = try await store.importPDF(from: try pdf("Worksheet", pages: 1), folder: nil, folderID: course)
+        XCTAssertNil(try store.context.fetch(FetchDescriptor<NotebookRecord>()).first?.folder)
+        var file = FolderFile.read(store.root)
+        file.folders.append(FolderEntry(id: course, name: "Physics", clothRaw: "moss", createdAt: .now, sortIndex: 0))
+        try file.write(store.root)
+        await LibraryIndex.refresh(root: store.root, context: store.context)
+        let notebook = try XCTUnwrap(store.context.fetch(FetchDescriptor<NotebookRecord>()).first { $0.id == id })
+        XCTAssertEqual(notebook.folder?.id, course)
+    }
+
     func testTheSystemsInboxCopyGoesAfterImportAndAChosenFileStays() async throws {
         let store = try makeStore()
         let root = temporaryRoot(self).url

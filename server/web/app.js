@@ -20,6 +20,7 @@ const app = {
       if (!app.copy.sent.some(({ id }) => id === item.id)) app.copy.sent = [{ id: item.id, name: item.name, courseID: item.courseID, size: item.file.size, sentAt: new Date().toISOString(), doneAt: null, problem: null }, ...app.copy.sent]
       app.say(`${item.name} is on its way to the iPad`)
     },
+    onFail: item => app.say(`${item.name}: ${item.error}`),
   }),
   sendFiles(files) {
     if (files.length > 0) app.sender.add(Array.from(files), app.sending.course)
@@ -56,7 +57,7 @@ function frame() {
     h('button', { type: 'button', class: 'skip', onclick: () => (app.main.querySelector('.desk') ?? app.main.querySelector('h1'))?.focus() }, 'Skip to the notes'),
     h('div', { class: 'top' }, iconButton('menu', 'Menu', () => openMenu(!root.classList.contains('open')), { id: 'menu', 'aria-expanded': 'false', 'aria-controls': 'side' }), h('span', { class: 'top-title' }, 'OwlLuna'),
       iconButton('search', 'Search', () => { openMenu(true); field.focus() })),
-    h('div', { class: 'side', id: 'side' }, h('a', { class: 'mark', href: '#/' }, h('img', { src: '/icon-192.png', alt: '', width: '36', height: '36' }), 'OwlLuna'),
+    h('div', { class: 'side', id: 'side' }, h('a', { class: 'mark', href: '#/' }, h('img', { src: '/icon-192.png', alt: '', draggable: 'false', width: '36', height: '36' }), 'OwlLuna'),
       h('div', { class: 'field' }, icon('search'), field), sidebar, foot),
     h('div', { class: 'shade', onclick: () => openMenu(false) }), app.main)
 }
@@ -79,7 +80,7 @@ function drawSidebar() {
   sidebar.replaceChildren(
     link('#/', 'All Notebooks', icon('books')), link('#/homework', 'Homework', icon('list'), open, 'due or overdue'),
     link('#/wrong', 'Wrong Questions', icon('cross'), retry, 'to retry'), link('#/cards', 'Flashcards', icon('cards')),
-    link('#/send', 'Send to iPad', icon('send'), copy.sent.filter(item => !item.doneAt).length + app.sender.items.length, 'on the way'),
+    link('#/send', 'Send to iPad', icon('send'), copy.sent.filter(item => !item.doneAt).length + app.sender.items.filter(item => !item.error).length, 'on the way'),
     ...courses.sorted.length > 0 ? [h('h2', { class: 'meta' }, 'Courses'), h('ul', {}, courses.top.map(item => folder(item, 0)))] : [])
   if (kept) Array.from(sidebar.querySelectorAll('[data-key]')).find(element => element.dataset.key === kept)?.focus()
   drawFoot()
@@ -213,7 +214,7 @@ addEventListener('drop', event => {
   app.sendFiles(event.dataTransfer.files)
   location.hash = '#/send'
 })
-addEventListener('beforeunload', event => { if (app.sender.isBusy) event.preventDefault() })
+addEventListener('beforeunload', event => { if (app.sender.hasUnsent) event.preventDefault() })
 
 // "Due today" and "3:42 PM" go stale by themselves.
 let day = dayKey(new Date())
@@ -249,7 +250,7 @@ function pairing(note) {
     }
   }
   root.replaceChildren(h('main', { class: 'pair' }, h('form', { class: 'plate pair-card', onsubmit: submit, novalidate: true },
-    h('img', { src: '/icon-192.png', alt: '', width: '72', height: '72' }), h('h1', { tabindex: '-1' }, 'Connect this computer'),
+    h('img', { src: '/icon-192.png', alt: '', draggable: 'false', width: '72', height: '72' }), h('h1', { tabindex: '-1' }, 'Connect this computer'),
     h('p', { id: 'code-help' }, 'Type the server’s password, or a code made with its ', h('code', {}, 'pair'), ' command.'),
     h('label', { for: 'code' }, 'Password or Code'), code, h('label', { for: 'name' }, 'Name of this computer'), name, problem, button,
     h('p', { class: 'quiet' }, 'A copy of your notes is kept in this browser. Connect only a computer you trust.'))))
@@ -278,7 +279,7 @@ async function start() {
     navigator.serviceWorker.register(address).catch(() => {})
     // A new version is taken up when nobody is looking.
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (hadOne) document.addEventListener('visibilitychange', () => { if (document.hidden && !app.sender.isBusy) location.reload() })
+      if (hadOne) document.addEventListener('visibilitychange', () => { if (document.hidden && !app.sender.hasUnsent) location.reload() })
     })
   }
   await app.copy.open()
