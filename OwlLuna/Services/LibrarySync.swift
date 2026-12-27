@@ -574,7 +574,7 @@ enum LibrarySync {
     }
 
     /// A file iCloud hasn't brought down yet is listed under its real name, at its placeholder.
-    private static func files(in package: URL) -> [String: URL] {
+    static func files(in package: URL) -> [String: URL] {
         var result: [String: URL] = [:]
         let enumerator = FileManager.default.enumerator(at: package, includingPropertiesForKeys: [.isRegularFileKey])
         while let url = enumerator?.nextObject() as? URL {

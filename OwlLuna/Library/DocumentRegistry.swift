@@ -37,9 +37,9 @@ final class DocumentRegistry {
     func isOpening(_ id: UUID) -> Bool { opening[id] != nil }
 
     /// A sync asks before it touches a notebook's files. False while the notebook is open, opening or still saving,
-    /// or while the library has a change to its manifest waiting to be written.
+    /// while the library has a change to its manifest waiting to be written, or while the other sync has it in hand.
     func take(_ id: UUID) -> Bool {
-        guard document(for: id) == nil, opening[id] == nil, changing[id] == nil, tidying[id] == nil else { return false }
+        guard document(for: id) == nil, opening[id] == nil, changing[id] == nil, tidying[id] == nil, !inHand.contains(id) else { return false }
         inHand.insert(id)
         return true
     }
@@ -50,7 +50,7 @@ final class DocumentRegistry {
     /// aside and its editor opens the notebook again once it is let go. False while there is anything to save.
     func takeOpen(_ id: UUID) -> Bool {
         guard let document = entries[id]?.document else { return take(id) }
-        guard document.canBeSetAside, opening[id] == nil, changing[id] == nil, closing[id] == nil else { return false }
+        guard document.canBeSetAside, opening[id] == nil, changing[id] == nil, closing[id] == nil, !inHand.contains(id) else { return false }
         document.setAside()
         entries[id] = nil
         inHand.insert(id)

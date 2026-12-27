@@ -16,6 +16,7 @@ final class AppModel {
     let activity: WritingActivity
     let flashcards: FlashcardLibrary
     let sync: SyncCenter
+    let server: ServerCenter
     let spotlight: SpotlightIndexer
     let trash: TrashPurge
     private let shortcutParameters = ShortcutParameters()
@@ -36,11 +37,13 @@ final class AppModel {
         activity = WritingActivity(root: root)
         flashcards = FlashcardLibrary(root: root)
         sync = SyncCenter(root: root)
+        server = ServerCenter(root: root)
         spotlight = SpotlightIndexer(container: container)
         trash = TrashPurge(library: library, sync: sync)
-        library.onPermanentlyDeleted = { [activity, flashcards] in
+        library.onPermanentlyDeleted = { [activity, flashcards, server] in
             activity.forget(notebooks: $0)
             flashcards.forget(notebooks: $0)
+            server.schedule()
         }
         sync.take = { DocumentRegistry.shared.take($0) }
         sync.release = { DocumentRegistry.shared.release($0) }
@@ -49,23 +52,47 @@ final class AppModel {
         sync.pens = { Toolbox.shared.shelf.synced }
         sync.onPensArrived = { Toolbox.shared.takePens($0, since: $1) }
         sync.editors = .shared
-        library.onShelvesSaved = { [sync] in sync.schedule() }
+        server.isLocked = { [library] in library.record($0)?.isLocked == true }
+        server.hold = { id in
+            let registry = DocumentRegistry.shared
+            if registry.document(for: id) != nil { return registry.takeToSend(id) }
+            return registry.take(id) ? NotebookPackage(root: root, id: id) : nil
+        }
+        server.release = { DocumentRegistry.shared.release($0) }
+        server.takeBackup = { [library, activity, flashcards] archive in
+            let summary = try await library.restoreBackup(from: archive)
+            await activity.load()
+            await flashcards.load()
+            return summary
+        }
+        library.onShelvesSaved = { [sync, server] in
+            sync.schedule()
+            server.schedule()
+        }
         Toolbox.shared.shelf.onChanged = { [sync] in sync.schedule() }
         // What a sync brought in (a lock, a deletion) reaches Spotlight and the widgets as a change made here would.
-        sync.onLibraryChanged = { [weak self, library, flashcards, spotlight] report in
+        sync.onLibraryChanged = { [weak self, library, flashcards, spotlight, server] report in
+            server.schedule()
             await library.reloadFromDisk(after: report)
             await flashcards.load()
             spotlight.schedule(library, after: .zero)
             if let self { await WidgetBridge.update(self) }
         }
-        library.onIndexSaved = { [sync, spotlight, flashcards, weak library] in
+        library.onIndexSaved = { [sync, server, spotlight, flashcards, weak library] in
             Task { await flashcards.loadNewNotebooks() }
             sync.schedule()
+            server.schedule()
             if let library { spotlight.schedule(library) }
         }
-        library.onSearchTextChanged = { [spotlight] in spotlight.noteTextChanged($0) }
+        library.onSearchTextChanged = { [spotlight, server] in
+            spotlight.noteTextChanged($0)
+            server.schedule()
+        }
         library.onJournalSetAside = { [sync] in sync.noteJournalSetAside($0) }
-        flashcards.onSaved = { [sync] in sync.schedule() }
+        flashcards.onSaved = { [sync, server] in
+            sync.schedule()
+            server.schedule()
+        }
         flashcards.onGraded = { [activity] _, date in activity.recordStudy(at: date) }
         BenchProbes.phase("modelInit")
     }
@@ -143,6 +170,7 @@ final class AppModel {
             await trash.launchSyncTried()
             // A notebook reopened before its newer version could be brought in catches up now.
             await sync.catchUp(open: .shared)
+            server.schedule()
         }
         Task.detached(priority: .background) {
             CoverCache.shared.sweepDisk()
@@ -153,12 +181,15 @@ final class AppModel {
 
     func flushOpenDocuments() {
         let documents = DocumentRegistry.shared.openDocuments.filter(\.hasUnsavedChanges)
-        guard !documents.isEmpty || sync.hasWaitingSends else { return }
-        UIApplication.shared.withBackgroundTime("Save notebooks") { [activity, sync] in
+        guard !documents.isEmpty || sync.hasWaitingSends || server.hasWaiting else { return }
+        UIApplication.shared.withBackgroundTime("Save notebooks") { [activity, sync, server] in
             for document in documents { await document.flush() }
             activity.flush()
+            // Beside iCloud's, which can take all the time there is.
+            let sending = Task { await server.sendNow(asked: false) }
             await sync.sendWaiting()
             await sync.syncNow()
+            await sending.value
         }
     }
 }

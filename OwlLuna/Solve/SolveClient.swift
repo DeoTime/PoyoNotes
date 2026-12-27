@@ -39,7 +39,7 @@ struct SolveClient: Sendable {
     var send: Send = { try await SolveClient.session.data(for: $0) }
 
     /// The key goes to one address only, so an answer that points elsewhere isn't followed.
-    private final class StaysPut: NSObject, URLSessionTaskDelegate {
+    final class StaysPut: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             completionHandler(nil)
