@@ -401,6 +401,19 @@ Two devices writing in one open notebook within the seconds iCloud takes to carr
 
 The v1 converter was removed on 2026-10-01. Notebooks it converted keep working, and anything v1 left on disk is no longer read.
 
+### Server sync
+
+`OwlLuna/Server` copies the library to a server the user runs. It goes one way: the iPad writes, a computer reads, and only a restore brings anything back. `ServerSync` is one pass, `ServerClient` the wire, `ServerLibrary` what is sent of the library itself, `ServerRestore` the way back, and `ServerCenter` decides when. Every request goes through an injected `SolveClient.Send`, so `ServerSyncTests` run against a server kept in memory.
+
+A notebook has two halves on the server. The view is what a computer shows: a PNG and the words of each page, its transcripts and cards. The backup is the package's own files, less thumbnails and files set aside as damaged. Files are named by their SHA-256, are sent in pieces of up to 4 MiB that carry on where a cut-off upload stopped, and go before the document that names them. `server-sync.json` remembers what was sent, so only a page that looks different is drawn again. Losing that file costs work and nothing else.
+
+The package is cloned while `DocumentRegistry` has it in hand, between two saves, and everything is read from the clone. A notebook that is busy is left for the next pass. `DocumentRegistry.take` refuses one that either sync already has.
+
+- **Locks.** `ServerSync.gate` asks before every request that carries something of a notebook, and before every piece of a file, whether it is locked, by the index and by the manifest. A notebook that is locked after it was sent is purged with every version the server kept. Its homework and wrong questions leave the library document, and its days leave the copy of `activity.json`.
+- **Deletes.** A notebook gone from here is deleted there, where it can be brought back for 30 days. More than `LibrarySync.isTooManyToDelete` allows are held and asked about. A library folder that is missing or can't be listed deletes nothing.
+- **Two devices.** Every write names the revision it replaces. When another device's is there, it is replaced unasked only if it has the same pages; otherwise Settings asks, and until then nothing is sent of that notebook.
+- **Restoring.** Files are fetched into `Arriving/`, checked against their hashes, and made into a library backup, which `LibraryStore.restoreBackup` adds without replacing anything.
+
 ## Background work and caches
 
 Thumbnails (`PageThumbnailer`), covers (`CoverRenderer`), PDF export (`NotebookExporter`, streamed a page at a time), handwriting OCR (`HandwritingIndexer`, per page by ink hash), library search (`PageSearch`) and PDF parsing all run off the main thread.
