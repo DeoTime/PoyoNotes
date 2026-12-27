@@ -305,6 +305,11 @@ final class PencilGestureTests: XCTestCase {
         let long = try formula("a+b+c+d+e+f+g+h+i+j+k")
         XCTAssertEqual(PencilGestures.scratchedOut(by: pen(scratch()), among: [long]), [], "only the start of it is scratched")
 
+        func over(_ content: PageItem.Content) -> PageItem { PageItem(content: content, center: under.center, size: CGSize(width: 200, height: 60)) }
+        XCTAssertEqual(PencilGestures.scratchedOut(by: pen(scratch()), among: [over(.tape(.allCases[0])), under]), [], "what tape hides stays")
+        XCTAssertEqual(PencilGestures.scratchedOut(by: pen(scratch()), among: [under, over(.image(file: "a.png"))]), [], "and what a picture hides")
+        XCTAssertEqual(PencilGestures.scratchedOut(by: pen(scratch()), among: [over(.image(file: "a.png")), under]), [under.id], "but not type on a picture")
+
         var turned = under
         turned.rotation = .pi / 2
         let frame = InkMath.frame(of: under), across = scratch(left: frame.minX - 4, right: frame.maxX + 4, top: frame.minY, drift: frame.height)

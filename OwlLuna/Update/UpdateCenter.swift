@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Keeps the app at the newest build its GitHub project has released, when it runs in LiveContainer. A new build is
-/// fetched while the app is open and takes the app's place once the app has been left alone; it runs from the next opening.
+/// fetched while the app is open, and takes the app's place when the person says so; it runs from the next opening.
 @MainActor
 @Observable
 final class UpdateCenter {
@@ -14,12 +14,12 @@ final class UpdateCenter {
         case failed(String)
     }
 
-    /// How long the app is out of sight before it closes to take an update. iPadOS gives it about 30 seconds.
-    static let leftAlone = Duration.seconds(15)
     /// How long a new version runs after the library is up before it is trusted. A notebook is opened again and the search index made meanwhile.
     static let proof = Duration.seconds(15)
     /// How long between looks for a new build that nobody asked for.
     static let pause: TimeInterval = 6 * 3600
+    /// How long Later puts off the question about a build.
+    static let putOffFor: TimeInterval = 24 * 3600
     /// Larger than any build, so a wrong address can't fill the iPad.
     static let largest: Int64 = 500_000_000
 
@@ -38,7 +38,7 @@ final class UpdateCenter {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let fetch: @Sendable (URLRequest) async throws -> Data
     @ObservationIgnored private let download: @Sendable (URLRequest) async throws -> URL
-    @ObservationIgnored private var leaving: Task<Void, Never>?
+    @ObservationIgnored private var offering: Task<Void, Never>?
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var proving: Task<Void, Never>?
     @ObservationIgnored private var started = false
@@ -94,12 +94,13 @@ final class UpdateCenter {
         Task.detached(priority: .utility) { slot.sweep() }
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.wentAway() }
+            MainActor.assumeIsolated { self?.proved() }
         }
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.cameBack() }
         }
         lookIfDue()
+        offerSoon(overNotebook: true)
     }
 
     /// This version works: it has run for a while, or it was left in the ordinary way.
@@ -147,6 +148,7 @@ final class UpdateCenter {
             do {
                 try await bringIn(asked: asked)
                 defaults.set(Date.now, forKey: SettingsKey.updatesLastLook)
+                if !asked { offerSoon() }
             } catch {
                 status = asked ? .failed((error as? UpdateError ?? .unreachable).localizedDescription) : .idle
                 settle()
@@ -215,24 +217,9 @@ final class UpdateCenter {
 
     // MARK: Taking the app's place
 
-    private func wentAway() {
-        proved()
-        guard isAutomatic, !isWindowed, !isListedTwice, case .ready = status, leaving == nil else { return }
-        leaving = UIApplication.shared.withBackgroundTime("Update", isWork: false) { [weak self] in
-            try? await Task.sleep(for: Self.leftAlone)
-            guard let self, isAway else { return }
-            await saveEverything()
-            guard isAway, looking == nil, case .ready = status, !isBusy, !isAnythingShown else { return }
-            try? close { try $0.install() }
-        }
-    }
-
-    private var isAway: Bool { !Task.isCancelled && UIApplication.shared.applicationState == .background }
-
     private func cameBack() {
-        leaving?.cancel()
-        leaving = nil
         lookIfDue()
+        offerSoon(overNotebook: true)
     }
 
     /// Anything that closing now would cut short.
@@ -242,16 +229,74 @@ final class UpdateCenter {
             || WorkUnderWay.isAny || !DocumentRegistry.shared.openDocuments.allSatisfy(\.canBeSetAside)
     }
 
-    /// Something stands over the library or the open notebook that closing would throw away: an answer not yet put on the
-    /// page, a scan, a file waiting to be shared. A notebook itself stands over the library, and opens again; with
-    /// Reduce Motion it is drawn in the library's place, so whatever stands over that is something else.
-    private var isAnythingShown: Bool {
-        let hasNotebook = !UIAccessibility.isReduceMotionEnabled && !DocumentRegistry.shared.openDocuments.isEmpty
-        return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).contains { window in
-            guard let first = window.rootViewController?.presentedViewController else { return false }
-            let isNotebook = hasNotebook && [.fullScreen, .overFullScreen].contains(first.modalPresentationStyle)
-            return !isNotebook || first.presentedViewController != nil
+    // MARK: Asking
+
+    /// The build to ask about now: one that is ready and wasn't put off within the last day.
+    func toOffer(now: Date = .now) -> Int? {
+        guard isAvailable, isAutomatic, !isWindowed, case .ready(let build) = status else { return nil }
+        guard defaults.integer(forKey: SettingsKey.updatesPutOff) == build,
+              let since = defaults.object(forKey: SettingsKey.updatesPutOffAt) as? Date, since <= now else { return build }
+        return now.timeIntervalSince(since) >= Self.putOffFor ? build : nil
+    }
+
+    func putOff(_ build: Int, now: Date = .now) {
+        defaults.set(build, forKey: SettingsKey.updatesPutOff)
+        defaults.set(now, forKey: SettingsKey.updatesPutOffAt)
+    }
+
+    /// Asks once the screen has settled and nothing is in the way. An open notebook is only asked over as the app is opened
+    /// or come back to, never while it is being written in.
+    func offerSoon(overNotebook: Bool = false) {
+        guard started, offering == nil || overNotebook else { return }
+        offering?.cancel()
+        offering = Task { [weak self] in
+            for turn in 0..<10 {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard let self, !Task.isCancelled else { return }
+                // By then the pen may be down.
+                if offer(overNotebook: overNotebook && turn < 3) || toOffer() == nil && looking == nil { break }
+            }
+            self?.offering = nil
         }
+    }
+
+    private func offer(overNotebook: Bool) -> Bool {
+        guard let build = toOffer(), looking == nil, !isBusy, UIApplication.shared.applicationState == .active,
+              let place = placeToAsk(overNotebook: overNotebook) else { return false }
+        place.view.window?.endEditing(true)
+        var words = String(localized: "Build \(build.formatted(.number.grouping(.never))) is ready. The app closes to update. Then open it from LiveContainer's own list. Your notebooks stay as they are.")
+        if isListedTwice { words += "\n\n" + String(localized: "Another LiveContainer lists this app too. Close it in the app switcher before you update.") }
+        let alert = UIAlertController(title: String(localized: "Update Available"), message: words, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { [weak self] _ in self?.putOff(build) })
+        let update = UIAlertAction(title: String(localized: "Close and Update"), style: .default) { [weak self] _ in
+            Task {
+                guard let problem = await self?.installNow() else { return }
+                let notice = UIAlertController(title: String(localized: "Updates"), message: problem, preferredStyle: .alert)
+                notice.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
+                self?.placeToAsk(overNotebook: true)?.present(notice, animated: true)
+            }
+        }
+        alert.addAction(update)
+        alert.preferredAction = update
+        place.present(alert, animated: true)
+        return true
+    }
+
+    /// The library or the open notebook of the window in front. Nil while something stands over one in any window, as closing
+    /// would throw that away: an answer not yet put on the page, a scan, a file waiting to be shared.
+    private func placeToAsk(overNotebook: Bool) -> UIViewController? {
+        let hasNotebook = !DocumentRegistry.shared.openDocuments.isEmpty
+        guard overNotebook || !hasNotebook else { return nil }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        // A notebook itself stands over the library; with Reduce Motion it is drawn in the library's place.
+        let covered = hasNotebook && !UIAccessibility.isReduceMotionEnabled
+        for window in windows {
+            guard let first = window.rootViewController?.presentedViewController else { continue }
+            guard covered, [.fullScreen, .overFullScreen].contains(first.modalPresentationStyle), first.presentedViewController == nil,
+                  !first.isBeingPresented, !first.isBeingDismissed else { return nil }
+        }
+        guard let root = windows.first(where: { $0.isKeyWindow && $0.windowScene?.activationState == .foregroundActive })?.rootViewController else { return nil }
+        return root.presentedViewController ?? root
     }
 
     private func saveEverything() async {

@@ -71,10 +71,14 @@ enum ScribbleRecognizer {
     /// scratching along the line is enough, and one line of two or an end of one is not.
     static func covers(_ scribble: [CGPoint], _ frame: CGRect) -> Bool {
         let isUnder = under(scribble), across = 12, down = 5
-        let places = (0..<across).flatMap { x in (0..<down).map { y in
-            CGPoint(x: frame.minX + frame.width * (CGFloat(x) + 0.5) / CGFloat(across),
-                    y: frame.minY + frame.height * (0.25 + 0.5 * (CGFloat(y) + 0.5) / CGFloat(down)))
-        } }
+        var places: [CGPoint] = []
+        for column in 0..<across {
+            let x: CGFloat = frame.minX + frame.width * (CGFloat(column) + 0.5) / CGFloat(across)
+            for row in 0..<down {
+                let share: CGFloat = (CGFloat(row) + 0.5) / CGFloat(down)
+                places.append(CGPoint(x: x, y: frame.minY + frame.height * (0.25 + 0.5 * share)))
+            }
+        }
         return Double(places.count(where: isUnder)) >= 0.6 * Double(places.count)
     }
 
@@ -156,9 +160,20 @@ enum PencilGestures {
         return (drawing.removingStrokes(at: hit), hit.count)
     }
 
-    /// The formulas and other text boxes `scribble` scratches out. Pictures, graphs and tape are drawn on and shaded, so they stay.
+    /// The formulas and other text boxes `scribble` scratches out. Pictures, graphs and tape are drawn on and shaded, so they stay,
+    /// and so does what one of them hides.
     static func scratchedOut(by scribble: PKStroke, among items: [PageItem], _ thresholds: ScribbleRecognizer.Thresholds = .standard) -> Set<UUID> {
-        let boxes = items.filter { $0.text != nil }
+        let boxes = items.enumerated().filter { place, item in
+            guard item.text != nil else { return false }
+            let frame = InkMath.frame(of: item), middle = ShapeRecognizer.rotate(CGPoint(x: frame.midX, y: frame.midY), about: item.center, by: item.rotation)
+            return !items.enumerated().contains { other, cover in
+                switch cover.content {
+                case .tape: cover.contains(middle)
+                case .image, .graph: other > place && cover.contains(middle)
+                default: false
+                }
+            }
+        }.map(\.element)
         guard !boxes.isEmpty else { return [] }
         let path = points(of: scribble)
         guard isScripted || ScribbleRecognizer.isZigzag(path, thresholds) else { return [] }

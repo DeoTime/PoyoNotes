@@ -31,6 +31,41 @@ enum InkMath {
 
     // MARK: Chemistry
 
+    /// How near a stroke has to come to a drawing to be part of it. Less than `reach`, so that maths below a drawing is still maths.
+    static let drawingReach: CGFloat = 16
+
+    /// The drawings, each with the new strokes that belong to it, and the new strokes that belong to none. A bond between two
+    /// drawings makes them one.
+    static func joined(_ new: [PKStroke], to drawings: [(strokes: [PKStroke], reach: CGFloat)]) -> (drawings: [[PKStroke]], rest: [PKStroke]) {
+        var open = drawings.filter { !$0.strokes.isEmpty }.map { drawing in
+            (frame: drawing.strokes.reduce(CGRect.null) { $0.union($1.renderBounds) }, strokes: drawing.strokes, reach: drawing.reach)
+        }
+        var rest = new, grew = true
+        while grew {
+            grew = false
+            for index in open.indices {
+                let near = open[index].frame.insetBy(dx: -open[index].reach, dy: -open[index].reach)
+                let joining = rest.filter { near.intersects($0.renderBounds) }
+                guard !joining.isEmpty else { continue }
+                rest.removeAll { near.intersects($0.renderBounds) }
+                open[index].frame = joining.reduce(open[index].frame) { $0.union($1.renderBounds) }
+                open[index].strokes += joining
+                grew = true
+            }
+            merging: for first in open.indices {
+                for second in open.indices where second > first {
+                    let reach = min(open[first].reach, open[second].reach)
+                    guard open[first].frame.insetBy(dx: -reach, dy: -reach).intersects(open[second].frame) else { continue }
+                    let other = open.remove(at: second)
+                    open[first] = (frame: open[first].frame.union(other.frame), strokes: open[first].strokes + other.strokes, reach: reach)
+                    grew = true
+                    break merging
+                }
+            }
+        }
+        return (open.map { $0.strokes }, rest)
+    }
+
     private static let element = "(?:Cl|Br|Si|H|B|C|N|O|F|P|S|I)", bond = "[-=≡:.⋅]"
 
     /// Whether lines read as maths are really atoms with their bonds and electrons, as in "H-O-H" or "O=C=O", whatever the reader
@@ -42,18 +77,23 @@ enum InkMath {
         guard isAll(plain, "\(bond)*\(element)(?:\(bond)+\(element))*\(bond)*\(upright)") else { return false }
         let marks = all.filter { "-=≡:.⋅|".contains($0) }, atoms = all.split { " -=≡:.⋅|".contains($0) }
         guard atoms.count > 1, marks.count > 1 else { return false }
-        // With one equals sign and otherwise only minus signs it may be an equation, as P=S-C is, unless a hydrogen has its one bond.
-        return marks.filter { $0 == "=" }.count != 1 || marks.contains { !"-=".contains($0) } || all.contains("H-") || all.contains("-H")
+        if marks.contains(where: { !"-=".contains($0) }) { return true }
+        // Nothing but minus and equals signs. These atoms have one bond, so a second makes it an equation, as in F=H-S.
+        guard all.range(of: "(?:F|Cl|Br|I|H)=|=(?:F|Cl|Br|I|H)", options: .regularExpression) == nil else { return false }
+        let hasHydrogen = all.contains("H-") || all.contains("-H")
+        if !marks.contains("=") { return hasHydrogen || Set(atoms).count < atoms.count }
+        // A line with one equals sign may be an equation too, as P=S-C is.
+        return hasHydrogen || !plain.contains { line in line.filter { $0 == "=" }.count == 1 }
     }
 
-    /// Whether lines may be the first of a structure: one atom, "CH_3", "H-", or a bond alone. What is written next tells, and it
+    /// Whether lines may be the first of a structure: one atom, "CH_3", "H-", or a bond or charge alone. What is written next tells, and it
     /// is read again with that, so maths that begins like this is only set later.
     static func mayBeginStructure(_ lines: [String]) -> Bool {
         if isStructure(lines) { return true }
         let plain = bare(lines), all = plain.joined(separator: " ")
         // No atom comes with a 1 below it, but F_1 is a common name in maths.
         let group = "(?:\(element)(?:_?(?:[2-9]|1[0-9]))?)+"
-        guard isAll(plain, "\(bond)*\(group)(?:\(bond)+\(group))*\(bond)*|[-=≡:.⋅|]+") else { return false }
+        guard isAll(plain, "\(bond)*\(group)(?:\(bond)+\(group))*\(bond)*|[-=≡:.⋅|+]+") else { return false }
         guard all.contains("=") else { return true }
         // An equals sign is more likely an equation, unless nothing is written round it or it says that something equals itself.
         let sides = all.split(separator: "=", omittingEmptySubsequences: false)

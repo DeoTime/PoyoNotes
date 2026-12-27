@@ -272,7 +272,10 @@ struct LibraryRootView: View {
                 window.beside = nil
                 window.active = nil
                 libraryWaits = false
-                if $0 != nil { askForRating() }
+                if $0 != nil {
+                    askForRating()
+                    UpdateCenter.shared.offerSoon()
+                }
             } else {
                 window.closedSaved = false
             }

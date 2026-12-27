@@ -22,6 +22,12 @@ final class MathPen {
         var after: Shown?
     }
 
+    private struct Drawing {
+        var stamps: Set<Date>
+        /// How near more of it may be. What may be a drawing may also be maths, which is written further apart.
+        var reach: CGFloat
+    }
+
     /// Reads each drawing as lines of LaTeX, or nil for one that is no writing but a drawing. A test puts its own in.
     var read: @MainActor ([PKDrawing]) async throws -> [[String]?] = { try await MathPen.readWithOpenAI($0) }
     var pause = InkMath.pause
@@ -33,9 +39,9 @@ final class MathPen {
     private var unread: [UUID: Set<Date>] = [:]
     /// Strokes whose reading failed after it may have been paid for. They wait for something new to be written.
     private var held: [UUID: Set<Date>] = [:]
-    /// Strokes of what was read as a drawing, such as a Lewis structure. They stay ink, and are looked at again with what is
-    /// drawn on them: a bond added alone would look like a minus sign.
-    private var drawn: [UUID: Set<Date>] = [:]
+    /// What was read as a drawing, such as a Lewis structure, or may be the first of one. It stays ink, and is looked at again as
+    /// a whole with what is drawn on it: a bond added alone would look like a minus sign.
+    private var drawn: [UUID: [Drawing]] = [:]
     private var rest: Task<Void, Never>?
     private var isReading = false
     /// Readings that came back and wait for the pen to rest.
@@ -142,14 +148,17 @@ final class MathPen {
             guard let ink = document.loadedInk(pageID) else { continue }
             let written = ink.strokes.filter { fresh.contains($0.path.creationDate) }
             unread[pageID] = written.isEmpty ? nil : Set(written.map(\.path.creationDate))
-            let sketched = drawn[pageID] ?? [], together = sketched.isEmpty ? written
-                : ink.strokes.filter { fresh.contains($0.path.creationDate) || sketched.contains($0.path.creationDate) }
-            for group in InkMath.groups(together) {
+            let drawings = drawn[pageID] ?? [], sketched = drawings.reduce(into: Set<Date>()) { $0.formUnion($1.stamps) }
+            let split = InkMath.joined(written.filter { !sketched.contains($0.path.creationDate) }, to: drawings.map { drawing in
+                (strokes: ink.strokes.filter { drawing.stamps.contains($0.path.creationDate) }, reach: drawing.reach)
+            })
+            for drawing in split.drawings {
+                let stamps = Set(drawing.map(\.path.creationDate))
+                guard !stamps.isDisjoint(with: fresh) else { continue }
+                pieces.append(Piece(pageID: pageID, stamps: stamps, ink: PKDrawing(strokes: ink.strokes.filter { stamps.contains($0.path.creationDate) })))
+            }
+            for group in InkMath.groups(split.rest) {
                 let stamps = Set(group.map(\.path.creationDate))
-                if !stamps.isDisjoint(with: sketched) {
-                    if !stamps.isDisjoint(with: fresh) { pieces.append(Piece(pageID: pageID, stamps: stamps, ink: PKDrawing(strokes: group))) }
-                    continue
-                }
                 guard let before = formula(carriedOnBy: group, on: page) else {
                     pieces.append(Piece(pageID: pageID, stamps: stamps, ink: PKDrawing(strokes: group)))
                     continue
@@ -195,6 +204,7 @@ final class MathPen {
     private func fail(_ pieces: [Piece], _ error: any Error) {
         isReading = false
         if error is CancellationError { return readAgain(pieces) }
+        for piece in pieces { stayDrawn(piece) }
         let failure = error as? SolveError ?? .badReply
         switch failure {
         case .offline, .timedOut, .lost, .busy, .server:
@@ -244,9 +254,11 @@ final class MathPen {
             return
         }
         // Read again only once more is drawn on it, and then as a whole.
-        guard let lines, !InkMath.mayBeginStructure(lines) else { return keepDrawn(piece, over: before) }
-        drawn[page.id]?.subtract(piece.stamps)
-        guard !lines.isEmpty, let first = written.first else { return }
+        guard let lines, !InkMath.isStructure(lines) else { return keepDrawn(piece, over: before) }
+        guard !lines.isEmpty, let first = written.first else { return stayDrawn(piece) }
+        // What was a formula already is maths, whatever it looks like now.
+        if before == nil, InkMath.mayBeginStructure(lines) { return setDrawn(piece.pageID, piece.stamps, reach: InkMath.reach) }
+        drawn[page.id]?.removeAll { !$0.stamps.isDisjoint(with: piece.stamps) }
         let bounds = PKDrawing(strokes: written).bounds, place = before.map { InkMath.frame(of: $0).union(bounds) } ?? bounds
         guard var new = InkMath.box(for: lines, replacing: place, tint: InkTyping.tint(for: first.ink.color), like: before?.text, pageSize: page.size) else {
             return document.noteMath(lines, strokes: written, onPage: page.id)
@@ -269,13 +281,26 @@ final class MathPen {
 
     /// Leaves a drawing as ink. What was set as a formula before more was drawn on it was the first of the drawing, so its ink comes back.
     private func keepDrawn(_ piece: Piece, over formula: PageItem?) {
-        drawn[piece.pageID, default: []].formUnion(piece.stamps)
+        setDrawn(piece.pageID, piece.stamps, reach: InkMath.drawingReach)
         guard let formula, let ink = document.loadedInk(piece.pageID) else { return }
         let first = piece.ink.strokes.filter { !piece.stamps.contains($0.path.creationDate) }, action = String(localized: "Math Pen")
         guard document.updateInk([piece.pageID: PKDrawing(strokes: ink.strokes + first)], actionName: action) else { return }
         document.updateItems(onPage: piece.pageID, actionName: action) { $0.removeAll { $0.id == formula.id } }
         shown.removeAll { $0.itemID == formula.id }
-        drawn[piece.pageID, default: []].formUnion(first.map(\.path.creationDate))
+        setDrawn(piece.pageID, piece.stamps.union(first.map(\.path.creationDate)), reach: InkMath.drawingReach)
+    }
+
+    /// Makes one drawing of these strokes and of any drawing they are part of.
+    private func setDrawn(_ pageID: UUID, _ stamps: Set<Date>, reach: CGFloat) {
+        let parts = (drawn[pageID] ?? []).filter { !$0.stamps.isDisjoint(with: stamps) }
+        drawn[pageID, default: []].removeAll { !$0.stamps.isDisjoint(with: stamps) }
+        drawn[pageID, default: []].append(Drawing(stamps: parts.reduce(stamps) { $0.union($1.stamps) }, reach: reach))
+    }
+
+    /// Strokes on a drawing whose reading came to nothing are part of it all the same.
+    private func stayDrawn(_ piece: Piece) {
+        guard let part = drawn[piece.pageID]?.first(where: { !$0.stamps.isDisjoint(with: piece.stamps) }) else { return }
+        setDrawn(piece.pageID, piece.stamps, reach: part.reach)
     }
 
     /// Whether strokes that aren't read yet have joined these, as a denominator written during the reading has.

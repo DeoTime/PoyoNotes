@@ -8,10 +8,10 @@ struct UpdateSettingsSection: View {
 
     var body: some View {
         if center.isAvailable {
-            SettingsSection("Updates", note: "The app looks for a new build on GitHub a few times a day, over Wi-Fi. A new one is put in place once the app has been out of sight for a moment, which closes the app. The first time after that, open it from LiveContainer's own list, which signs the new build: a shortcut, or an icon tapped while another app is open in LiveContainer, only closes LiveContainer until then. Your notebooks aren't touched. GitHub sees your IP address, and nothing from your notebooks is sent.") {
+            SettingsSection("Updates", note: "The app looks for a new build on GitHub a few times a day, over Wi-Fi. When a new one is ready it asks whether to update, and nothing changes until you say so. Updating closes the app. The first time after that, open it from LiveContainer's own list, which signs the new build: a shortcut, or an icon tapped while another app is open in LiveContainer, only closes LiveContainer until then. Your notebooks aren't touched. GitHub sees your IP address, and nothing from your notebooks is sent.") {
                 SettingsValueRow(title: "This Build", value: center.build.formatted(.number.grouping(.never)))
                     .accessibilityIdentifier("settings.updates.build")
-                Toggle("Update Automatically", isOn: Bindable(center).isAutomatic)
+                Toggle("Look for Updates Automatically", isOn: Bindable(center).isAutomatic)
                     .accessibilityIdentifier("settings.updates.automatic")
                     .settingsRow()
                 if let failed = center.failedBuild {

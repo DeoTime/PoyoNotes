@@ -286,6 +286,25 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(asked.all.count, 3, "what is ready isn't fetched again")
     }
 
+    func testAReadyBuildIsAskedAboutAndLaterPutsItOffForADay() async throws {
+        let slot = try makeSlot(build: 5), made = try makeArchive(build: 6)
+        let center = try makeCenter(slot, release: made.release, archive: made.file), now = Date.now
+        XCTAssertNil(center.toOffer(now: now), "nothing is ready")
+        center.lookIfDue()
+        await center.finishLooking()
+        XCTAssertEqual(center.toOffer(now: now), 6)
+        XCTAssertEqual(UpdateSlot.build(of: slot.live), 5, "it is only put in place when that is asked for")
+
+        center.putOff(6, now: now)
+        XCTAssertNil(center.toOffer(now: now.addingTimeInterval(3600)))
+        XCTAssertEqual(center.toOffer(now: now.addingTimeInterval(UpdateCenter.putOffFor)), 6)
+        XCTAssertEqual(center.toOffer(now: now.addingTimeInterval(-60)), 6, "a clock set back doesn't put it off for longer")
+        center.putOff(5, now: now)
+        XCTAssertEqual(center.toOffer(now: now), 6, "a newer build is asked about at once")
+        center.isAutomatic = false
+        XCTAssertNil(center.toOffer(now: now), "turned off, only Settings offers it")
+    }
+
     func testABuildGivenUpIsNotOfferedAgain() async throws {
         let slot = try makeSlot(build: 5), made = try makeArchive(build: 6)
         try slot.save(.init(skipped: 6))
