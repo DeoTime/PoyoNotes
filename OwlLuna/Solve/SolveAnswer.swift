@@ -151,7 +151,7 @@ struct SolveCheck: Decodable, Equatable, Sendable {
         switch status {
         case .checked: isOpenAI ? String(localized: "✓ Checked by OpenAI") : String(localized: "✓ Checked")
         case .unchecked: String(localized: "Not checked")
-        case .mismatch: String(localized: "✗ Didn't check out")
+        case .mismatch: isOpenAI ? String(localized: "✗ OpenAI thinks this is wrong") : String(localized: "✗ Didn't check out")
         }
     }
 }

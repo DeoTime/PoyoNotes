@@ -48,7 +48,7 @@ struct WrongDraft: Identifiable {
         answer = card.back.text
     }
 
-    /// Fills in what Solve found. An answer that this device showed to be wrong is never kept, and one it couldn't check says so.
+    /// Fills in what Solve found. An answer that was found to be wrong is never kept, and one that wasn't checked says so.
     mutating func take(_ solved: SolvedProblem) {
         latex = solved.problem
         leftOutAnswer = solved.isDisproved

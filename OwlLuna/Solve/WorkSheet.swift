@@ -74,16 +74,17 @@ private struct WorkSummary: View {
 
     var body: some View {
         let checks = model.checks, unchecked = checks.indices.filter { checks[$0].status == .unchecked }
+        let fine = unchecked.filter { model.opinion(of: $0) == .fine }
         Group {
             if model.isChecking {
                 VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking…")
             } else if let wrong = checks.firstIndex(where: { $0.status == .wrong }) {
                 VerdictRow(symbol: "xmark.octagon.fill", color: .tomato, title: "Line \(wrong + 1) doesn't follow")
-            } else if !unchecked.isEmpty, model.explaining.phase == .working {
+            } else if model.isAsking {
                 VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking with OpenAI…")
             } else if let doubted = unchecked.first(where: { model.opinion(of: $0) == .wrong }) {
                 VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Line \(doubted + 1) may be wrong")
-            } else if !unchecked.isEmpty, unchecked.allSatisfy({ model.opinion(of: $0) == .fine }) {
+            } else if !fine.isEmpty, unchecked.allSatisfy({ fine.contains($0) || model.isWording($0) }) {
                 VerdictRow(symbol: "checkmark.seal.fill", color: .accentColor, title: "No mistake found",
                            reason: String(localized: "OpenAI checked what this device couldn't."))
             } else if model.isUnsettled || (!unchecked.isEmpty && checks.count > 1) {
@@ -109,8 +110,10 @@ private struct WorkMistake: View {
                 .font(.headline).foregroundStyle(Color.ink)
             if mistake.isExplained {
                 Text(verbatim: mistake.why).foregroundStyle(Color.ink)
-            } else {
+            } else if mistake.isCertain {
                 Text("OpenAI couldn't say what went wrong here. The reason this device gives is by the line.").foregroundStyle(Color.textSecondary)
+            } else {
+                Text("OpenAI didn't say what went wrong here.").foregroundStyle(Color.textSecondary)
             }
             if !mistake.fixed.isEmpty {
                 DisclosureGroup("Show the Line Put Right") {
@@ -190,10 +193,10 @@ private struct WorkRow: View {
                 case .wrong: VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "OpenAI thinks this is wrong")
                 case .afterMistake: VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Not checked", reason: String(localized: "There may be a mistake above it."))
                 case nil:
-                    if model.explaining.phase == .working {
-                        VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking with OpenAI…")
-                    } else if number == 1, !line.text.latex.contains("=") {
+                    if model.isQuestion(number - 1) {
                         VerdictRow(symbol: "flag", color: .textSecondary, title: "Taken as written")
+                    } else if model.isAsking, !SolveAnswer.clean(line.text.latex).isEmpty {
+                        VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking with OpenAI…")
                     } else {
                         VerdictRow(symbol: "questionmark.circle", color: .textSecondary, title: "Not checked", reason: check.reason)
                     }
@@ -218,13 +221,13 @@ private struct WorkActions: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.x3) {
             switch model.explaining.phase {
-            case .working:
+            case .working where model.isAsking:
                 ProgressView { Text(isWrong ? "Looking for the mistake…" : "Checking with OpenAI…").foregroundStyle(Color.ink) }.accessibilityIdentifier("work.explaining")
             case .failed, .needsKey:
                 Text(model.explaining.failure?.message ?? String(localized: "Add your OpenAI key in Settings first."))
                     .font(.footnote).foregroundStyle(Color.tomato)
                     .fixedSize(horizontal: false, vertical: true)
-            case .idle: EmptyView()
+            case .idle, .working: EmptyView()
             }
             (dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Space.x3)) : AnyLayout(HStackLayout(spacing: Space.x3))) {
                 if let unmark {
@@ -253,6 +256,6 @@ private struct WorkActions: View {
 
     /// Only when there is something this device couldn't settle, since asking costs money.
     private var canExplain: Bool {
-        model.isChecked && !model.isExplained && model.explaining.phase != .working && (isWrong || model.isUnsettled)
+        model.isChecked && !model.isExplained && !model.isAsking && (isWrong || model.isUnsettled)
     }
 }

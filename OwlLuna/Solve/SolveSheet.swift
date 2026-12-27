@@ -147,6 +147,12 @@ struct SolveSheet: View {
                     SolveFormula(latex: solved.problem, size: 18)
                     ForEach(Array(solved.answer.formulas.enumerated()), id: \.offset) { SolveFormula(latex: $0.element, size: 28) }
                     SolveVerdict(check: solved.check, isChecking: model.isChecking)
+                    if model.canCheckAgain {
+                        Button { model.checkAgain() } label: { Label("Check with OpenAI", systemImage: "checkmark.seal") }
+                            .buttonStyle(.owlLuna(.secondary, compact: true))
+                            .accessibilityHint(Text("Uses your OpenAI account and costs a little"))
+                            .accessibilityIdentifier("solve.check")
+                    }
                     if let units = solved.units { UnitVerdict(check: units) }
                     if let keep {
                         Button { keep(solved); dismiss() } label: { Label("Wrong Question", systemImage: "book.closed") }
@@ -198,7 +204,7 @@ struct SolveSheet: View {
                     }
                     .buttonStyle(.owlLuna)
                     // The formula sheet has nowhere to say that a formula didn't check out.
-                    .disabled(pinned || solved.isDisproved)
+                    .disabled(pinned || solved.isDisproved || model.isChecking)
                     .accessibilityIdentifier("solve.pin")
                 }
                 if canAdd {
@@ -311,18 +317,26 @@ struct SolveVerdict: View {
             if isChecking {
                 VerdictRow(symbol: "hourglass", color: .textSecondary, title: "Checking with OpenAI…")
             } else {
-                VerdictRow(symbol: symbol, color: check.status == .mismatch ? .tomato : check.status == .checked ? .accentColor : .textSecondary,
-                           title: title, reason: check.reason)
+                VerdictRow(symbol: symbol, color: color, title: title, reason: check.reason)
             }
         }
         .accessibilityIdentifier("solve.verdict")
+    }
+
+    private var color: Color {
+        switch check.status {
+        case .checked: .accentColor
+        case .unchecked: .textSecondary
+        // Tomato is for what is proved.
+        case .mismatch: check.isOpenAI ? .textSecondary : .tomato
+        }
     }
 
     private var symbol: String {
         switch check.status {
         case .checked: "checkmark.seal.fill"
         case .unchecked: "questionmark.circle"
-        case .mismatch: "xmark.octagon.fill"
+        case .mismatch: check.isOpenAI ? "exclamationmark.triangle" : "xmark.octagon.fill"
         }
     }
 

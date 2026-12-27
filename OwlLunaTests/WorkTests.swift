@@ -8,7 +8,9 @@ private final class FakeOpenAI: @unchecked Sendable {
     private var replies: [Data]
     private var bodies: [String] = []
 
-    init(_ replies: String...) {
+    convenience init(_ replies: String...) { self.init(all: replies) }
+
+    init(all replies: [String]) {
         self.replies = replies.map { text in
             let message: [String: Any] = ["type": "message", "content": [["type": "output_text", "text": text]]]
             let reply: [String: Any] = ["status": "completed", "output": [message]]
@@ -187,7 +189,7 @@ final class WorkTests: XCTestCase {
     private let integral = #"{"answer":{"kind":"expression","solutions":[],"latex":"x^{2}+C"},"steps":[],"hints":[]}"#
 
     private func solveIntegral(_ replies: String...) async throws -> (model: SolveModel, openAI: FakeOpenAI) {
-        let openAI = replies.isEmpty ? FakeOpenAI(integral) : FakeOpenAI(integral, replies[0])
+        let openAI = FakeOpenAI(all: [integral] + replies)
         let model = SolveModel(ink: [], client: { openAI.client })
         model.problem = "\\int 2x\\,dx"
         model.solve()
@@ -206,33 +208,106 @@ final class WorkTests: XCTestCase {
 
         let (wrong, _) = try await solveIntegral(#"{"verdict":"wrong","reason":"Its derivative is something else."}"#)
         XCTAssertEqual(wrong.solved?.isDisproved, true)
+        XCTAssertNotEqual(wrong.solved?.label, SolveCheck(status: .mismatch, reason: "").label)
 
         let (unsure, _) = try await solveIntegral(#"{"verdict":"unsure","reason":"It can be read in two ways."}"#)
         XCTAssertEqual(unsure.solved?.check.status, .unchecked)
         XCTAssertEqual(unsure.solved?.check.reason, "It can be read in two ways.")
+        XCTAssertFalse(unsure.canCheckAgain, "it was checked")
     }
 
-    func testAnAnswerIsKeptWhenItsCheckFails() async throws {
-        let (model, _) = try await solveIntegral()
+    func testACheckThatFailedCanBeAskedForAgainByItself() async throws {
+        let (model, openAI) = try await solveIntegral("", #"{"verdict":"right","reason":""}"#)
         XCTAssertEqual(model.phase, .solved)
-        XCTAssertEqual(model.solved?.check, SolveCheck(status: .unchecked, reason: SolveError.server(502).message))
+        XCTAssertEqual(model.solved?.check, SolveCheck(status: .unchecked, reason: SolveError.badReply.message))
+        XCTAssertTrue(model.canCheckAgain)
+        model.checkAgain()
+        XCTAssertTrue(model.isChecking)
+        await waitUntil { !model.isChecking }
+        XCTAssertEqual(model.solved?.check.status, .checked)
+        XCTAssertFalse(model.canCheckAgain)
+        XCTAssertEqual(openAI.sent.count, 3, "the problem isn't solved again")
     }
+
+    /// OpenAI's reading of some working, one line of mathematics and words after another.
+    private func reading(_ lines: [(latex: String, words: String)]) throws -> String {
+        let all: [[String: Any]] = lines.enumerated().map { index, line in
+            ["latex": line.latex, "words": line.words, "picture": 1, "left": 0, "right": 1000, "top": index * 200, "bottom": index * 200 + 150]
+        }
+        return String(decoding: try JSONSerialization.data(withJSONObject: ["status": "math", "lines": all]), as: UTF8.self)
+    }
+
+    private func written() -> PKDrawing {
+        PKDrawing(strokes: [stroke(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 200, y: 110)), stroke(from: CGPoint(x: 100, y: 200), to: CGPoint(x: 200, y: 210))])
+    }
+
+    private let integralLines = [(latex: "\\int 2x\\,dx", words: ""), (latex: "=x^{2}+C", words: "")]
 
     /// Working on two lines that this device can't read, and what OpenAI says about it.
-    private func checkIntegral(_ reply: String) async -> (model: WorkModel, openAI: FakeOpenAI) {
-        let ink = PKDrawing(strokes: [stroke(from: CGPoint(x: 100, y: 100), to: CGPoint(x: 200, y: 110)), stroke(from: CGPoint(x: 100, y: 200), to: CGPoint(x: 200, y: 210))])
-        let openAI = FakeOpenAI(#"""
-        {"status":"math","lines":[{"latex":"\\int 2x\\,dx","words":"","picture":1,"left":0,"top":0,"right":1000,"bottom":450},
-         {"latex":"=x^{2}+C","words":"","picture":1,"left":0,"top":550,"right":1000,"bottom":1000}]}
-        """#, reply)
-        let model = WorkModel(ink: [ink], client: { openAI.client })
+    private func checkIntegral(_ reply: String) async throws -> (model: WorkModel, openAI: FakeOpenAI) {
+        let openAI = FakeOpenAI(try reading(integralLines), reply)
+        let model = WorkModel(ink: [written()], client: { openAI.client })
         model.read()
         await waitUntil { model.isExplained }
         return (model, openAI)
     }
 
-    func testOpenAIIsAskedAboutLinesThisDeviceCannotCheck() async {
-        let (fine, openAI) = await checkIntegral(#"{"line":0,"why":"","fixed":""}"#)
+    func testOpenAIIsNotAskedWhereThereIsNothingToFindOut() async throws {
+        let cases: [[(latex: String, words: String)]] = [
+            [("2x+3=7", ""), ("", "unreadable"), ("x=2", "")],
+            [("2x+3=7", ""), ("", "divide both sides by 2"), ("x=2", "")],
+            [("", "Find the integral"), ("\\int 2x\\,dx", "")],
+            [("\\sum_{n=1}^{5}n", "")],
+        ]
+        for lines in cases {
+            let openAI = FakeOpenAI(try reading(lines))
+            let model = WorkModel(ink: [written()], client: { openAI.client })
+            model.read()
+            await waitUntil { model.isChecked }
+            XCTAssertFalse(model.isUnsettled, "\(lines)")
+            XCTAssertEqual(model.explaining.phase, .idle)
+            XCTAssertEqual(openAI.sent.count, 1, "\(lines)")
+        }
+        XCTAssertTrue(WorkModel.saysEqual("\\int 2x\\,dx=x^{2}"))
+        XCTAssertFalse(WorkModel.saysEqual("\\sum_{n=1}^{5}n"))
+    }
+
+    func testALineThatCouldNotBeReadIsNeverCalledFine() async throws {
+        let openAI = FakeOpenAI(try reading(integralLines + [(latex: "", words: "unreadable")]), #"{"line":0,"why":"","fixed":""}"#)
+        let model = WorkModel(ink: [written()], client: { openAI.client })
+        model.read()
+        await waitUntil { model.isExplained }
+        XCTAssertEqual(model.opinion(of: 1), .fine)
+        XCTAssertNil(model.opinion(of: 2))
+        XCTAssertFalse(model.isWording(2))
+    }
+
+    func testAQuestionAboutChangedLinesIsReplaced() async throws {
+        let openAI = FakeOpenAI(try reading(integralLines), #"{"line":0,"why":"","fixed":""}"#), isOpen = Box(false)
+        let plain = openAI.client
+        let held = SolveClient(key: plain.key) { request in
+            if String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("mistake in their working") {
+                while await !isOpen.value { try await Task.sleep(for: .milliseconds(10)) }
+            }
+            return try await plain.send(request)
+        }
+        let model = WorkModel(ink: [written()], client: { held })
+        model.read()
+        await waitUntil { model.isAsking }
+        model.edit(model.lines[1].id, "=x^{2}+D")
+        XCTAssertFalse(model.isAsking, "it is about what was there before")
+        await waitUntil { model.isChecked }
+        XCTAssertFalse(model.isAsking)
+        model.explain()
+        XCTAssertTrue(model.isAsking)
+        isOpen.value = true
+        await waitUntil { model.isExplained }
+        XCTAssertEqual(model.opinion(of: 1), .fine)
+        XCTAssertEqual(openAI.sent.count, 2, "the first one was called off before it was sent")
+    }
+
+    func testOpenAIIsAskedAboutLinesThisDeviceCannotCheck() async throws {
+        let (fine, openAI) = try await checkIntegral(#"{"line":0,"why":"","fixed":""}"#)
         XCTAssertEqual(fine.checks.map(\.status), [.unchecked, .unchecked])
         XCTAssertEqual([0, 1].map { fine.opinion(of: $0) }, [.fine, .fine])
         XCTAssertNil(fine.mistake)
@@ -242,11 +317,11 @@ final class WorkTests: XCTestCase {
         XCTAssertTrue(fine.isUnsettled)
         XCTAssertEqual(openAI.sent.count, 2, "a correction isn't paid for until it is asked about")
 
-        let (wrong, _) = await checkIntegral(#"{"line":2,"why":"Its derivative is something else.","fixed":"=x^{2}+C"}"#)
+        let (wrong, _) = try await checkIntegral(#"{"line":2,"why":"Its derivative is something else.","fixed":"=x^{2}+C"}"#)
         XCTAssertEqual([0, 1].map { wrong.opinion(of: $0) }, [.fine, .wrong])
         XCTAssertEqual(wrong.mistake?.isCertain, false)
 
-        let (odd, _) = await checkIntegral(#"{"line":9,"why":"","fixed":""}"#)
+        let (odd, _) = try await checkIntegral(#"{"line":9,"why":"","fixed":""}"#)
         XCTAssertEqual([0, 1].map { odd.opinion(of: $0) }, [nil, nil])
     }
 

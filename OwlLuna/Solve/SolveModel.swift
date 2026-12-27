@@ -100,6 +100,21 @@ final class SolveModel {
         }
     }
 
+    /// Whether the check alone can be asked for again: it failed, or was cut off.
+    var canCheckAgain: Bool {
+        guard phase == .solved, !isChecking, let solved else { return false }
+        return solved.check.status == .unchecked && !solved.check.isOpenAI && solved.units?.status != .wrong
+    }
+
+    func checkAgain() {
+        guard canCheckAgain else { return }
+        guard let client = client() else {
+            solved?.check = SolveCheck(status: .unchecked, reason: String(localized: "Add your OpenAI key in Settings first."))
+            return
+        }
+        checkWithOpenAI(client)
+    }
+
     /// The screen going dark would cut the answer off, though it would still be paid for.
     private func stayAwake() {
         IdleTimer.shared.hold(phase == .reading || phase == .solving || isChecking, by: self)

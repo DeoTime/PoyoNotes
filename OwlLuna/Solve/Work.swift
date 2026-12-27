@@ -83,6 +83,8 @@ final class WorkModel {
 
     /// OpenAI's answer, with the lines and checks it was about: it says nothing about any others.
     private var explained: (texts: [WorkText], checks: [LineCheck], reply: WorkExplanation)?
+    /// What OpenAI was last asked about.
+    private var asked: (texts: [WorkText], checks: [LineCheck])?
     @ObservationIgnored private let ink: [PKDrawing]
     @ObservationIgnored private var checking: Task<Void, Never>?
     /// OpenAI is asked by itself once for each reading. After a line is changed it takes a tap, or every correction would cost something.
@@ -125,12 +127,14 @@ final class WorkModel {
     func edit(_ id: UUID, _ latex: String) {
         guard let index = lines.firstIndex(where: { $0.id == id }), lines[index].text.latex != latex else { return }
         lines[index].text.latex = latex
+        asksItself = false
         // A breath, so that every letter typed isn't checked.
         check(after: .milliseconds(300))
     }
 
     func remove(_ id: UUID) {
         lines.removeAll { $0.id == id }
+        asksItself = false
         check()
     }
 
@@ -152,20 +156,54 @@ final class WorkModel {
 
     // MARK: What this device can't check
 
-    /// Whether a line that this device couldn't check may hold the first mistake. A question by itself on the first line can't.
+    /// Whether a line that this device couldn't check may hold the first mistake. Words can't, and neither can a line that couldn't be read
+    /// or a question by itself: asking about those would only cost something.
     var isUnsettled: Bool {
         for (index, check) in checks.enumerated() {
             if check.status == .wrong { return false }
-            if check.status == .unchecked, index > 0 || lines[index].text.latex.contains("=") { return true }
+            if check.status == .unchecked, hasMaths(index), !isQuestion(index) { return true }
         }
         return false
+    }
+
+    /// False for a line that is gone, which its row on screen may still ask about.
+    private func hasMaths(_ index: Int) -> Bool { lines.indices.contains(index) && !SolveAnswer.clean(lines[index].text.latex).isEmpty }
+
+    /// Whether a line has only words on it.
+    func isWording(_ index: Int) -> Bool { lines.indices.contains(index) && !hasMaths(index) && !lines[index].text.words.isEmpty }
+
+    /// Whether it is the first mathematics there is and says nothing that could be wrong, such as an integral with no answer.
+    func isQuestion(_ index: Int) -> Bool {
+        hasMaths(index) && index == lines.indices.first { hasMaths($0) } && !Self.saysEqual(lines[index].text.latex)
+    }
+
+    /// Whether it has an equals sign that isn't in braces, as the one under a sum is.
+    static func saysEqual(_ latex: String) -> Bool {
+        var depth = 0, isEscaped = false
+        for character in latex {
+            if isEscaped { isEscaped = false; continue }
+            switch character {
+            case "\\": isEscaped = true
+            case "{": depth += 1
+            case "}": depth -= 1
+            case "=" where depth == 0: return true
+            default: break
+            }
+        }
+        return false
+    }
+
+    /// Whether OpenAI is looking at the lines as they are now.
+    var isAsking: Bool {
+        guard explaining.phase == .working, let asked else { return false }
+        return asked.texts == texts && asked.checks == checks
     }
 
     /// What OpenAI made of a line that this device couldn't check.
     enum Opinion { case fine, wrong, afterMistake }
 
     func opinion(of index: Int) -> Opinion? {
-        guard isExplained, let reply = explained?.reply, checks.indices.contains(index), checks[index].status == .unchecked else { return nil }
+        guard isExplained, let reply = explained?.reply, checks.indices.contains(index), checks[index].status == .unchecked, hasMaths(index) else { return nil }
         // An answer about a line that this device proved right, or that isn't there, says nothing about the others.
         guard reply.line == 0 || reply.line - 1 == mistake?.line else { return nil }
         guard let mistake, index >= mistake.line else { return .fine }
@@ -175,8 +213,11 @@ final class WorkModel {
     // MARK: The mistake
 
     func explain() {
-        guard isChecked else { return }
+        guard isChecked, !isAsking else { return }
+        // What is still out is about lines that have been changed since.
+        explaining.cancel()
         let asked = texts, checks = checks
+        self.asked = (asked, checks)
         explaining.ask { client in
             try await client.explainWork(asked, checks)
         } done: { [weak self] reply in
