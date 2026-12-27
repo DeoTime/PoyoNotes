@@ -126,7 +126,7 @@ final class FormulaSheetTests: XCTestCase {
         let box = TextBox(string: TextBox.formulas(["x"]))
         let item = PageItem(content: .text(box), center: CGPoint(x: 120, y: 100), size: CGSize(width: 40, height: 40))
         let edited = item.holding(["x^2+2x+1=0"], pageWidth: 612)
-        XCTAssertEqual(edited.text?.string, "$$x^2+2x+1=0$$")
+        XCTAssertEqual(edited.text?.string, TextBox.formulas(["x^2+2x+1=0"]))
         XCTAssertEqual(edited.id, item.id)
         XCTAssertGreaterThan(edited.size.width, 40)
         XCTAssertEqual(edited.center.x - edited.size.width / 2, 100, accuracy: 0.01)
