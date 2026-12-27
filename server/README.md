@@ -53,7 +53,7 @@ The Worker gets a free `workers.dev` address and reaches the server through a Cl
    It prints the address, such as `https://notes.example.workers.dev`.
 4. Add `BEHIND_WORKER=1` to `.env` and run `docker compose up -d` again. Without it, wrong codes from anywhere are all counted against one caller.
 
-Anyone who learns the address can load the empty viewer and try codes. A code is one of 650 billion, works once and for ten minutes, and ten wrong tries stop an address for ten minutes.
+Anyone who learns the address can load the empty viewer and try codes. A code is one of 650 billion, works once and for ten minutes, and ten wrong tries stop an address for ten minutes. The same limit holds for the password below, if you set one.
 
 ## Connect an iPad or a desktop
 
@@ -63,7 +63,17 @@ docker compose exec notes node src/admin.ts pair
 
 It prints a code. On the iPad, type the address and the code in Settings, under Server. On a desktop, open the address in Edge or Chrome, type the code, and choose Install in the address bar to have it as an app. Each device needs a code of its own.
 
-A desktop can only read. It keeps the notes and every page's picture in the browser's storage, unencrypted like any other file of yours, so connect only computers you trust. Disconnect erases that copy, and so does revoking the desktop, the next time it is online.
+To let any desktop in without a code, set a password:
+
+```sh
+docker compose exec -T notes node src/admin.ts password     # type it, then Enter and Ctrl+D
+```
+
+Whoever has it can read every note on the server and send PDFs to the iPad, from anywhere, so make it long and random. It never lets an iPad in, which could also write and erase. Only a salted hash of it is kept. `password --off` takes it away. Changing it or taking it away leaves the desktops that are in connected: `devices` lists them and `revoke` disconnects one.
+
+A desktop can't change or delete a note. The one thing it can add is a PDF: choose it under Send to iPad, or drop it anywhere on the page, and pick a course. It waits here, up to 50 of them and 200 MB each, until the app is next open on an iPad, which makes a notebook of it.
+
+A desktop keeps the notes and every page's picture in the browser's storage, unencrypted like any other file of yours, so connect only computers you trust. Disconnect erases that copy, and so does revoking the desktop, the next time it is online.
 
 ## Look after it
 
@@ -71,6 +81,7 @@ All of these start with `docker compose exec notes node src/admin.ts`:
 
 | | |
 | --- | --- |
+| `password [--off]` | Let any desktop in with the password typed on standard input, or go back to codes only |
 | `devices` | Who is connected and when each was last heard from |
 | `revoke <device>` | Disconnect one at once, such as a lost iPad |
 | `notebooks` | Every notebook, deleted ones too |
@@ -134,6 +145,10 @@ Version 1, JSON over HTTPS, `Authorization: Bearer <token>`. An error is `{"erro
 | `GET` of the same three | The document, with its revision as the `ETag` |
 | `DELETE /v1/notebooks/<id>` | Kept for 30 days. Needs `If-Match`. With `?purge=1` erased at once, together with the library's old revisions and every file in no list. That needs no `If-Match`, and is done even when the answer is `404` because the notebook never came |
 | `GET /v1/changes?since=<rev>` | What changed since, deleted notebooks among them |
+| `POST /v1/inbox/take?wait=<seconds>` | The PDFs desktops sent, which are this iPad's to bring in for 15 minutes. With none there it answers when one comes, or after `wait` seconds, 25 at most |
+| `POST /v1/inbox/<id>/done` | The PDF is in, as the notebook with that ID, or `{"problem": "locked"}`, `"unreadable"` or `"empty"`. `404` when the desktop took it back |
+
+A desktop has a few requests of its own under `/viewer`, which take only its cookie and only from the server's own page. It sends a PDF with `PUT /viewer/files/<sha256>?offset=&size=`, as an iPad sends a file, then puts it in line with `POST /viewer/inbox`.
 
 `401` means the token was revoked or never was, `507` that there is no space, `426` another version of the protocol. The checks on each document are in [src/shape.ts](src/shape.ts). Fields the server doesn't know are kept as they came.
 

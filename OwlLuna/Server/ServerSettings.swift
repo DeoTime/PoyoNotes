@@ -6,7 +6,7 @@ struct ServerSettingsSection: View {
 
     var body: some View {
         if let server = app?.server {
-            SettingsSection("Server", note: "Connect a server of your own to read your notebooks on a computer and keep a backup of them there. It is sent a picture and the words of every page, what was said in transcribed recordings, your flashcards, courses, homework and wrong questions, and the notebooks' files. Whoever runs the server can read all of it. Locked notebooks are never sent, and locking a notebook erases its copy on the server, its backup there included.") {
+            SettingsSection("Server", note: "Connect a server of your own to read your notebooks on a computer and keep a backup of them there. PDFs you send from that computer come in as notebooks. It is sent a picture and the words of every page, what was said in transcribed recordings, your flashcards, courses, homework and wrong questions, and the notebooks' files. Whoever runs the server can read all of it. Locked notebooks are never sent, and locking a notebook erases its copy on the server, its backup there included.") {
                 if server.pairing != nil, !server.needsPairing {
                     ServerRows(server: server)
                 } else {

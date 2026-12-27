@@ -20,12 +20,17 @@ function openDatabase() {
 
 export class SignedOut extends Error {}
 
-export async function ask(method, path, json) {
-  const response = await fetch(path, { method, cache: 'no-store', ...json === undefined ? {} : { body: JSON.stringify(json), headers: { 'Content-Type': 'application/json' } } })
+/** Sends JSON, or a piece of a file as it is. */
+export async function ask(method, path, content, signal) {
+  const isPiece = content instanceof Blob
+  const response = await fetch(path, {
+    method, signal, cache: 'no-store', headers: { 'Content-Type': isPiece ? 'application/octet-stream' : 'application/json' },
+    ...content === undefined ? {} : { body: isPiece ? content : JSON.stringify(content) },
+  })
   const body = await response.json().catch(() => null)
   // Only the server's own refusal counts: a page put in between by something else must not erase the copy.
   if (response.status === 401 && body?.error === 'unauthorized') throw new SignedOut()
-  if (!response.ok || body === null) throw Object.assign(new Error(body?.message ?? 'The server could not be reached.'), { status: response.status })
+  if (!response.ok || body === null) throw Object.assign(new Error(body?.message ?? 'The server could not be reached.'), { status: response.status, code: body?.error, offset: body?.offset })
   return { body, tag: Number(/\d+/.exec(response.headers.get('ETag') ?? '')?.[0] ?? 0) }
 }
 
@@ -41,6 +46,8 @@ export class Copy {
     /** Whether the first answer has come, so that "no notebooks" isn't said too early. */
     this.isRead = false
     this.pictures = { have: 0, all: 0, full: false }
+    /** The PDFs sent to the iPad from any computer lately, as the server lists them. */
+    this.sent = []
     this.wakeUp = () => {}
   }
 
@@ -86,6 +93,7 @@ export class Copy {
     this.unsaved.clear()
     this.meta = { ...EMPTY }
     this.isRead = false
+    this.sent = []
     this.pictures = { have: 0, all: 0, full: false }
     if (this.database) {
       const transaction = this.database.transaction(['notebooks', 'meta'], 'readwrite')
@@ -138,7 +146,8 @@ export class Copy {
       return this.update(false)
     }
     const isAll = this.meta.since === 0 || news.rev < this.meta.since
-    const isNews = news.rev !== this.meta.since || !this.isRead || !this.online
+    const sent = news.sent ?? []
+    const isNews = news.rev !== this.meta.since || !this.isRead || !this.online || JSON.stringify(sent) !== JSON.stringify(this.sent)
     this.online = true
     const removed = news.notebooks.filter(notebook => notebook.deleted || notebook.viewRev === 0).map(notebook => notebook.id)
     if (isAll) {
@@ -171,6 +180,7 @@ export class Copy {
     }
     await Promise.all([take(), take(), take(), take()])
     this.meta = { ...this.meta, since: news.rev, server: news.server, device: news.device, ipad: news.ipad }
+    this.sent = sent
     this.isRead = true
     await this.write()
     this.onChange(isNews)

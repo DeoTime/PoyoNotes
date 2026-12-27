@@ -1,4 +1,5 @@
 // Run inside the container: docker compose exec notes node src/admin.ts pair
+import { readFileSync } from 'node:fs'
 import { check } from './api.ts'
 import { readConfig } from './config.ts'
 import { HttpError } from './errors.ts'
@@ -8,6 +9,7 @@ import { Store } from './store.ts'
 const HELP = `node src/admin.ts <command>
 
   pair                      make a code for one iPad or desktop, good once and for ten minutes
+  password [--off]          let any desktop in with the password typed on standard input; --off goes back to codes only
   devices                   list the devices and when each was last heard from
   revoke <device>           disconnect a device at once
   notebooks                 list the notebooks, deleted ones too
@@ -20,7 +22,8 @@ const HELP = `node src/admin.ts <command>
 const when = (time: number | null) => time === null ? 'never' : new Date(time).toISOString().slice(0, 16).replace('T', ' ')
 const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(2)} GB`
 
-export async function run(args: string[], store: Store, print: (line: string) => void): Promise<number> {
+/** `read` gives what was typed on standard input, so that a password is never in the command's own line. */
+export async function run(args: string[], store: Store, print: (line: string) => void, read = () => readFileSync(0, 'utf8')): Promise<number> {
   const [command, target, extra] = args
   const id = target === 'library' ? target : uuid(target)
   const needID = (): string => {
@@ -32,6 +35,18 @@ export async function run(args: string[], store: Store, print: (line: string) =>
       print(store.makeCode())
       print('Type this on the device within ten minutes. It works once.')
       return 0
+    case 'password': {
+      if (target === '--off') {
+        store.setPassword(null)
+        print('Desktops need a code again. Those that are in stay in until they are revoked.')
+        return 0
+      }
+      const password = read().replace(/[\r\n]+$/, '')
+      if (password.length < 8 || password.length > 200) throw new HttpError(400, 'invalid', 'A password has 8 to 200 characters. Type it on standard input.')
+      store.setPassword(password)
+      print('Any desktop can now be let in with it. iPads still need a code.')
+      return 0
+    }
     case 'devices':
       for (const device of store.devices()) {
         print(`${device.id}  ${device.kind.padEnd(6)}  seen ${when(device.seen)}  ${device.revoked === null ? '' : 'REVOKED  '}${device.name}`)

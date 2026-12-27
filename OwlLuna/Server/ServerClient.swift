@@ -325,6 +325,36 @@ struct ServerClient: Sendable {
         }
     }
 
+    // MARK: PDFs from a computer
+
+    private struct Parcels: Decodable {
+        struct File: Decodable {
+            var id: UUID
+            var name: String
+            var courseID: UUID?
+            var sha256: String
+            var size: Int
+        }
+        var files: [File]
+    }
+
+    /// The PDFs waiting for a device, which are this one's to bring in from then on. With none there the server answers when one comes,
+    /// or after `wait` seconds.
+    func takeParcels(wait: Int = 25) async throws -> [ServerParcel] {
+        let reply: Parcels = try await ask(request("POST", "inbox/take", ["wait": "\(wait)"], body: Data("{}".utf8)))
+        return try reply.files.map { file in
+            let named = JSONValue.object(["sha256": .string(file.sha256), "size": .number(Double(file.size))])
+            guard let blob = ServerBlob(json: named) else { throw ServerError.badReply }
+            return ServerParcel(id: file.id, name: file.name, courseID: file.courseID, blob: blob)
+        }
+    }
+
+    /// Says that a PDF is in, or why it can't be.
+    func finish(_ id: UUID, problem: ServerParcel.Problem?) async throws {
+        let body = JSONValue.object(problem.map { ["problem": .string($0.rawValue)] } ?? [:])
+        _ = try await bytes(request("POST", "inbox/\(id.uuidString.lowercased())/done", body: body.serialized(pretty: false)))
+    }
+
     // MARK: Notebooks
 
     /// The two halves of a notebook on the server: what is read on a computer, and the files it can be brought back from.

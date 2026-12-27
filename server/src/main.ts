@@ -24,6 +24,7 @@ export function start(config: Config, log: Log = () => {}): { server: Server; st
   const stop = async () => {
     clearInterval(timer)
     const closed = new Promise<void>(resolve => server.close(() => resolve()))
+    store.isStopping = true
     store.wake()
     server.closeIdleConnections()
     const last = setTimeout(() => server.closeAllConnections(), 5000)

@@ -44,6 +44,9 @@ private final class FakeServer: @unchecked Sendable {
     /// Every purge that was asked for, of a notebook that was never here too.
     var purges: [String] = []
     var asked: [Asked] = []
+    /// The PDFs computers sent, and what was said of each: "" when it came in.
+    var parcels: [ServerParcel] = [], finished: [UUID: String] = [:]
+    var hasInbox = true
     /// How many pieces to lose the connection in, how many files to find damaged, and how many to lose before a commit.
     var cuts = 0, spoils = 0, losses = 0
     /// What a pairing is refused with, and how many seconds the answer says to wait.
@@ -71,6 +74,10 @@ private final class FakeServer: @unchecked Sendable {
     func view(_ id: UUID) throws -> JSONValue { try doc("\(id.uuidString.lowercased())/view") }
     func backup(_ id: UUID) throws -> JSONValue { try doc("\(id.uuidString.lowercased())/backup") }
     func has(_ id: UUID) -> Bool { docs.keys.contains { $0.hasPrefix(id.uuidString.lowercased()) } }
+
+    /// Safe while requests are being answered.
+    func outcome(of parcel: UUID) -> String? { lock.withLock { finished[parcel] } }
+    func timesAsked(_ path: String) -> Int { lock.withLock { asked.count { $0.path == path } } }
 
     /// Another device's version in the place of what is there.
     func write(_ json: JSONValue, to key: String, by device: ServerDevice) throws {
@@ -116,6 +123,17 @@ private final class FakeServer: @unchecked Sendable {
             guard let data = blobs[path[2]] else { return answer(["error": "not_found"], 404) }
             let range = request.value(forHTTPHeaderField: "Range")?.dropFirst("bytes=".count).split(separator: "-").compactMap { Int($0) } ?? []
             return range.count == 2 ? (206, data.subdata(in: range[0]..<min(range[1] + 1, data.count))) : (200, data)
+        case ("POST", "inbox") where !hasInbox:
+            return answer(["error": "not_found"], 404)
+        case ("POST", "inbox") where path[2] == "take":
+            return answer(["files": parcels.map { parcel -> [String: Any] in
+                let course: Any = parcel.courseID?.uuidString.lowercased() ?? NSNull()
+                return ["id": parcel.id.uuidString.lowercased(), "name": parcel.name, "courseID": course, "sha256": parcel.blob.sha256, "size": parcel.blob.size]
+            }])
+        case ("POST", "inbox"):
+            guard let index = parcels.firstIndex(where: { $0.id == UUID(uuidString: path[2]) }) else { return answer(["error": "not_found"], 404) }
+            finished[parcels.remove(at: index).id] = try JSONValue.parse(body)["problem"]?.stringValue ?? ""
+            return answer([:])
         case ("DELETE", _):
             return remove(path[2], request, purging: query["purge"] == "1")
         case ("GET", _):
@@ -981,6 +999,103 @@ final class ServerSyncTests: XCTestCase {
         }
         let archive = try await ServerRestore.backup(of: copies, from: client, root: empty)
         ExportFolder.discard([archive])
+    }
+
+    // MARK: PDFs from a computer
+
+    private func makeInbox() async throws -> (inbox: ServerInbox, center: ServerCenter, store: LibraryStore) {
+        let schema = LibraryIndex.schema
+        let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        containers.append(container)
+        let store = LibraryStore(root: root, context: container.mainContext), center = try makeCenter(Shared<Data?>(nil))
+        try await center.pair("notes.example.com", code: server.code)
+        await center.sendNow()
+        let inbox = ServerInbox(center: center, library: store, holding: temporaryRoot(self).url)
+        addTeardownBlock { @MainActor in inbox.stop() }
+        return (inbox, center, store)
+    }
+
+    private func pdf(pages: Int, password: String? = nil) -> Data {
+        var info: [String: Any] = [:]
+        if let password { info = [kCGPDFContextUserPassword as String: password, kCGPDFContextOwnerPassword as String: password] }
+        let format = UIGraphicsPDFRendererFormat()
+        format.documentInfo = info
+        return UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: PageSize.letter.points), format: format).pdfData { context in
+            for _ in 0..<pages { context.beginPage() }
+        }
+    }
+
+    @discardableResult
+    private func post(_ data: Data, _ name: String, to course: UUID? = nil) -> UUID {
+        let parcel = ServerParcel(id: UUID(), name: name, courseID: course, blob: ServerBlob(of: data))
+        server.blobs[parcel.blob.sha256] = data
+        server.parcels.append(parcel)
+        return parcel.id
+    }
+
+    func testAPDFFromAComputerBecomesANotebookInItsCourse() async throws {
+        let (inbox, _, store) = try await makeInbox()
+        let course = FolderRecord(id: UUID())
+        course.name = "Calculus"
+        store.context.insert(course)
+        store.saveIndex()
+        let id = post(pdf(pages: 2), "Unit 3/4: review", to: course.id)
+        inbox.start()
+        await waitUntil { server.outcome(of: id) != nil }
+        XCTAssertEqual(server.outcome(of: id), "")
+        let record = try XCTUnwrap(store.record(id))
+        XCTAssertEqual(record.title, "Unit 3/4: review")
+        XCTAssertEqual(record.pageCount, 2)
+        XCTAssertEqual(record.folder?.id, course.id)
+        await waitUntil { inbox.arrival != nil }
+        XCTAssertEqual(inbox.arrival?.notebook, id)
+    }
+
+    func testAPDFIsNotBroughtInTwice() async throws {
+        let (inbox, _, store) = try await makeInbox()
+        let id = post(pdf(pages: 1), "Worksheet"), parcel = server.parcels[0]
+        inbox.start()
+        await waitUntil { server.outcome(of: id) != nil }
+        await waitUntil { inbox.arrival != nil }
+        let arrival = inbox.arrival
+        // As when the answer that it is in was lost on the way.
+        server.finished = [:]
+        server.parcels = [parcel]
+        inbox.restart()
+        await waitUntil { server.outcome(of: id) != nil }
+        XCTAssertEqual(server.outcome(of: id), "")
+        XCTAssertEqual(try store.context.fetchCount(FetchDescriptor<NotebookRecord>()), 1)
+        XCTAssertEqual(inbox.arrival, arrival, "nothing new to tell of")
+    }
+
+    func testAPDFThatCannotComeInSaysWhyAndHoldsUpNoOther() async throws {
+        let (inbox, _, store) = try await makeInbox()
+        let locked = post(pdf(pages: 1, password: "owl"), "Locked"), damaged = post(Data("%PDF-1.7 and no more".utf8), "Damaged")
+        let good = post(pdf(pages: 1), "Good", to: UUID())
+        inbox.start()
+        await waitUntil { [locked, damaged, good].allSatisfy { server.outcome(of: $0) != nil } }
+        XCTAssertEqual([locked, damaged, good].map { server.outcome(of: $0) }, ["locked", "unreadable", ""])
+        XCTAssertEqual(try store.context.fetch(FetchDescriptor<NotebookRecord>()).map(\.id), [good])
+        XCTAssertNil(store.record(good)?.folder, "its course is gone, so it is in no course")
+    }
+
+    func testNothingIsAskedOfAServerThatIsLetGoOrTakesNoPDFs() async throws {
+        let (inbox, center, _) = try await makeInbox()
+        center.disconnect()
+        server.asked = []
+        inbox.start()
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(server.asked.count, 0)
+
+        // A server from before there was an inbox.
+        try await center.pair("notes.example.com", code: server.code)
+        await center.sendNow()
+        server.asked = []
+        server.hasInbox = false
+        inbox.start()
+        await waitUntil { server.timesAsked("/v1/inbox/take") > 0 }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(server.timesAsked("/v1/inbox/take"), 1)
     }
 
     // MARK: The center

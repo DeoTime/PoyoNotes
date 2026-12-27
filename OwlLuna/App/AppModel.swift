@@ -17,6 +17,7 @@ final class AppModel {
     let flashcards: FlashcardLibrary
     let sync: SyncCenter
     let server: ServerCenter
+    let inbox: ServerInbox
     let spotlight: SpotlightIndexer
     let trash: TrashPurge
     private let shortcutParameters = ShortcutParameters()
@@ -38,6 +39,7 @@ final class AppModel {
         flashcards = FlashcardLibrary(root: root)
         sync = SyncCenter(root: root)
         server = ServerCenter(root: root)
+        inbox = ServerInbox(center: server, library: library)
         spotlight = SpotlightIndexer(container: container)
         trash = TrashPurge(library: library, sync: sync)
         library.onPermanentlyDeleted = { [activity, flashcards, server] in
@@ -65,6 +67,8 @@ final class AppModel {
             await flashcards.load()
             return summary
         }
+        server.onPairingChanged = { [inbox] in inbox.restart() }
+        server.onRestoreEnded = { [inbox] in inbox.start() }
         library.onShelvesSaved = { [sync, server] in
             sync.schedule()
             server.schedule()

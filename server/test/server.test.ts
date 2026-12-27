@@ -61,7 +61,7 @@ async function desktop(base: string, code: string) {
     const response = await fetch(base + path, { method, headers: { Cookie: cookie, ...own, ...headers }, body: json === undefined ? undefined : JSON.stringify(json) })
     return { status: response.status, body: await response.json().catch(() => null) as any, headers: response.headers }
   }
-  return { paired, setting, cookie, ask }
+  return { base, paired, setting, cookie, ask }
 }
 
 // MARK: Pairing and devices
@@ -663,6 +663,151 @@ test('the admin command', async t => {
   assert.equal(await admin('revoke', ipad.id), 0)
   is(await ipad.ask('GET', '/v1/hello'), 401)
   assert.equal(await admin('nonsense'), 1)
+})
+
+// MARK: PDFs from a desktop
+
+const pdf = (size = 2000, seed = 3) => { const bytes = fill(size, seed).bytes; bytes.write('%PDF-1.7'); return file(bytes) }
+
+async function post(desk: Awaited<ReturnType<typeof desktop>>, paper: File, more: Record<string, unknown> = {}) {
+  const id = randomUUID()
+  for (let at = 0; at < paper.size; at += 4 * MB) {
+    const sent = await fetch(`${desk.base}/viewer/files/${paper.sha256}?offset=${at}&size=${paper.size}`, {
+      method: 'PUT', body: paper.bytes.subarray(at, at + 4 * MB) as BodyInit, headers: { Cookie: desk.cookie, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/octet-stream' } })
+    assert.equal(sent.status, 200, await sent.text())
+  }
+  return { id, reply: await desk.ask('POST', '/viewer/inbox', { id, name: 'Worksheet 4', courseID: null, ...blob(paper), ...more }) }
+}
+
+test('a PDF goes from a desktop to one iPad, once', async t => {
+  const { base, store, paired } = await serve(t)
+  const desk = await desktop(base, store.makeCode()), ipad = await paired(), other = await paired('Other iPad')
+  const paper = pdf(5 * MB), courseID = randomUUID()
+  assert.deepEqual(is(await ipad.ask('POST', '/v1/inbox/take'), 200), { files: [] })
+  const { id, reply } = await post(desk, paper, { courseID: courseID.toUpperCase(), name: ' Unit 3\n review ' })
+  is(reply, 200)
+  is(await desk.ask('POST', '/viewer/inbox', { id, name: 'Again', ...blob(paper) }), 200)
+
+  const files = [{ id, name: 'Unit 3 review', courseID, ...blob(paper) }]
+  assert.deepEqual(is(await ipad.ask('POST', '/v1/inbox/take'), 200), { files })
+  assert.deepEqual(is(await ipad.ask('POST', '/v1/inbox/take'), 200), { files }, 'handed out again until it is done')
+  assert.deepEqual(is(await other.ask('POST', '/v1/inbox/take'), 200), { files: [] }, 'one iPad brings it in, not two')
+  assert.ok((await ipad.ask('GET', `/v1/blobs/${paper.sha256}`)).body.equals(paper.bytes))
+  is(await ipad.ask('POST', `/v1/inbox/${id}/done`, { json: {} }), 200)
+  is(await ipad.ask('POST', `/v1/inbox/${id}/done`, { json: {} }), 200)
+  assert.deepEqual(is(await ipad.ask('POST', '/v1/inbox/take'), 200), { files: [] })
+
+  const { sent } = is(await desk.ask('GET', '/viewer/changes'), 200)
+  assert.deepEqual({ ...sent[0], sentAt: '', doneAt: '' }, { id, name: 'Unit 3 review', courseID, size: paper.size, sentAt: '', doneAt: '', problem: null })
+  assert.ok(sent[0].doneAt)
+  is(await ipad.ask('POST', `/v1/inbox/${randomUUID()}/done`, { json: {} }), 404)
+  is(await ipad.ask('POST', `/v1/inbox/${id}/done`, { json: { problem: 'made up' } }), 400)
+})
+
+test('an iPad that waits hears of a PDF at once, and nothing else wakes it', async t => {
+  const { base, store, paired } = await serve(t)
+  const desk = await desktop(base, store.makeCode()), ipad = await paired()
+  const waiting = ipad.ask('POST', '/v1/inbox/take?wait=20')
+  is(await ipad.put('/v1/library', {}), 200)
+  const { id } = await post(desk, pdf())
+  const { files } = is(await waiting, 200)
+  assert.deepEqual(files.map((file: { id: string }) => file.id), [id])
+  const news = desk.ask('GET', `/viewer/changes?since=${store.rev}&wait=20`)
+  is(await ipad.ask('POST', `/v1/inbox/${id}/done`, { json: { problem: 'locked' } }), 200)
+  assert.equal(is(await news, 200).sent[0].problem, 'locked')
+})
+
+test('another iPad may bring a PDF in when the first never did', async t => {
+  const { base, store, paired } = await serve(t)
+  const desk = await desktop(base, store.makeCode()), ipad = await paired(), other = await paired()
+  await post(desk, pdf())
+  assert.equal(is(await ipad.ask('POST', '/v1/inbox/take'), 200).files.length, 1)
+  store.db.exec('UPDATE inbox SET held = held - 900001')
+  assert.equal(is(await other.ask('POST', '/v1/inbox/take'), 200).files.length, 1)
+})
+
+test('a desktop can add PDFs and nothing else', async t => {
+  const { base, store, paired } = await serve(t)
+  const desk = await desktop(base, store.makeCode()), ipad = await paired(), paper = pdf()
+  is((await post(desk, fill(3000))).reply, 422, 'not_pdf')
+  is((await post(desk, paper, { id: 'x' })).reply, 400)
+  is((await post(desk, paper, { courseID: 'x' })).reply, 400)
+  is((await post(desk, paper, { size: 1 })).reply, 400)
+  is(await desk.ask('POST', '/viewer/inbox', { id: randomUUID(), name: 'x', ...blob(pdf(10_000)) }), 409, 'missing_blobs')
+  const put = (query: string, headers: Record<string, string>) => fetch(`${base}/viewer/files/${paper.sha256}?${query}`, { method: 'PUT', body: 'x', headers: { Cookie: desk.cookie, 'Content-Type': 'application/octet-stream', ...headers } })
+  assert.equal((await put(`size=${201 * MB}`, { 'Sec-Fetch-Site': 'same-origin' })).status, 413)
+  assert.equal((await put('size=9', { 'Sec-Fetch-Site': 'cross-site' })).status, 403)
+  assert.equal((await put('size=9', { 'Content-Type': 'text/plain' })).status, 403)
+  is(await desk.ask('POST', '/viewer/inbox', { id: randomUUID(), name: 'x', ...blob(paper) }, { 'Sec-Fetch-Site': 'cross-site' }), 403)
+  // Each side has its own requests.
+  is(await desk.ask('POST', '/v1/inbox/take'), 403)
+  is(await desk.ask('PUT', '/v1/library', {}, { 'If-None-Match': '*' }), 403)
+  is(await ipad.ask('POST', '/viewer/inbox', { json: {} }), 403)
+  for (let count = 0; count < 50; count++) is((await post(desk, paper)).reply, 200)
+  is((await post(desk, paper)).reply, 409, 'too_many_waiting')
+})
+
+test('a PDF is kept while it waits, and let go of once it is done or taken back', async t => {
+  const { base, store, paired } = await serve(t)
+  const desk = await desktop(base, store.makeCode()), ipad = await paired(), paper = pdf()
+  const { id } = await post(desk, paper)
+  store.db.exec('UPDATE blobs SET touched = 0')
+  store.clean()
+  // A lock erases every file in no list, which isn't one on its way.
+  is(await ipad.ask('DELETE', `/v1/notebooks/${randomUUID()}?purge=1`), 404)
+  assert.ok(store.hasBlob(paper.sha256))
+  is(await desk.ask('DELETE', `/viewer/inbox/${id}`), 200)
+  is(await desk.ask('DELETE', `/viewer/inbox/${id}`), 200)
+  store.clean()
+  assert.ok(!store.hasBlob(paper.sha256))
+  is(await ipad.ask('POST', `/v1/inbox/${id}/done`, { json: {} }), 404)
+
+  const next = await post(desk, paper)
+  is(await ipad.ask('POST', `/v1/inbox/${next.id}/done`, { json: {} }), 200)
+  assert.equal(store.sent().length, 1)
+  // The notebook made of it was locked: its name goes too.
+  is(await ipad.ask('DELETE', `/v1/notebooks/${next.id}?purge=1`), 404)
+  assert.equal(store.sent().length, 0)
+  assert.ok(!store.hasBlob(paper.sha256))
+})
+
+test('a PDF gives up nothing old of the notes to make room', async t => {
+  const { base, store, paired } = await serve(t, { limit: 6 * MB })
+  const ipad = await paired(), desk = await desktop(base, store.makeCode()), id = randomUUID(), picture = fill(3 * MB)
+  await ipad.upload([picture])
+  const { rev } = is(await ipad.put(`/v1/notebooks/${id}/view`, view([{ id: randomUUID(), picture }])), 200)
+  is(await ipad.put(`/v1/notebooks/${id}/view`, view([]), rev), 200)
+  store.db.exec('UPDATE docs SET ended = 1 WHERE ended IS NOT NULL; UPDATE blobs SET touched = 1')
+  const paper = pdf(4 * MB)
+  const refused = await fetch(`${base}/viewer/files/${paper.sha256}?size=${paper.size}`, { method: 'PUT', body: paper.bytes as BodyInit, headers: { Cookie: desk.cookie, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/octet-stream' } })
+  assert.equal(refused.status, 507)
+  assert.ok(store.hasBlob(picture.sha256))
+})
+
+// MARK: The password
+
+test('the password lets any desktop in, and no iPad', async t => {
+  const { base, store, data } = await serve(t)
+  const secret = 'correct horse 9'
+  assert.equal((await desktop(base, secret)).paired.status, 403, 'there is none until it is set')
+  const said: string[] = []
+  assert.equal(await run(['password'], store, line => said.push(line), () => `${secret}\n`), 0)
+  assert.ok(!said.join().includes(secret))
+  for (const desk of [await desktop(base, secret), await desktop(base, secret)]) is(await desk.ask('GET', '/viewer/changes'), 200)
+  assert.equal((await desktop(base, secret.toUpperCase())).paired.status, 403)
+  assert.equal((await desktop(base, store.makeCode())).paired.status, 200, 'codes still work')
+  is(await new IPad(base, randomUUID()).pair(secret), 403, 'bad_code')
+  for (const name of readdirSync(data).filter(name => name.startsWith('notes.sqlite'))) assert.ok(!readFileSync(join(data, name)).includes(secret), 'only a hash of it is kept')
+  await assert.rejects(run(['password'], store, () => {}, () => 'short'))
+  assert.equal(await run(['password', '--off'], store, () => {}), 0)
+  assert.equal((await desktop(base, secret)).paired.status, 403)
+})
+
+test('guessing the password is stopped as guessing codes is', async t => {
+  const { base, store } = await serve(t)
+  store.setPassword('correct horse 9')
+  for (let i = 0; i < 10; i++) assert.equal((await desktop(base, `wrong horse ${i}`)).paired.status, 403)
+  assert.equal((await desktop(base, 'correct horse 9')).paired.status, 429)
 })
 
 test('a restart loses nothing, not even half a file', async t => {

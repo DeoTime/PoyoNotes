@@ -299,11 +299,18 @@ struct LibraryRootView: View {
             incoming.open = { id, page in window.openNotebook?(id, page) }
             incoming.isOnShow = { id in shownID == id || window.beside?.id == id }
         }
+        .onChange(of: app.inbox.arrival) { _, arrival in show(arrival) }
         .task { await shareLaunchPDFs() }
         .task(id: app.phase) { await openWhatWaits() }
         .onChange(of: app.pendingAction) { takePendingAction() }
         .onChange(of: curtain?.isUp) { Task { await openWhatWaits() } }
         .onOpenURL(perform: follow)
+    }
+
+    /// Says what came from a computer, with a way to open it.
+    private func show(_ arrival: ServerInbox.Arrival?) {
+        guard let arrival else { return }
+        incoming.added = IncomingPDFDesk.Added(notebook: arrival.notebook, message: arrival.message, firstPage: nil)
     }
 
     /// The notebook on show in the editor's first pane: the tab on show, when there are tabs.

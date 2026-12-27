@@ -46,6 +46,9 @@ function shelf(app, notebooks) {
   return h('ul', { class: 'shelf' }, sorted.map(notebook => cover(app, notebook)))
 }
 
+/** Goes to the page for sending PDFs, set to this course. */
+const sendLink = (app, id = '') => h('a', { class: 'button', href: '#/send', onclick: () => { app.sending.course = id } }, icon('send'), 'Send PDFs')
+
 const sorter = app => chooser('Sort', [['recent', 'Last Changed'], ['title', 'Title']], chosen.sort, value => { chosen.sort = value; app.draw() })
 
 function nothingYet(app) {
@@ -55,10 +58,10 @@ function nothingYet(app) {
 
 export function library(app) {
   const notebooks = app.copy.live
-  if (notebooks.length === 0) return h('div', {}, heading('All Notebooks'), nothingYet(app))
+  if (notebooks.length === 0) return h('div', {}, heading('All Notebooks', app.copy.isRead && h('div', { class: 'heading-tools' }, sendLink(app))), nothingYet(app))
   const open = (app.copy.library?.homework ?? []).filter(item => !item.doneAt && item.due)
   const soon = groupHomework(open, today()).filter(({ name }) => name !== 'Later').flatMap(({ items }) => items)
-  return h('div', {}, heading('All Notebooks', h('div', { class: 'heading-tools' }, sorter(app))),
+  return h('div', {}, heading('All Notebooks', h('div', { class: 'heading-tools' }, sendLink(app), sorter(app))),
     soon.length > 0 && h('section', { class: 'plate soon', 'aria-label': 'Homework due soon' },
       h('h2', {}, 'Due Soon'), h('ul', { class: 'rows' }, soon.slice(0, 4).map(item => homeworkRow(app, item))),
       h('a', { class: 'row-link', href: '#/homework' }, soon.length > 4 ? `All Homework (${soon.length - 4} more due soon)` : 'All Homework', icon('next'))),
@@ -76,7 +79,7 @@ export function course(app, id) {
   return h('div', {}, h('div', { class: 'band', cloth: cloth(folder.color), 'aria-hidden': 'true' }),
     parent && h('p', { class: 'meta' }, h('a', { href: `#/course/${folder.parentID}` }, parent)),
     heading(folder.name, h('div', { class: 'heading-tools' }, wrong.length > 0 && app.courses.of(id)?.id === id
-      && h('a', { class: 'button', href: '#/wrong', onclick: () => { chosen.wrong = { course: id, reason: '' } } }, `Wrong Questions (${wrong.length})`), sorter(app))),
+      && h('a', { class: 'button', href: '#/wrong', onclick: () => { chosen.wrong = { course: id, reason: '' } } }, `Wrong Questions (${wrong.length})`), sendLink(app, id), sorter(app))),
     homework.length > 0 && h('section', { class: 'plate soon', 'aria-label': 'Homework' }, h('h2', {}, 'Homework'),
       h('ul', { class: 'rows' }, groupHomework(homework, today()).flatMap(({ items }) => items).map(item => homeworkRow(app, item)))),
     own.length > 0 && shelf(app, own),

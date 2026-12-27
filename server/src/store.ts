@@ -1,5 +1,5 @@
 // Everything the server keeps: an SQLite database for the lists and words, and a folder of files named by their SHA-256.
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -15,6 +15,11 @@ export const KEEP = 30 * DAY
 /** How long a file that nothing refers to waits for the list that will name it. */
 export const GRACE = DAY
 const CODE_LIFE = 10 * 60_000
+/** How long a PDF is one iPad's to bring in before another may, and how long desktops are told what became of it. */
+const HOLD = 15 * 60_000
+const TELL = 7 * DAY
+/** The most PDFs that can wait at once. */
+const MOST_WAITING = 50
 /** Without 0, O, 1, I, L and U, which are easily misread. */
 const CODE_LETTERS = '23456789ABCDEFGHJKMNPQRSTVWXYZ'
 
@@ -25,6 +30,9 @@ export type DocKind = 'view' | 'backup' | 'library'
 export type Expected = { none: true } | { none: false; rev: number }
 export type Change = { id: string; viewRev: number; backupRev: number; deleted: boolean }
 export type Segment = { text: string; hit: boolean }
+/** A PDF a desktop sent for an iPad to bring in. `problem` is why it couldn't. */
+export type Parcel = { id: string; name: string; courseID: string | null; sha256: string; size: number }
+export type Sent = { id: string; name: string; courseID: string | null; size: number; sentAt: string; doneAt: string | null; problem: string | null }
 export type Found = { kind: EntryKind; id: string; notebookID: string | null; number: number | null; snippet: Segment[] }
 
 const SCHEMA = `
@@ -49,6 +57,11 @@ CREATE INDEX IF NOT EXISTS docs_ended ON docs (ended) WHERE ended IS NOT NULL;
 CREATE TABLE IF NOT EXISTS refs (rev INTEGER NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY (rev, sha256)) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS refs_sha256 ON refs (sha256);
 CREATE TABLE IF NOT EXISTS blobs (sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL, touched INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+-- The PDFs desktops sent for an iPad. "holder" is the iPad bringing one in, until "held". Once "done" the file is let go of.
+CREATE TABLE IF NOT EXISTS inbox (
+  id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, size INTEGER NOT NULL, name TEXT NOT NULL, course TEXT, made INTEGER NOT NULL,
+  holder TEXT, held INTEGER NOT NULL DEFAULT 0, done INTEGER, problem TEXT
+) STRICT, WITHOUT ROWID;
 -- What a search looks through. "owner" is the notebook, or "library", that the words came with.
 CREATE TABLE IF NOT EXISTS entries (
   n INTEGER PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL, notebook TEXT, number INTEGER, text TEXT NOT NULL
@@ -66,6 +79,8 @@ END;
 const LIBRARY = 'library'
 /** The revisions that can go when space runs out: replaced before ?1, and not of a deleted notebook, which could still be brought back. */
 const SPARE = `ended IS NOT NULL AND ended < ?1 AND (kind = 'library' OR (SELECT deleted FROM notebooks WHERE notebooks.id = docs.id) IS NULL)`
+/** A file that no list names and no PDF on its way to an iPad is. */
+const LOOSE = `NOT EXISTS (SELECT 1 FROM inbox WHERE inbox.sha256 = blobs.sha256 AND done IS NULL)`
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest()
 const readable = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, '')
 
@@ -77,6 +92,8 @@ export class Store {
   private readonly now: () => number
   private readonly uploads = new Map<string, Upload>()
   private readonly waiting = new Set<() => void>()
+  /** Nothing waits for a change any longer once the server is stopping. */
+  isStopping = false
 
   constructor(config: Config, now: () => number = Date.now) {
     this.config = config
@@ -161,12 +178,29 @@ export class Store {
   pair(code: string, device: Device): string | null {
     return this.write(() => {
       const used = this.run('DELETE FROM codes WHERE hash = ? AND expires > ?', sha256(readable(code)), this.now())
-      if (used.changes !== 1) return null
-      const token = randomBytes(32).toString('base64url')
-      this.run('INSERT OR REPLACE INTO devices VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)',
-        device.id, device.name, device.kind, sha256(token), this.now(), this.now())
-      return token
+      return used.changes === 1 ? this.enroll(device) : null
     })
+  }
+
+  private enroll(device: Device): string {
+    const token = randomBytes(32).toString('base64url')
+    this.run('INSERT OR REPLACE INTO devices VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)',
+      device.id, device.name, device.kind, sha256(token), this.now(), this.now())
+    return token
+  }
+
+  /** Sets the password that lets any desktop in, or takes it away. Only a salted hash of it is kept. */
+  setPassword(password: string | null) {
+    if (password === null) return void this.run("DELETE FROM meta WHERE key = 'password'")
+    const salt = randomBytes(16)
+    this.run("INSERT OR REPLACE INTO meta VALUES ('password', ?)", `${salt.toString('hex')}:${scryptSync(password, salt, 32).toString('hex')}`)
+  }
+
+  /** Gives a desktop its token for the password, where there is one. */
+  signIn(password: string, device: Device): string | null {
+    const kept = this.one<{ value: string }>("SELECT value FROM meta WHERE key = 'password'")?.value.split(':').map(part => Buffer.from(part, 'hex'))
+    if (!kept || device.kind !== 'viewer' || !timingSafeEqual(scryptSync(password, kept[0], 32), kept[1])) return null
+    return this.write(() => this.enroll(device))
   }
 
   device(token: string): Device | null {
@@ -245,7 +279,7 @@ export class Store {
     const { words } = this.one<{ words: number }>(`SELECT coalesce(sum(length(CAST(json AS BLOB))), 0) AS words FROM docs WHERE ${SPARE}`, before)!
     const { files } = this.one<{ files: number }>(
       `WITH spare AS MATERIALIZED (SELECT rev FROM docs WHERE ${SPARE})
-       SELECT coalesce(sum(size), 0) AS files FROM blobs WHERE touched < ?1
+       SELECT coalesce(sum(size), 0) AS files FROM blobs WHERE touched < ?1 AND ${LOOSE}
        AND NOT EXISTS (SELECT 1 FROM refs WHERE refs.sha256 = blobs.sha256 AND rev NOT IN (SELECT rev FROM spare))`, before)!
     const disk = statfsSync(this.config.data)
     return bytes <= Math.min(this.config.limit - this.used() + words + files, disk.bavail * disk.bsize - this.config.reserve + files)
@@ -270,7 +304,7 @@ export class Store {
   }
 
   /** Adds one piece to a file. What arrives before a connection drops is kept. */
-  async receive(blob: Blob, offset: number, body: AsyncIterable<Buffer>, stop: () => void): Promise<{ offset: number; done: boolean }> {
+  async receive(blob: Blob, offset: number, body: AsyncIterable<Buffer>, stop: () => void, makesRoom = true): Promise<{ offset: number; done: boolean }> {
     // A second upload of the same file is most likely the same iPad, trying again after losing the first.
     for (let earlier = this.uploads.get(blob.sha256); earlier; earlier = this.uploads.get(blob.sha256)) {
       earlier.stop()
@@ -279,14 +313,14 @@ export class Store {
     const { promise: done, resolve } = Promise.withResolvers<void>()
     this.uploads.set(blob.sha256, { stop, done })
     try {
-      return await this.append(blob, offset, body)
+      return await this.append(blob, offset, body, makesRoom)
     } finally {
       this.uploads.delete(blob.sha256)
       resolve()
     }
   }
 
-  private async append(blob: Blob, offset: number, body: AsyncIterable<Buffer>) {
+  private async append(blob: Blob, offset: number, body: AsyncIterable<Buffer>, makesRoom: boolean) {
     const stored = this.one<{ size: number }>('SELECT size FROM blobs WHERE sha256 = ?', blob.sha256)
     if (stored) {
       if (stored.size !== blob.size) throw invalid('size is not the size of the file with this hash.')
@@ -296,7 +330,8 @@ export class Store {
     if (this.sizeOf(file) > blob.size) rmSync(file)
     let have = this.sizeOf(file)
     if (offset !== have) throw new HttpError(409, 'offset', 'Continue from the offset given.', { offset: have })
-    this.makeRoom(blob.size - have)
+    if (makesRoom) this.makeRoom(blob.size - have)
+    else if (blob.size - have > this.free()) throw full()
 
     const handle = await open(file, have > 0 ? 'r+' : 'w', 0o600)
     try {
@@ -338,6 +373,60 @@ export class Store {
     const row = this.one<{ size: number }>('SELECT size FROM blobs WHERE sha256 = ?', hash)
     if (!row) throw notFound('This file is not on the server.')
     return { path: this.path(hash), size: row.size }
+  }
+
+  // MARK: PDFs on their way to an iPad
+
+  /** Puts a PDF that is here in line for an iPad. The same ID again changes nothing. */
+  post(parcel: Parcel) {
+    this.write(() => {
+      if (this.one('SELECT 1 FROM inbox WHERE id = ?', parcel.id)) return
+      // The ID becomes the notebook's, so it can't be one there has been.
+      if (this.one('SELECT 1 FROM notebooks WHERE id = ?', parcel.id)) throw invalid('id is in use.')
+      const { waiting } = this.one<{ waiting: number }>('SELECT count(*) AS waiting FROM inbox WHERE done IS NULL')!
+      if (waiting >= MOST_WAITING) throw new HttpError(409, 'too_many_waiting', 'Too many PDFs are waiting. Open the app on the iPad so that it can take them.')
+      this.checkBlobs(new Map([[parcel.sha256, parcel.size]]))
+      this.run('INSERT INTO inbox (id, sha256, size, name, course, made) VALUES (?, ?, ?, ?, ?, ?)',
+        parcel.id, parcel.sha256, parcel.size, parcel.name, parcel.courseID, this.now())
+    })
+    this.wake()
+  }
+
+  /** Hands an iPad what waits, and keeps it from the others for a while. The same iPad is handed it again until it says it is done. */
+  take(device: string): Parcel[] {
+    return this.write(() => {
+      const now = this.now(), free = 'done IS NULL AND (holder IS NULL OR holder = ?1 OR held < ?2)'
+      const parcels = this.all<Parcel>(`SELECT id, name, course AS courseID, sha256, size FROM inbox WHERE ${free} ORDER BY made, id`, device, now)
+      if (parcels.length > 0) this.run(`UPDATE inbox SET holder = ?1, held = ?3 WHERE ${free}`, device, now, now + HOLD)
+      return parcels
+    })
+  }
+
+  /** The iPad has it, or can't bring it in and says why. */
+  finish(id: string, problem: string | null) {
+    const { changes } = this.run('UPDATE inbox SET done = ?, problem = ? WHERE id = ? AND done IS NULL', this.now(), problem, id)
+    if (changes === 0 && !this.one('SELECT 1 FROM inbox WHERE id = ?', id)) throw notFound('This PDF was taken back.')
+    this.wake()
+  }
+
+  /** Takes a PDF back that no iPad has yet, or strikes one that is done from the list. */
+  unpost(id: string) {
+    this.write(() => {
+      const row = this.one<{ sha256: string }>('SELECT sha256 FROM inbox WHERE id = ?', id)
+      if (!row) return
+      this.run('DELETE FROM inbox WHERE id = ?', id)
+      // Not wanted here, so it doesn't wait out the day that a file in no list is kept.
+      this.run('UPDATE blobs SET touched = 0 WHERE sha256 = ?', row.sha256)
+    })
+    this.wake()
+  }
+
+  /** What desktops sent lately, the newest first. */
+  sent(): Sent[] {
+    const date = (time: number) => new Date(time).toISOString()
+    return this.all<{ id: string; name: string; course: string | null; size: number; made: number; done: number | null; problem: string | null }>(
+      'SELECT id, name, course, size, made, done, problem FROM inbox ORDER BY made DESC, id LIMIT 200')
+      .map(row => ({ id: row.id, name: row.name, courseID: row.course, size: row.size, sentAt: date(row.made), doneAt: row.done === null ? null : date(row.done), problem: row.problem }))
   }
 
   // MARK: Views, backups and the library
@@ -454,6 +543,8 @@ export class Store {
       const isEmpty = this.history(id).length === 0
       if (purge) {
         this.erase(id, false)
+        // One that came from a desktop has its name there still.
+        this.run('DELETE FROM inbox WHERE id = ? AND done IS NOT NULL', id)
         // Its wrong questions and homework are in the library's old revisions, and in the one there is until the next is sent.
         // The library goes before the notebooks, so that is so even of one that never came.
         this.erase(LIBRARY, true)
@@ -530,7 +621,7 @@ export class Store {
   /** Erases the files nothing refers to that were last asked about before `before`. */
   private collect(before: number): number {
     const loose = this.all<{ sha256: string }>(
-      'SELECT sha256 FROM blobs WHERE touched < ? AND NOT EXISTS (SELECT 1 FROM refs WHERE refs.sha256 = blobs.sha256)', before)
+      `SELECT sha256 FROM blobs WHERE touched < ? AND NOT EXISTS (SELECT 1 FROM refs WHERE refs.sha256 = blobs.sha256) AND ${LOOSE}`, before)
     this.write(() => {
       const remove = this.db.prepare('DELETE FROM blobs WHERE sha256 = ?')
       loose.forEach(({ sha256 }) => remove.run(sha256))
@@ -547,6 +638,7 @@ export class Store {
       old.forEach(({ rev }) => this.forget(rev))
       this.run('DELETE FROM codes WHERE expires <= ?', now)
       this.run('DELETE FROM devices WHERE revoked < ?', now - KEEP)
+      this.run('DELETE FROM inbox WHERE done < ?', now - TELL)
     })
     let files = this.collect(now - GRACE)
     const stale = (path: string) => (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? now) < now - 2 * DAY
@@ -597,7 +689,11 @@ export class Store {
   /** Forgets that files are here. An iPad sends nothing it knows was sent, so the server takes a new ID to be offered everything again. */
   drop(hashes: string[]) {
     this.write(() => {
-      hashes.forEach(hash => this.run('DELETE FROM blobs WHERE sha256 = ?', hash))
+      hashes.forEach(hash => {
+        this.run('DELETE FROM blobs WHERE sha256 = ?', hash)
+        // Only the desktop has it, and it has to send it again.
+        this.run("UPDATE inbox SET done = ?, problem = 'lost' WHERE sha256 = ? AND done IS NULL", this.now(), hash)
+      })
       this.renew()
     })
     hashes.forEach(hash => rmSync(this.path(hash), { force: true }))

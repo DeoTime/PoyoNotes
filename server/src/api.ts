@@ -7,7 +7,7 @@ import { CHUNK, PROTOCOL } from './config.ts'
 import { HttpError, invalid, notFound } from './errors.ts'
 import { callerName, Limiter } from './limits.ts'
 import { POLICY, readPages } from './pages.ts'
-import { checkBackup, checkLibrary, checkView, checkWanted, isHash, plain, uuid, type Checked } from './shape.ts'
+import { checkBackup, checkLibrary, checkView, checkWanted, isHash, isSize, plain, uuid, type Checked } from './shape.ts'
 import type { Device, DocKind, Expected, Store } from './store.ts'
 
 const MEGABYTE = 1024 * 1024
@@ -15,6 +15,9 @@ const MEGABYTE = 1024 * 1024
 const COOKIE = '__Host-notes'
 const YEAR = 365 * 86_400
 const LONGEST_WAIT = 25
+/** The largest PDF a desktop can send: it reads the file whole to name it by its hash. */
+const LARGEST_PDF = 200 * MEGABYTE
+const PROBLEMS = new Set(['locked', 'unreadable', 'empty'])
 
 type Call = { req: IncomingMessage; res: ServerResponse; url: URL; store: Store; parts: string[] }
 type Signed = Call & { device: Device }
@@ -85,9 +88,9 @@ function signedIn(call: Call, who: 'ipad' | 'device' | 'viewer'): Device {
 }
 
 /** Another site can make a browser send a form here, but not JSON, and browsers say where a request comes from. */
-function sameSite(req: IncomingMessage) {
+function sameSite(req: IncomingMessage, type = /^application\/json\b/i) {
   const from = req.headers['sec-fetch-site']
-  if ((from !== undefined && from !== 'same-origin') || !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
+  if ((from !== undefined && from !== 'same-origin') || !type.test(req.headers['content-type'] ?? '')) {
     throw new HttpError(403, 'forbidden', 'That has to come from the viewer itself.')
   }
 }
@@ -130,6 +133,32 @@ export function readRange(header: string | undefined, size: number): [number, nu
   if (match[1] !== '' && match[2] !== '' && Number(match[2]) < Number(match[1])) return null
   if (first >= size || last < first) throw new HttpError(416, 'range', 'The file ends before that.', {}, { 'Content-Range': `bytes */${size}` })
   return [first, last]
+}
+
+/** How long the caller said to wait for news, in milliseconds. */
+const waitOf = (url: URL) => Math.min(wholeNumber(url, 'wait', 0), LONGEST_WAIT) * 1000
+
+/** Waits until something changes, for `limit` milliseconds at most. False when the caller hung up meanwhile. */
+async function changed(call: Signed, who: 'ipad' | 'viewer', limit: number): Promise<boolean> {
+  const { res, store } = call, gone = new AbortController(), hangUp = () => gone.abort()
+  res.on('close', hangUp)
+  await store.change(limit, gone.signal)
+  res.off('close', hangUp)
+  if (gone.signal.aborted) return false
+  // It may have been disconnected while it waited.
+  signedIn(call, who)
+  return true
+}
+
+/** Whether a file says it is a PDF, somewhere in its first kilobyte as the readers of PDFs allow. */
+async function isPDF(path: string): Promise<boolean> {
+  const file = await open(path)
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(1024), 0, 1024, 0)
+    return buffer.subarray(0, bytesRead).includes('%PDF-')
+  } finally {
+    await file.close()
+  }
 }
 
 async function sendBlob({ req, res, store, parts }: Call) {
@@ -176,8 +205,12 @@ function pairing(limiter: Limiter) {
     const id = kind === 'viewer' ? randomUUID() : uuid(body.device?.id)
     if (!id) throw invalid('device.id has to be a UUID.')
     const device = { id, name: readName(body.device?.name, kind === 'viewer' ? 'Desktop' : 'iPad'), kind }
-    const token = store.pair(body.code, device)
-    if (!token) throw new HttpError(403, 'bad_code', 'This code is wrong, used or older than ten minutes.')
+    // An iPad can write and erase, so the password isn't enough for one.
+    const token = store.pair(body.code, device) ?? store.signIn(body.code, device)
+    if (!token) {
+      throw new HttpError(403, 'bad_code', kind === 'viewer' ? 'That password is wrong, or the code is wrong, used or older than ten minutes.'
+        : 'This code is wrong, used or older than ten minutes.')
+    }
     return { token, device }
   }
 }
@@ -218,6 +251,22 @@ function routes(limiter: Limiter): Route[] {
       const purge = url.searchParams.get('purge') === '1'
       send(res, 200, { rev: store.remove(parts[0].toLowerCase(), purge ? readExpected(req) : needExpected(req), purge, device) })
     } },
+    // A POST, because it is this iPad's to bring in from then on.
+    { method: 'POST', path: /^\/v1\/inbox\/take$/, name: '/v1/inbox/take', who: 'ipad', run: async call => {
+      const { res, url, store, device } = call, until = performance.now() + waitOf(url)
+      for (;;) {
+        const files = store.take(device.id), left = until - performance.now()
+        // What this iPad sends itself is a change too, so it goes on waiting after one.
+        if (files.length > 0 || left <= 0 || store.isStopping) return send(res, 200, { files })
+        if (!await changed(call, 'ipad', left)) return
+      }
+    } },
+    { method: 'POST', path: new RegExp(`^/v1/inbox/${ID}/done$`), name: '/v1/inbox/:id/done', who: 'ipad', run: async ({ req, res, store, parts }) => {
+      const body = await readJSON(req, 4096) as { problem?: unknown } | null, problem = body?.problem ?? null
+      if (problem !== null && !PROBLEMS.has(problem as string)) throw invalid('problem has to be one of the known ones.')
+      store.finish(parts[0].toLowerCase(), problem as string | null)
+      send(res, 200, {})
+    } },
     { method: 'GET', path: /^\/v1\/changes$/, name: '/v1/changes', who: 'device', run: ({ res, url, store }) => {
       send(res, 200, store.changes(wholeNumber(url, 'since', 0)))
     } },
@@ -244,20 +293,42 @@ function routes(limiter: Limiter): Route[] {
       send(res, 200, { results: store.search(body.query) })
     } },
     { method: 'GET', path: /^\/viewer\/changes$/, name: '/viewer/changes', who: 'viewer', run: async call => {
-      const { req, res, url, store, device } = call
-      const since = wholeNumber(url, 'since', 0), wait = Math.min(wholeNumber(url, 'wait', 0), LONGEST_WAIT)
-      if (wait > 0 && store.rev === since) {
-        const gone = new AbortController()
-        res.on('close', () => gone.abort())
-        await store.change(wait * 1000, gone.signal)
-        if (gone.signal.aborted) return
-        // It may have been disconnected while it waited.
-        signedIn(call, 'viewer')
-      }
+      const { req, res, url, store, device } = call, since = wholeNumber(url, 'since', 0)
+      const wait = waitOf(url)
+      if (wait > 0 && store.rev === since && !await changed(call, 'viewer', wait)) return
       // Sent again each time, so that a viewer in use never runs out.
       const token = cookie(req)
-      send(res, 200, { ...store.changes(since), server: store.server, device: { name: device.name }, ipad: store.lastSync() },
+      send(res, 200, { ...store.changes(since), server: store.server, device: { name: device.name }, ipad: store.lastSync(), sent: store.sent() },
         token ? setCookie(token, YEAR) : {})
+    } },
+
+    // The only things a desktop can add: PDFs, which stay apart from the notes until an iPad makes a notebook of each.
+    { method: 'PUT', path: /^\/viewer\/files\/([^/]+)$/, name: '/viewer/files/:sha256', who: 'viewer', run: async ({ req, res, url, store, parts }) => {
+      sameSite(req, /^application\/octet-stream$/i)
+      if (!isHash(parts[0])) throw invalid('The hash has to be 64 lowercase hex digits.')
+      const offset = wholeNumber(url, 'offset', 0), size = wholeNumber(url, 'size')
+      if (offset > size) throw invalid('offset is past the end.')
+      if (size > LARGEST_PDF) throw new HttpError(413, 'too_large', 'A PDF can have 200 MB at most.')
+      if (Number(req.headers['content-length'] ?? 0) > CHUNK) throw new HttpError(413, 'too_large', 'Send at most 4 MiB at a time.')
+      // Nothing old of the notes is given up for it.
+      send(res, 200, await store.receive({ sha256: parts[0], size }, offset, req, () => req.destroy(), false))
+    } },
+    { method: 'POST', path: /^\/viewer\/inbox$/, name: '/viewer/inbox', who: 'viewer', run: async ({ req, res, store }) => {
+      sameSite(req)
+      const body = await readJSON(req, 4096) as Record<string, unknown> | null
+      const id = uuid(body?.id), courseID = body?.courseID === undefined || body.courseID === null ? null : uuid(body.courseID)
+      if (!id) throw invalid('id has to be a UUID.')
+      if (body?.courseID && !courseID) throw invalid('courseID has to be a UUID.')
+      if (!isHash(body?.sha256) || !isSize(body.size) || body.size > LARGEST_PDF) throw invalid('sha256 and size have to be the file’s.')
+      const parcel = { id, courseID, sha256: body.sha256, size: body.size, name: readName(body.name, 'PDF') }
+      if (store.hasBlob(parcel.sha256) && !await isPDF(store.blob(parcel.sha256).path)) throw new HttpError(422, 'not_pdf', 'This is not a PDF.')
+      store.post(parcel)
+      send(res, 200, {})
+    } },
+    { method: 'DELETE', path: new RegExp(`^/viewer/inbox/${ID}$`), name: '/viewer/inbox/:id', who: 'viewer', run: ({ req, res, store, parts }) => {
+      sameSite(req)
+      store.unpost(parts[0].toLowerCase())
+      send(res, 200, {})
     } },
 
     { method: 'GET', path: /^\/healthz$/, name: '/healthz', who: 'anyone', run: ({ res, store }) => send(res, 200, { ok: store.rev >= 0 }) },

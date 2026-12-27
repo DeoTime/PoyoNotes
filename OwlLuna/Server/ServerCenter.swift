@@ -111,6 +111,11 @@ final class ServerCenter {
     /// Adds a backup made from the server's files to the library.
     @ObservationIgnored var takeBackup: (@MainActor (URL) async throws -> LibraryBackup.Summary)?
 
+    /// Another server was connected, or this one let go.
+    @ObservationIgnored var onPairingChanged: @MainActor () -> Void = {}
+    /// Notebooks are no longer being brought back.
+    @ObservationIgnored var onRestoreEnded: @MainActor () -> Void = {}
+
     init(root: StorageRoot, defaults: UserDefaults = .standard, vault: ServerVault = .keychain, send: @escaping SolveClient.Send = ServerClient.overHTTPS) {
         self.root = root
         self.defaults = defaults
@@ -124,6 +129,9 @@ final class ServerCenter {
     }
 
     private func client(_ pairing: Pairing) -> ServerClient { ServerClient(base: pairing.address, token: pairing.token, send: send) }
+
+    /// What asks the server for PDFs from a computer. Nil while there is none to ask, or notebooks are being brought back.
+    var inboxClient: ServerClient? { canSend ? pairing.map(client) : nil }
 
     // MARK: Pairing
 
@@ -140,6 +148,7 @@ final class ServerCenter {
         needsPairing = false
         report = nil
         schedule(after: .zero)
+        onPairingChanged()
     }
 
     /// Forgets the server. What it was sent stays there.
@@ -151,6 +160,7 @@ final class ServerCenter {
         needsPairing = false
         report = nil
         lastSent = nil
+        onPairingChanged()
     }
 
     private func halt() {
@@ -379,6 +389,7 @@ final class ServerCenter {
         restoring = nil
         fetching = nil
         schedule()
+        onRestoreEnded()
     }
 
     private func advanceFetching(_ step: SyncProgress) {

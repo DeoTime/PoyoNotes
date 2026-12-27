@@ -1,6 +1,7 @@
 import { ask, Copy, SignedOut } from './copy.js'
 import { h, icon, iconButton, question } from './parts.js'
 import { reader } from './reader.js'
+import { Sender, sending } from './send.js'
 import { cloth, Courses, dayKey, timeText } from './text.js'
 import { cards, course, homework, library, search, wrong } from './views.js'
 
@@ -10,6 +11,19 @@ const app = {
   copy: new Copy(isNews => { app.courses = new Courses(app.copy.library?.courses ?? []); drawSidebar(); if (isNews) app.draw() }),
   courses: new Courses(),
   main: null,
+  /** The course the next PDFs go in. */
+  sending: { course: '' },
+  sender: new Sender({
+    onChange: () => { drawSidebar(); if (location.hash === '#/send') app.draw() },
+    onArrive: item => {
+      // Listed at once; the server's own list follows.
+      if (!app.copy.sent.some(({ id }) => id === item.id)) app.copy.sent = [{ id: item.id, name: item.name, courseID: item.courseID, size: item.file.size, sentAt: new Date().toISOString(), doneAt: null, problem: null }, ...app.copy.sent]
+      app.say(`${item.name} is on its way to the iPad`)
+    },
+  }),
+  sendFiles(files) {
+    if (files.length > 0) app.sender.add(Array.from(files), app.sending.course)
+  },
   draw: () => show(true),
   say(text) { said.textContent = text },
 }
@@ -65,6 +79,7 @@ function drawSidebar() {
   sidebar.replaceChildren(
     link('#/', 'All Notebooks', icon('books')), link('#/homework', 'Homework', icon('list'), open, 'due or overdue'),
     link('#/wrong', 'Wrong Questions', icon('cross'), retry, 'to retry'), link('#/cards', 'Flashcards', icon('cards')),
+    link('#/send', 'Send to iPad', icon('send'), copy.sent.filter(item => !item.doneAt).length + app.sender.items.length, 'on the way'),
     ...courses.sorted.length > 0 ? [h('h2', { class: 'meta' }, 'Courses'), h('ul', {}, courses.top.map(item => folder(item, 0)))] : [])
   if (kept) Array.from(sidebar.querySelectorAll('[data-key]')).find(element => element.dataset.key === kept)?.focus()
   drawFoot()
@@ -97,12 +112,13 @@ function showKeys() {
 }
 
 async function leave() {
-  if (!await question('Disconnect this computer?', 'Its copy of your notes is erased. The iPad and the server keep theirs. You need a new code to connect again.', 'Disconnect')) return
+  if (!await question('Disconnect this computer?', 'Its copy of your notes is erased. The iPad and the server keep theirs. You need the password or a new code to connect again.', 'Disconnect')) return
   try {
     await ask('POST', '/viewer/leave', {})
   } catch (error) {
     if (!(error instanceof SignedOut)) return void question('Still connected', 'The server couldn’t be reached. Try again when this computer is online.', 'OK')
   }
+  app.sender.clear()
   await app.copy.erase()
   location.hash = ''
   location.reload()
@@ -121,6 +137,7 @@ function route() {
     case 'homework': return { title: 'Homework', draw: () => homework(app) }
     case 'wrong': return { title: 'Wrong Questions', draw: () => wrong(app) }
     case 'cards': return { title: 'Flashcards', draw: () => cards(app) }
+    case 'send': return { title: 'Send to iPad', draw: () => sending(app, app.sending) }
     case 'search': {
       let words = ''
       try { words = decodeURIComponent(id ?? '') } catch { /* an address cut off half-way */ }
@@ -172,6 +189,31 @@ addEventListener('keydown', event => {
   else if (shown?.element.keys?.(event)) event.preventDefault()
 })
 
+// MARK: Dropping PDFs
+
+const hasFiles = event => isPaired && Array.from(event.dataTransfer?.types ?? []).includes('Files')
+let isOver
+addEventListener('dragover', event => {
+  if (!hasFiles(event)) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'copy'
+  root.classList.add('dropping')
+  // It comes several times a second while files are held over the page, and nothing says for certain that they left.
+  clearTimeout(isOver)
+  isOver = setTimeout(() => root.classList.remove('dropping'), 300)
+})
+addEventListener('drop', event => {
+  if (!hasFiles(event)) return
+  event.preventDefault()
+  root.classList.remove('dropping')
+  // Dropped on a course, they go in it.
+  const [, name, id] = location.hash.split('/')
+  if (name !== 'send') app.sending.course = name === 'course' && app.courses.all.has(id) ? id : ''
+  app.sendFiles(event.dataTransfer.files)
+  location.hash = '#/send'
+})
+addEventListener('beforeunload', event => { if (app.sender.isBusy) event.preventDefault() })
+
 // "Due today" and "3:42 PM" go stale by themselves.
 let day = dayKey(new Date())
 setInterval(() => {
@@ -189,11 +231,11 @@ function pairing(note) {
   root.classList.remove('reading', 'open')
   const problem = h('p', { class: 'problem', role: 'alert' }, note ?? '')
   const name = h('input', { id: 'name', type: 'text', value: machine(), maxlength: '80', autocomplete: 'off' })
-  const code = h('input', { id: 'code', type: 'text', class: 'code', placeholder: 'XXXX-XXXX', maxlength: '12', autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: 'false', required: true, 'aria-describedby': 'code-help' })
+  const code = h('input', { id: 'code', type: 'password', maxlength: '200', autocomplete: 'current-password', autocapitalize: 'none', spellcheck: 'false', required: true, 'aria-describedby': 'code-help' })
   const button = h('button', { type: 'submit', class: 'button primary' }, 'Connect')
   const submit = async event => {
     event.preventDefault()
-    if (!code.value.trim()) return void (problem.textContent = 'Type the code first.', code.focus())
+    if (!code.value.trim()) return void (problem.textContent = 'Type the password first.', code.focus())
     button.disabled = true
     problem.textContent = ''
     try {
@@ -207,8 +249,8 @@ function pairing(note) {
   }
   root.replaceChildren(h('main', { class: 'pair' }, h('form', { class: 'plate pair-card', onsubmit: submit, novalidate: true },
     h('img', { src: '/icon-192.png', alt: '', width: '72', height: '72' }), h('h1', { tabindex: '-1' }, 'Connect this computer'),
-    h('p', { id: 'code-help' }, 'Make a code on the server with its ', h('code', {}, 'pair'), ' command. It works once, for ten minutes.'),
-    h('label', { for: 'code' }, 'Code'), code, h('label', { for: 'name' }, 'Name of this computer'), name, problem, button,
+    h('p', { id: 'code-help' }, 'Type the server’s password, or a code made with its ', h('code', {}, 'pair'), ' command.'),
+    h('label', { for: 'code' }, 'Password or Code'), code, h('label', { for: 'name' }, 'Name of this computer'), name, problem, button,
     h('p', { class: 'quiet' }, 'A copy of your notes is kept in this browser. Connect only a computer you trust.'))))
   code.focus()
 }
@@ -222,6 +264,7 @@ async function begin() {
     await app.copy.follow()
   } catch (error) {
     if (!(error instanceof SignedOut)) throw error
+    app.sender.clear()
     pairing('This computer is no longer connected. Its copy of the notes was erased.')
   }
 }
@@ -234,7 +277,7 @@ async function start() {
     navigator.serviceWorker.register(address).catch(() => {})
     // A new version is taken up when nobody is looking.
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (hadOne) document.addEventListener('visibilitychange', () => document.hidden && location.reload(), { once: true })
+      if (hadOne) document.addEventListener('visibilitychange', () => { if (document.hidden && !app.sender.isBusy) location.reload() })
     })
   }
   await app.copy.open()

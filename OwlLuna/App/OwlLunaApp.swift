@@ -92,6 +92,7 @@ struct OwlLunaRoot: View {
             #endif
             BenchProbes.phase("startBegins")
             await app.start()
+            if UIApplication.shared.applicationState != .background { app.inbox.start() }
             BenchProbes.shownSomething()
             UpdateCenter.shared.start(under: curtain)
             app.takeControlAction()
@@ -101,10 +102,13 @@ struct OwlLunaRoot: View {
             if let action = AppAction(spotlight: activity) { app.pendingAction = action }
         }
         .onReceive(NotificationCenter.default.publisher(for: .owlLunaControlAction).receive(on: DispatchQueue.main)) { _ in app.takeControlAction() }
+        // With every window put away, not only this one.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in app.inbox.stop() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 app.sync.schedule(after: .seconds(1))
                 app.server.schedule(after: .seconds(1))
+                if app.phase == .ready { app.inbox.start() }
                 app.takeControlAction()
                 Task { await app.sync.catchUp(open: .shared) }
             }

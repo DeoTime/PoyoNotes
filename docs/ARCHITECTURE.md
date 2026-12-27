@@ -411,7 +411,7 @@ The v1 converter was removed on 2026-10-01. Notebooks it converted keep working,
 
 ### Server sync
 
-`OwlLuna/Server` copies the library to a server the user runs. It goes one way: the iPad writes, a computer reads, and only a restore brings anything back. `ServerSync` is one pass, `ServerClient` the wire, `ServerLibrary` what is sent of the library itself, `ServerRestore` the way back, and `ServerCenter` decides when. Every request goes through an injected `SolveClient.Send`, so `ServerSyncTests` run against a server kept in memory.
+`OwlLuna/Server` copies the library to a server the user runs. The notes go one way: the iPad writes, a computer reads, and only a restore or a PDF sent from a computer brings anything back. `ServerSync` is one pass, `ServerClient` the wire, `ServerLibrary` what is sent of the library itself, `ServerRestore` the way back, and `ServerCenter` decides when. Every request goes through an injected `SolveClient.Send`, so `ServerSyncTests` run against a server kept in memory.
 
 A notebook has two halves on the server. The view is what a computer shows: a PNG and the words of each page, its transcripts and cards. The backup is the package's own files, less thumbnails and files set aside as damaged. Files are named by their SHA-256, are sent in pieces of up to 4 MiB that carry on where a cut-off upload stopped, and go before the document that names them. `server-sync.json` remembers what was sent, so only a page that looks different is drawn again. Losing that file costs work and nothing else. It is started afresh when the server has another ID, or is behind the highest revision it has given: it was then put back from a copy, or has dropped damaged files, and everything is offered again.
 
@@ -421,6 +421,7 @@ The package is cloned while `DocumentRegistry` has it in hand, between two saves
 - **Deletes.** A notebook gone from here is deleted there, where it can be brought back for 30 days. More than `LibrarySync.isTooManyToDelete` allows are held and asked about. A library folder that is missing or can't be listed deletes nothing.
 - **Two devices.** Every write names the revision it replaces. When another device's is there, it is replaced unasked only if it has the same pages as here, or as this device last sent, which is what a restored device sends back; otherwise Settings asks, and until then nothing is sent of that notebook.
 - **Restoring.** Files are fetched into `Arriving/`, checked against their hashes, and made into a library backup, which `LibraryStore.restoreBackup` adds without replacing anything.
+- **PDFs from a computer.** They wait on the server apart from the notes, and `ServerInbox` asks for them while the app is in front, with a request the server holds until one comes. One device has a PDF for 15 minutes, so two don't both make a notebook of it. The notebook takes the PDF's own ID: when the answer that it is in was lost, the package is found and only the answer is sent again. A PDF with a password, or one that can't be read, is given up and the computer is told why.
 
 ## Background work and caches
 

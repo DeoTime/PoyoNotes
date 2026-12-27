@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
 // @ts-ignore: the viewer is plain JavaScript
 import { build, parse, Unsupported } from '../web/math.js'
@@ -9,6 +10,8 @@ import { addDays, answerRuns, cloth, Courses, dueText, filesOf, findIn, groupHom
 import { Copy } from '../web/copy.js'
 // @ts-ignore
 import { homework } from '../web/views.js'
+// @ts-ignore
+import { Sender } from '../web/send.js'
 
 type Tree = [string, Record<string, string>, ...(Tree | string)[]]
 
@@ -244,4 +247,80 @@ test('homework shows whether it is done, with nothing to click', t => {
     assert.equal(state.children.length, marks, 'only what is done has a tick')
     assert.ok(parts.every(node => !['input', 'button', 'a'].includes(node.tag) && node.attributes.role !== 'checkbox'))
   }
+})
+
+/** The server's side of sending, with what it is to answer wrongly with first. */
+function makeInbox(t: TestContext, mishaps: ((path: string, method: string) => Response | null)[] = []) {
+  const got = { bytes: Buffer.alloc(0), posts: [] as any[], pieces: 0 }
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+  t.mock.method(globalThis, 'fetch', async (path: string, { method, body, signal }: any) => {
+    signal?.throwIfAborted()
+    const mishap = mishaps.shift()?.(path, method)
+    if (mishap) return mishap
+    if (method === 'POST') { got.posts.push(JSON.parse(body)); return json(200, {}) }
+    const { searchParams } = new URL(path, 'http://x'), offset = Number(searchParams.get('offset')), size = Number(searchParams.get('size'))
+    if (offset !== got.bytes.length) return json(409, { error: 'offset', message: '', offset: got.bytes.length })
+    got.bytes = Buffer.concat([got.bytes, Buffer.from(await body.arrayBuffer())])
+    got.pieces++
+    return json(200, { offset: got.bytes.length, done: got.bytes.length === size })
+  })
+  return got
+}
+
+const paper = (size: number, name = 'Unit 3.PDF') => new File(['%PDF-1.7', new Uint8Array(size - 8).fill(7)], name)
+const quick = { pause: async () => {} }
+
+test('a PDF is sent in pieces and then put in line', async t => {
+  const got = makeInbox(t), arrived: string[] = [], sender = new Sender({ ...quick, onArrive: (item: any) => arrived.push(item.name) })
+  await sender.add([paper(9_000_000)], 'c1')
+  assert.equal(got.bytes.length, 9_000_000)
+  assert.equal(got.pieces, 4, 'one to ask, and three pieces')
+  assert.deepEqual({ ...got.posts[0], id: '' }, { id: '', name: 'Unit 3', courseID: 'c1', size: 9_000_000, sha256: createHash('sha256').update(got.bytes).digest('hex') })
+  assert.deepEqual(arrived, ['Unit 3'])
+  assert.equal(sender.items.length, 0)
+})
+
+test('sending carries on after a lost connection, and starts over when the server lost the file', async t => {
+  const lost = () => { throw new TypeError('Failed to fetch') }
+  let isGone = true
+  const got = makeInbox(t, [() => null, () => null, lost, lost, () => null, () => null, (_, method) => {
+    assert.equal(method, 'POST')
+    got.bytes = Buffer.alloc(0)
+    isGone = false
+    return new Response(JSON.stringify({ error: 'missing_blobs', message: '' }), { status: 409 })
+  }])
+  const sender = new Sender(quick)
+  await sender.add([paper(9_000_000)], '')
+  assert.ok(!isGone)
+  assert.equal(got.bytes.length, 9_000_000)
+  assert.equal(got.posts.length, 1)
+  assert.equal(got.posts[0].courseID, null)
+})
+
+test('one that can’t be sent says why and doesn’t hold up the next', async t => {
+  const got = makeInbox(t), sender = new Sender(quick)
+  await sender.add([new File(['hello'], 'notes.pdf'), new File([], 'empty.pdf'), paper(100, 'Good.pdf')], '')
+  assert.deepEqual(sender.items.map((item: any) => [item.name, item.error, item.canRetry]), [['notes', 'This isn’t a PDF.', false], ['empty', 'This isn’t a PDF.', false]])
+  assert.equal(got.posts[0].name, 'Good')
+  assert.ok(!sender.isBusy)
+})
+
+test('a server that stays away leaves the PDF to be tried again', async t => {
+  let isAway = true
+  const got = makeInbox(t), real = globalThis.fetch, sender = new Sender(quick)
+  t.mock.method(globalThis, 'fetch', (path: any, options: any) => { if (isAway) throw new TypeError('Failed to fetch'); return real(path, options) })
+  await sender.add([paper(100)], '')
+  assert.equal(sender.items[0].error, 'The server couldn’t be reached.')
+  isAway = false
+  await sender.retry(sender.items[0].id)
+  assert.equal(got.posts.length, 1)
+  assert.equal(sender.items.length, 0)
+})
+
+test('one that is cancelled goes no further', async t => {
+  const got = makeInbox(t, [() => null, () => { sender.remove(sender.items[0].id); return null }]), sender: any = new Sender(quick)
+  await sender.add([paper(9_000_000)], '')
+  assert.equal(got.posts.length, 0)
+  assert.ok(got.pieces <= 2)
+  assert.equal(sender.items.length, 0)
 })
