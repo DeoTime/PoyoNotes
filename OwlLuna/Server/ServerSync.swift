@@ -608,24 +608,25 @@ actor ServerSync {
     private func cards(in package: URL, of id: UUID) -> (json: [JSONValue], files: [ServerBlob: URL]) {
         guard let data = try? Data(contentsOf: CardFiles.file(in: package)), let deck = CardFiles.deck(from: data) else { return ([], [:]) }
         let listed = state[id]?.files ?? [:]
-        var files: [ServerBlob: URL] = [:]
-        func side(_ side: CardSide) -> JSONValue {
-            var image = JSONValue.null
-            // Only a file in the notebook's own folder is listed, whatever the card names.
-            if let name = side.image, let blob = listed["cards/\(name)"]?.blob {
-                files[blob] = CardFiles.imageURL(name, in: package)
-                image = blob.picture(named: name)
+        var files: [ServerBlob: URL] = [:], json: [JSONValue] = []
+        for card in deck.cards {
+            var sides: [JSONValue] = []
+            for side in [card.front, card.back] {
+                var image = JSONValue.null
+                // Only a file in the notebook's own folder is listed, whatever the card names.
+                if let name = side.image, let blob = listed["cards/\(name)"]?.blob {
+                    files[blob] = CardFiles.imageURL(name, in: package)
+                    image = blob.picture(named: name)
+                }
+                sides.append(.object(["text": .string(side.text), "image": image]))
             }
-            return .object(["text": .string(side.text), "image": image])
-        }
-        let json = deck.cards.map { card -> JSONValue in
-            var object: [String: JSONValue] = ["id": .id(card.id), "front": side(card.front), "back": side(card.back), "due": .day(card.due)]
+            var object: [String: JSONValue] = ["id": .id(card.id), "front": sides[0], "back": sides[1], "due": .day(card.due)]
             object["pageID"] = card.pageID.map(JSONValue.id) ?? .null
             object["interval"] = .number(Double(card.interval))
             object["ease"] = .number(card.ease)
             object["reviews"] = .number(Double(card.reviews))
             object["lapses"] = .number(Double(card.lapses))
-            return .object(object)
+            json.append(.object(object))
         }
         return (json, files)
     }
