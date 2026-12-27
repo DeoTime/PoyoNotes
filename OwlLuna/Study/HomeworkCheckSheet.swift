@@ -190,8 +190,8 @@ struct HomeworkCheckSheet: View {
     }
 
     private func begin(_ pages: [HomeworkChecker.Page]) {
-        let document = document, range = range
-        checker.start(pages, topics: courseTopics) { await document.printedText(range) }
+        let document = document, range = range, numbers = pages.map(\.number)
+        checker.start(pages, topics: courseTopics) { await document.printedText(range, near: numbers) }
     }
 
     /// The topics that mistakes in the same course have already. What is in a locked notebook isn't told.

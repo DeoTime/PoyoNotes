@@ -139,6 +139,25 @@ final class HomeworkCheckTests: XCTestCase {
         XCTAssertEqual(kept.check?.mistakes.count, 1)
     }
 
+    func testAnAnswerThatCameBeforeStoppingIsKeptAndNotAskedForAgain() async {
+        let pages = pages(4), kept = Kept(), marker = FakeMarker { _ in Self.reply(questions: [1, 1], page: nil) }, plain = marker.client
+        let slow = SolveClient(key: plain.key) { request in
+            if Self.has(0, String(decoding: request.httpBody ?? Data(), as: UTF8.self)) { try await Task.sleep(for: .seconds(60)) }
+            return try await plain.send(request)
+        }
+        let checker = HomeworkChecker(client: { slow }, picture: { [self] page in
+            HomeworkChecker.Picture(data: picture(page.number), area: CGRect(origin: .zero, size: page.size))
+        }, save: { kept.take($0) })
+        checker.start(pages)
+        await waitUntil { marker.sent.count == 1 }
+        try? await Task.sleep(for: .milliseconds(200))
+        checker.cancel()
+        XCTAssertEqual(checker.phase, .idle)
+        await waitUntil { kept.saves == 1 }
+        XCTAssertEqual(kept.check?.pages.map(\.id), pages.suffix(2).map(\.id))
+        XCTAssertEqual(checker.pending, Array(pages.prefix(2)))
+    }
+
     func testPagesThatOpenAIMakesNothingOfDoNotHoldUpTheRest() async throws {
         let pages = pages(6), kept = Kept()
         let checker = checker(FakeMarker { Self.has(0, $0) ? "What a page!" : Self.reply(questions: [1, 1], page: nil) }, pages, kept)
@@ -247,10 +266,10 @@ final class HomeworkCheckTests: XCTestCase {
     func testMistakesAreCountedByKindAndTopic() {
         var dismissed = mistake(.fact, "Cells")
         dismissed.isDismissed = true
-        let locked = UUID()
+        let locked = UUID(), sheet = UUID()
         let analysis = MistakeAnalysis([
             homework("Second", day: 2, questions: 10, [mistake(.careless, "fractions "), mistake(.concept, "Decimals", question: "2")]),
-            homework("First", day: 1, questions: 4, [mistake(.careless, "Fractions"), mistake(.careless, "Fractions"), dismissed]),
+            homework("First", day: 1, questions: 4, [mistake(.careless, "Fractions", on: sheet), mistake(.careless, "Fractions", on: sheet), dismissed]),
             homework("Hidden", day: 3, questions: 4, [mistake(.units, "Speed")], notebook: locked),
             Homework(title: "Not checked"),
         ]) { $0 != locked }

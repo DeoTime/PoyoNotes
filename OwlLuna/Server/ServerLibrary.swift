@@ -48,7 +48,11 @@ struct ServerLibrary {
         let mistakes = try self.mistakes(root, filed, courses)
         let listed = try self.listed(root, hidden: hidden, homework: list, workspace: workspace)
         var items: [JSONValue] = []
-        for entry in homework { if let item = item(for: entry, filed, courses) { items.append(item) } }
+        for entry in homework {
+            // The notebook its mistakes are from may be another than the one it is in now.
+            if let checked = entry["check"]?["notebook"]?.uuidValue, filed[checked] != nil { sources.insert(checked) }
+            if let item = item(for: entry, filed, courses) { items.append(item) }
+        }
         json = .object(["courses": courses.json, "homework": .array(items),
                         "mistakes": .array(mistakes), "files": .object(listed)])
     }

@@ -111,12 +111,12 @@ struct MistakeAnalysis: Equatable, Sendable {
 
         var mistakes: [HomeworkMistake] { found.filter { $0.isDismissed != true } }
 
-        /// The part of its questions that had a mistake, from 0 to 1. One question may hold several.
+        /// The part of its questions that had a mistake, from 0 to 1. One question may hold several, and each page may have a question 1.
         var share: Double {
             guard questions > 0 else { return mistakes.isEmpty ? 0 : 1 }
             var numbered = Set<String>(), rest = 0
             for mistake in mistakes {
-                if mistake.question.isEmpty { rest += 1 } else { numbered.insert(mistake.question.lowercased()) }
+                if mistake.question.isEmpty { rest += 1 } else { numbered.insert("\(mistake.pageID) \(mistake.question.lowercased())") }
             }
             return min(Double(numbered.count + rest) / Double(questions), 1)
         }

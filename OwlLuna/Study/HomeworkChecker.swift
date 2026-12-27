@@ -50,6 +50,8 @@ final class HomeworkChecker {
     /// Takes what was found on a few pages.
     @ObservationIgnored private let save: @MainActor (HomeworkCheck) -> Void
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// The number of the latest run. One that was stopped still counts what it had an answer for, unless another has begun.
+    @ObservationIgnored private var latest = 0
 
     init(client: @escaping @MainActor () -> SolveClient? = { SolveKey.shared.value.map { SolveClient(key: $0) } },
          picture: @escaping @MainActor (Page) async -> Picture?, save: @escaping @MainActor (HomeworkCheck) -> Void) {
@@ -66,9 +68,11 @@ final class HomeworkChecker {
         missed = []
         done = 0
         total = pages.count
+        latest += 1
+        let turn = latest
         // Time to finish if the app is left for a moment. iPadOS gives about half a minute.
         task = UIApplication.shared.withBackgroundTime("Check Homework") { [weak self] in
-            await self?.run(client, pages, topics, printed)
+            await self?.run(turn, client, pages, topics, printed)
         }
     }
 
@@ -77,7 +81,7 @@ final class HomeworkChecker {
         if phase == .working { phase = .idle }
     }
 
-    private func run(_ client: SolveClient, _ pages: [Page], _ known: [String], _ printed: @MainActor () async -> [Print]) async {
+    private func run(_ turn: Int, _ client: SolveClient, _ pages: [Page], _ known: [String], _ printed: @MainActor () async -> [Print]) async {
         let prints = await printed()
         var topics = known, left = pages[...]
         while !left.isEmpty {
@@ -94,7 +98,7 @@ final class HomeworkChecker {
             async let one = Self.ask(client, first.map { $0.picture.data }, sent, firstText)
             async let two = Self.ask(client, second.map { $0.picture.data }, sent, secondText)
 
-            var failures: [SolveError] = [], answers = 0
+            var failures: [SolveError] = [], answers = 0, late: [UUID] = []
             // Each is handed over as it is read, and also when the run has been stopped meanwhile: it is paid for.
             for number in 0...1 {
                 let lot = number == 0 ? first : second
@@ -107,13 +111,19 @@ final class HomeworkChecker {
                     save(part)
                     topics += part.mistakes.map(\.topic)
                     answers += 1
-                    if !Task.isCancelled { settle(lot.map { $0.page.id }) }
+                    if turn == latest { settle(lot.map { $0.page.id }) }
                 case .failure(let error):
                     failures.append(error)
+                    if error == .timedOut { late += lot.map { $0.page.id } }
                     if !Task.isCancelled, Self.isAboutPages(error) { missed.formUnion(lot.map { $0.page.id }) }
                 }
             }
             guard !Task.isCancelled else { return }
+            // With the others answered, it was these pages that took too long.
+            if answers > 0, !late.isEmpty {
+                missed.formUnion(late)
+                failures.removeAll { $0 == .timedOut }
+            }
             // Those that were deleted meanwhile are done with.
             settle(round.map(\.id).filter { id in !drawn.contains { $0.page.id == id } })
             // The next pages would fail as well, unless it was about what is on these.
@@ -215,15 +225,16 @@ extension NotebookDocument {
         }.value
     }
 
-    /// What is printed on the PDF pages of a range, page by page.
-    func printedText(_ range: Range<Int>, limit: Int = 200_000) async -> [HomeworkChecker.Print] {
+    /// What is printed on the PDF pages of a range, page by page. Of a long one only what is nearest to the pages with these numbers is read.
+    func printedText(_ range: Range<Int>, near numbers: [Int], limit: Int = 200_000) async -> [HomeworkChecker.Print] {
         var places: [(page: UUID, number: Int, file: URL, index: Int)] = []
         let within = range.clamped(to: 0..<pages.count)
         for (number, page) in zip(within, pages[within]) {
             if case .pdf(let file, let index) = page.background { places.append((page.id, number, package.assetsDirectory.appending(path: file), index)) }
         }
         guard !places.isEmpty else { return [] }
-        let printed = places
+        func distance(_ number: Int) -> Int { numbers.map { abs($0 - number) }.min() ?? 0 }
+        let printed = places.map { (place: $0, distance: distance($0.number)) }.sorted { $0.distance < $1.distance }.map { $0.place }
         return await Task.detached(priority: .userInitiated) { () -> [HomeworkChecker.Print] in
             var result: [HomeworkChecker.Print] = [], length = 0, open: (file: URL, document: PDFDocument?)?
             for place in printed where length < limit {
@@ -233,7 +244,7 @@ extension NotebookDocument {
                 result.append(HomeworkChecker.Print(pageID: place.page, number: place.number, text: text))
                 length += text.count
             }
-            return result
+            return result.sorted { $0.number < $1.number }
         }.value
     }
 }
