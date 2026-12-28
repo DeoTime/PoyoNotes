@@ -36,8 +36,10 @@ enum LineSmoothing {
         guard amount != 0 else { return nil }
         guard amount > 0 else { return Shape(least: .pi * 50 / 180, sharpness: -amount) }
         // Up from nothing to `rounder`, halfway, and more slowly from there to `roundest`, so letters stay readable.
-        let half = min(amount * 2, 1), rest = max(amount * 2 - 1, 0)
-        return Shape(least: .pi / 6, reach: 5 * half + 3 * rest, radius: 6 * half + 4 * rest, share: 0.38 + 0.07 * rest, steady: 1.2 * half + 0.6 * rest)
+        let half: CGFloat = min(amount * 2, 1), rest: CGFloat = max(amount * 2 - 1, 0)
+        let reach: CGFloat = 5 * half + 3 * rest, radius: CGFloat = 6 * half + 4 * rest
+        let share: CGFloat = 0.38 + 0.07 * rest, steady: CGFloat = 1.2 * half + 0.6 * rest
+        return Shape(least: .pi / 6, reach: reach, radius: radius, share: share, steady: steady)
     }
 
     /// `stroke` as `level` leaves it, or nil where it stays as drawn. Strengths are in points on the screen, and `zoom` is how many of those a page point takes.

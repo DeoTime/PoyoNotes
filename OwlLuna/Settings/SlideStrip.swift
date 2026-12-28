@@ -38,7 +38,7 @@ private struct SlideTrack: View {
     var body: some View {
         GeometryReader { proxy in
             let travel = max(proxy.size.width - StripKnob.width, 1), middle = proxy.size.height / 2
-            let x = { (value: Double) in StripKnob.width / 2 + travel * along(CGFloat(value + 1) / 2) }
+            let mark = x(of: 0, travel: travel), knob = x(of: value, travel: travel)
             ZStack {
                 Color.clear
                     .well(in: RoundedRectangle.thumb)
@@ -47,14 +47,13 @@ private struct SlideTrack: View {
                     .fill(Color.mustard)
                     .overlay { if contrast == .increased { Rectangle().strokeBorder(plateEdge(contrast), lineWidth: 0.5) } }
                     .frame(width: 3, height: 20)
-                    .position(x: x(0), y: middle)
+                    .position(x: mark, y: middle)
                 StripKnob()
-                    .position(x: slide?.x ?? x(value), y: middle)
+                    .position(x: slide?.x ?? knob, y: middle)
                     .animation(slide == nil && !reduceMotion ? Motion.quick : nil, value: value)
             }
             .contentShape(Rectangle())
             .gesture(StripHold { location, phase in
-                let knob = x(value)
                 switch phase {
                 case .tap:
                     choose(at: location.x, travel: travel)
@@ -63,7 +62,7 @@ private struct SlideTrack: View {
                     fallthrough
                 case .moved:
                     guard let held = slide else { return }
-                    let moved = min(max(location.x - held.grip, StripKnob.width / 2), StripKnob.width / 2 + travel)
+                    let moved = within(location.x - held.grip, StripKnob.width / 2, StripKnob.width / 2 + travel)
                     slide = (moved, held.grip)
                     choose(at: moved, travel: travel)
                 case .ended:
@@ -81,7 +80,9 @@ private struct SlideTrack: View {
                 return .handled
             }
             // A tick at the middle and at either end, not all the way along.
-            .sensoryFeedback(trigger: value) { _, now in now == 0 || abs(now) == 1 ? .selection : nil }
+            .sensoryFeedback(trigger: value) { (_: Double, now: Double) -> SensoryFeedback? in
+                now == 0 || abs(now) == 1 ? .selection : nil
+            }
             .accessibilityElement()
             .accessibilityLabel(label)
             .accessibilityValue(readout)
@@ -93,29 +94,45 @@ private struct SlideTrack: View {
                 }
             }
             // A tap from Voice Control or VoiceOver lands on the knob, which leaves the value as it is.
-            .accessibilityActivationPoint(UnitPoint(x: x(value) / max(proxy.size.width, 1), y: 0.5))
+            .accessibilityActivationPoint(UnitPoint(x: knob / max(proxy.size.width, 1), y: 0.5))
             .accessibilityIdentifier(identifier)
         }
         .frame(height: 44)
         .environment(\.layoutDirection, .leftToRight)
     }
 
+    // Each of these is worked out in short typed steps, which the compiler checks quickly.
+
+    private func within(_ x: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+        min(max(x, low), high)
+    }
+
     private func along(_ place: CGFloat) -> CGFloat {
         flipped ? 1 - place : place
     }
 
+    /// Where the knob's middle is at `value`.
+    private func x(of value: Double, travel: CGFloat) -> CGFloat {
+        let place: CGFloat = (CGFloat(value) + 1) / 2
+        return StripKnob.width / 2 + travel * along(place)
+    }
+
     private func choose(at x: CGFloat, travel: CGFloat) {
-        let place = Double(along(min(max((x - StripKnob.width / 2) / travel, 0), 1))) * 2 - 1
-        choose(abs(place) < Self.hold ? 0 : place)
+        let start: CGFloat = StripKnob.width / 2
+        let place: CGFloat = along(within((x - start) / travel, 0, 1))
+        let wanted: Double = Double(place) * 2 - 1
+        choose(abs(wanted) < Self.hold ? 0 : wanted)
     }
 
     private func step(_ by: Double) {
-        choose(((value / Self.step).rounded() + by) * Self.step)
+        let steps: Double = (value / Self.step).rounded() + by
+        choose(steps * Self.step)
     }
 
     /// In whole hundredths, so that a slide sets nothing between two readings.
     private func choose(_ wanted: Double) {
-        let new = min(max((wanted * 100).rounded() / 100, -1), 1)
+        let hundredths: Double = (wanted * 100).rounded()
+        let new: Double = min(max(hundredths / 100, -1), 1)
         if new != value { value = new }
     }
 }
