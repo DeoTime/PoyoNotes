@@ -1,6 +1,6 @@
 import type { Transition } from 'motion/react'
 
-/** The curves of the app's launch splash (`Launch/SplashTimeline.swift`). */
+/** The curves of the launch splash the app once had. */
 export const ease = {
   glide: [0.16, 1, 0.3, 1],
   bounce: [0.34, 1.56, 0.64, 1],

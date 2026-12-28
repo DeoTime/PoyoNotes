@@ -222,7 +222,7 @@ A sheet that large can't stand in a stack fitted to the widest page, so `PageSta
 
 ## PDFs from other apps
 
-A PDF shared to the app, opened from Files or dropped on its icon arrives through `onOpenURL` as a copy in an inbox (`IncomingPDFs`). `LibraryRootView` holds it until the app is ready and the splash has gone, then `IncomingPDFDesk` asks where it goes on a card. `IncomingPDFOffer` picks the notebooks offered, those `LibraryStore.takesPages` allows, opened last first. New Notebook hands the PDFs to the shelf's import as before; a notebook takes them through `LibraryStore.addPDF`. The card has no button to hang from, so it hangs from the foot of the bar, centred on what is on show, and waits for anything already presented over the screen to go. The editor's full-screen cover carries the same stage as the library. `-sharePDF <name>` (with `-sharePDFAfter <seconds>`) stands in for a share.
+A PDF shared to the app, opened from Files or dropped on its icon arrives through `onOpenURL` as a copy in an inbox (`IncomingPDFs`). `LibraryRootView` holds it until the app is ready, then `IncomingPDFDesk` asks where it goes on a card. `IncomingPDFOffer` picks the notebooks offered, those `LibraryStore.takesPages` allows, opened last first. New Notebook hands the PDFs to the shelf's import as before; a notebook takes them through `LibraryStore.addPDF`. The card has no button to hang from, so it hangs from the foot of the bar, centred on what is on show, and waits for anything already presented over the screen to go. The editor's full-screen cover carries the same stage as the library. `-sharePDF <name>` (with `-sharePDFAfter <seconds>`) stands in for a share.
 
 ## Locked notebooks
 
@@ -310,7 +310,7 @@ Saves are debounced by 1.2 s but always start within 5 s of the first unsaved ed
 
 `AppModel.start` runs once and later callers wait for it. It adopts `.scribe` packages, sweeps `Deleting/`, refreshes the index and loads shelves, history and flashcards, then sets `phase` to `.ready`.
 
-`LaunchAnimation.isEnabled` is false under tests, with `-storageRoot` or `-skipLaunchAnimation`, and for any scene but the first. The splash is also skipped when the launch is about to open something (`OwlLunaRoot.opensSomething`). Otherwise `LaunchOverlay` plays the splash over the hidden library ([DESIGN.md › Launch](DESIGN.md#launch) has the choreography), and `LaunchCurtain` holds whatever the library would present meanwhile. `BentoSplash` keeps no state and draws whatever a `SplashClock` says, so `BentoSplashTests` can check any frame without waiting.
+`OwlLunaRoot` keeps the library hidden over bare paper until then and shows it without a splash or a fade. A link, a shortcut or a PDF that arrives sooner is held by `LibraryRootView` and carried out once the app is ready.
 
 ## Storage v2
 

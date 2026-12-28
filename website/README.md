@@ -49,7 +49,7 @@ The Privacy Policy describes what the app's code does. If an app change affects 
 
 - `app/`: the pages (home, `prototypes/`, `privacy/`, `support/`), the root layout and the design tokens in `globals.css`.
 - `components/ui/`: the app's controls rebuilt for the web (cloth and plate buttons, Card, Ledger, Stamp, index cards, covers, study tape, the splash lettering).
-- `components/hero/`: the launch splash as the page's opening, with tiles and timings taken from `OwlLuna/Launch/`.
+- `components/hero/`: the page's opening, with the tiles and timings of the launch splash the app once had.
 - `components/sections/` and `components/support/`: the parts of the home and Support pages.
 - `components/prototypes/`: the screenshots saved while the app was being made. `shots.ts` holds their order, captions and layout. The images are in `public/prototypes/` as WebP in three sizes: `name.webp` (full), `name-m.webp` (up to 1100 px wide) and `name-t.webp` (up to 640 px wide).
 - `lib/`: site settings, fonts and motion curves.
@@ -58,7 +58,7 @@ The look follows [docs/DESIGN.md](../docs/DESIGN.md). Printed things (tiles, cov
 
 ## Fonts
 
-Libre Franklin sets the site's own text. Fraunces, Archivo and Bricolage Grotesque, the three the app bundles, appear only in the hero and in pictures of the app (`--font-app`, `.app-display`, `.caps`). All four come from the `@fontsource-variable` packages and are served from the site, under the SIL Open Font License. The app's three licence texts are in [OwlLuna/Resources/Fonts](../OwlLuna/Resources/Fonts); Libre Franklin's comes with its package.
+Libre Franklin sets the site's own text. Fraunces and Bricolage Grotesque, which the app bundles, and Archivo, which it used to, appear only in the hero and in pictures of the app (`--font-app`, `.app-display`, `.caps`). All four come from the `@fontsource-variable` packages and are served from the site, under the SIL Open Font License. The app's two licence texts are in [OwlLuna/Resources/Fonts](../OwlLuna/Resources/Fonts); Archivo's and Libre Franklin's come with their packages.
 
 ## Publishing
 

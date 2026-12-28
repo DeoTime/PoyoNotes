@@ -214,7 +214,6 @@ Run the unit tests (`OwlLunaTests`) from Xcode's Test navigator. ⌘U also runs 
 ```
 OwlLuna/
 ├── App/          Entry point, launch, shortcuts, test-only seeds and probes
-├── Launch/       The launch splash
 ├── Models/       Manifest types, pages, covers, paper, tools
 ├── Storage/      Notebook packages, manifest codec, SwiftData library index
 ├── Canvas/       Page stack (one PencilKit canvas per visible page), page items, rendering

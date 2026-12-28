@@ -28,13 +28,12 @@ struct LibraryRootView: View {
     @State private var quickNoteError: String?
     @State private var creatingQuickNote = false
     @Environment(AppModel.self) private var app
-    @Environment(LaunchCurtain.self) private var curtain: LaunchCurtain?
     @State private var sceneID: String?
     @State private var changes = LibraryChangeCenter()
     @State private var openingToday = false
     @State private var triedRestore = false
     @State private var performingAction = false
-    /// A link that came before the app was ready or while the launch splash was up, carried out once it can be.
+    /// A link that came before the app was ready, carried out once it can be.
     @State private var heldAction: AppAction?
     /// PDFs the app was opened with, waiting for the app to be ready to ask where they go.
     @State private var heldPDFs: [URL] = []
@@ -303,7 +302,6 @@ struct LibraryRootView: View {
         .task { await shareLaunchPDFs() }
         .task(id: app.phase) { await openWhatWaits() }
         .onChange(of: app.pendingAction) { takePendingAction() }
-        .onChange(of: curtain?.isUp) { Task { await openWhatWaits() } }
         .onOpenURL(perform: follow)
     }
 
@@ -327,50 +325,39 @@ struct LibraryRootView: View {
     /// How much of the window the sidebar takes beside the shelves, which a card with no button of its own centres beside.
     private var sidebarWidth: CGFloat { open == nil && !inStrip && sizeClass == .regular && sidebarBeside ? rootWidth - detailWidth : 0 }
 
-    /// A link is carried out at once, unless the app is still starting or the launch splash is up. A PDF, shared from
+    /// A link is carried out at once, unless the app is still starting. A PDF, shared from
     /// Files or dropped on the app's icon, waits the same way to be asked where it goes.
     private func follow(_ url: URL) {
         if NotebookFile.isOne(url) || IncomingPDFs.isPDF(url) {
             if NotebookFile.isOne(url) { heldNotebooks.append(url) } else { heldPDFs.append(url) }
-            if !deliverPDFs() { curtain?.hurry() }
+            deliverPDFs()
             return
         }
         guard let action = AppAction(url: url) else { return }
-        if app.phase == .ready, curtain?.isUp != true {
+        if app.phase == .ready {
             Task { await perform(action) }
         } else {
-            hold(action)
+            heldAction = action
         }
     }
 
-    /// Keeps a link for later; saying so sends the launch splash away, or keeps it from coming.
-    private func hold(_ action: AppAction) {
-        heldAction = action
-        curtain?.hurry()
-    }
-
-    /// Once the app is ready and the launch splash has gone: what a link or a shortcut asked for, or else the notebook the window had open.
+    /// Once the app is ready: what a link or a shortcut asked for, or else the notebook the window had open.
     private func openWhatWaits() async {
         await restoreOpenNotebook()
         takePendingAction()
         deliverPDFs()
-        guard app.phase == .ready, let action = heldAction, curtain?.holds() != true else { return }
+        guard app.phase == .ready, let action = heldAction else { return }
         heldAction = nil
         await perform(action)
     }
 
-    /// Asks where the PDFs waiting go, a new notebook or one there is; not before the app is ready and the launch
-    /// splash has gone, so the question shows.
-    @discardableResult
-    private func deliverPDFs() -> Bool {
-        // Only with files waiting is the splash asked: asking sends it away.
-        guard !heldPDFs.isEmpty || !heldNotebooks.isEmpty else { return true }
-        guard app.phase == .ready, curtain?.holds() != true else { return false }
+    /// Asks where the PDFs waiting go, a new notebook or one there is; not before the app is ready, so the question shows.
+    private func deliverPDFs() {
+        guard app.phase == .ready, !heldPDFs.isEmpty || !heldNotebooks.isEmpty else { return }
         incoming.receive(heldPDFs, store: store)
         incoming.bringIn(heldNotebooks, shelf: folder?.id, store: store)
         heldPDFs = []
         heldNotebooks = []
-        return true
     }
 
     /// `-sharePDF <name,name>` hands the app PDFs as a share from Files does, `-sharePDFAfter <seconds>` a while after launch.
@@ -390,7 +377,7 @@ struct LibraryRootView: View {
     }
 
     private func takePendingAction() {
-        guard app.phase == .ready, let action = app.pendingAction, curtain?.holds() != true else { return }
+        guard app.phase == .ready, let action = app.pendingAction else { return }
         app.pendingAction = nil
         Task { await perform(action) }
     }
@@ -399,7 +386,6 @@ struct LibraryRootView: View {
     /// showing another notebook saves and closes first.
     private func perform(_ action: AppAction) async {
         await app.start()
-        if curtain?.holds() == true { return hold(action) }
         guard !performingAction else { return }
         performingAction = true
         defer { performingAction = false }
@@ -475,7 +461,6 @@ struct LibraryRootView: View {
     /// Skipped once if this window's last restore crashed.
     private func restoreOpenNotebook() async {
         guard app.phase == .ready, open == nil, !triedRestore, let sceneID else { return }
-        if WindowMemory.reopens(in: sceneID, fallback: restoredNotebook), curtain?.holds() == true { return }
         triedRestore = true
         defer { if open == nil { libraryWaits = false } }
         BenchProbes.phase("reopenBegins")
@@ -513,7 +498,7 @@ struct LibraryRootView: View {
 
     /// Library shortcuts only act when nothing else is in front of the library.
     private var libraryInFront: Bool {
-        open == nil && !creating && !showingSettings && !creatingQuickNote && app.phase == .ready && curtain?.isUp != true
+        open == nil && !creating && !showingSettings && !creatingQuickNote && app.phase == .ready
     }
 
     private func askForRating() {

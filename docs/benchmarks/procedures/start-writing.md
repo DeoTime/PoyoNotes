@@ -21,7 +21,7 @@ The bench opens the notebook once, goes to the Home Screen and stops the app. Fr
 
 An app that XCUITest drives takes more than twice as long to be ready for ink. So after the tests, `run.py` starts the app itself from the command line (`Scripts/benchmarks/launches.py`) with `-benchProbes` and reads the marks the app prints once the page is ready (`BENCH-LAUNCH {…}`). It sets the window to reopen the bench notebook, launches once to warm up, then five times per notebook, stopping the app 4 s after each is ready. No stroke is written.
 
-It does this with the Debug build the tests use (`launch-` results) and with an optimised build of the same code (`optimised-` results): the Release configuration built with `SWIFT_ACTIVE_COMPILATION_CONDITIONS=BENCH`, which keeps only the bench launch arguments, `BenchProbes` and the rule that skips the splash under them. It loads no Debug libraries and is the closest here to an App Store build. On 2026-12-09 it was only 2 to 4% quicker than Debug: the time goes to SwiftUI, UIKit and PencilKit, which are optimised in both builds.
+It does this with the Debug build the tests use (`launch-` results) and with an optimised build of the same code (`optimised-` results): the Release configuration built with `SWIFT_ACTIVE_COMPILATION_CONDITIONS=BENCH`, which keeps only the bench launch arguments and `BenchProbes`. It loads no Debug libraries and is the closest here to an App Store build. On 2026-12-09 it was only 2 to 4% quicker than Debug: the time goes to SwiftUI, UIKit and PencilKit, which are optimised in both builds.
 
 ## Timers
 

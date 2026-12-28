@@ -41,7 +41,6 @@ final class UpdateCenter {
     @ObservationIgnored private var offering: Task<Void, Never>?
     /// The pen has been down since the app was opened or come back to.
     @ObservationIgnored private var hasWritten = false
-    @ObservationIgnored private weak var curtain: LaunchCurtain?
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var proving: Task<Void, Never>?
     @ObservationIgnored private var started = false
@@ -83,10 +82,9 @@ final class UpdateCenter {
     }
 
     /// The library is up. Every window says so; the first is enough.
-    func start(under curtain: LaunchCurtain) {
+    func start() {
         guard isAvailable, !started, let slot else { return }
         started = true
-        self.curtain = curtain
         failedBuild = slot.record.failed
         canGoBack = slot.canGoBack
         isListedTwice = Self.isListedTwice(slot.live)
@@ -282,7 +280,7 @@ final class UpdateCenter {
     }
 
     private func offer(overNotebook: Bool) -> Bool {
-        guard let build = toOffer(), looking == nil, !isBusy, UIApplication.shared.applicationState == .active, curtain?.isUp != true, !isTyping,
+        guard let build = toOffer(), looking == nil, !isBusy, UIApplication.shared.applicationState == .active, !isTyping,
               let place = placeToAsk(overNotebook: overNotebook) else { return false }
         var words = String(localized: "Build \(build.formatted(.number.grouping(.never))) is ready. The app closes to update. Then open it from LiveContainer's own list. Your notebooks stay as they are.")
         if isListedTwice { words += "\n\n" + String(localized: "Another LiveContainer lists this app too. Close it in the app switcher before you update.") }
