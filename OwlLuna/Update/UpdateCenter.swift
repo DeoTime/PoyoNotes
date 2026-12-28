@@ -167,7 +167,7 @@ final class UpdateCenter {
         do {
             release = try JSONDecoder().decode(UpdateRelease.self, from: await fetch(request(feed, asked: asked)))
         } catch is DecodingError {
-            throw UpdateError.damaged
+            throw UpdateError.notGitHub
         }
         // One that has been withdrawn since it was fetched is not put in place.
         if let waiting = UpdateSlot.build(of: slot.incoming), waiting > release.build { try? slot.discard(slot.incoming) }
@@ -180,6 +180,12 @@ final class UpdateCenter {
             return
         }
         guard release.archive.scheme == "https", release.archive.host() == feed.host(), release.size <= Self.largest else { throw UpdateError.notThisApp }
+        // Found out before the download, which would only be thrown away.
+        if let refusal = slot.refusal() {
+            // It would be again, so GitHub isn't asked every time the app is opened.
+            defaults.set(Date.now, forKey: SettingsKey.updatesLastLook)
+            throw isWindowed && refusal != .noRoom ? UpdateError.needsFullScreen : refusal
+        }
         status = .downloading(release.build)
         let file = try await download(request(release.archive, asked: asked))
         let installed = build

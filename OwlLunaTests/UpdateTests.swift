@@ -42,8 +42,10 @@ final class UpdateTests: XCTestCase {
         try encode.close()
         try compress.close()
         try out.close()
-        return (file, UpdateRelease(build: build, archive: URL(string: "https://example.com/\(build)/app.aar")!, sha256: try UpdateSlot.digest(of: file), size: 1000))
+        return (file, UpdateRelease(build: build, archive: URL(string: "https://example.com/\(build)/app.aar")!, sha256: try UpdateSlot.digest(of: file), size: try size(of: file)))
     }
+
+    private func size(of file: URL) throws -> Int64 { Int64(try Data(contentsOf: file).count) }
 
     private func prepare(_ slot: UpdateSlot, build: Int) throws {
         let (file, release) = try makeArchive(build: build)
@@ -114,10 +116,14 @@ final class UpdateTests: XCTestCase {
         refused(.notThisApp, made)
         made = try makeArchive(build: 6)
         try (Data(contentsOf: made.file) + Data([0])).write(to: made.file)
-        refused(.damaged, made)
+        refused(.damaged(got: made.release.size + 1, of: made.release.size), made)
         try Data("not an archive".utf8).write(to: made.file)
-        made.release = UpdateRelease(build: 6, archive: made.release.archive, sha256: try UpdateSlot.digest(of: made.file), size: 1)
-        refused(.damaged, made)
+        made.release = UpdateRelease(build: 6, archive: made.release.archive, sha256: try UpdateSlot.digest(of: made.file), size: 14)
+        XCTAssertThrowsError(try slot.prepare(made.file, as: made.release, over: 5)) {
+            guard case .couldNotUnpack(let why) = $0 as? UpdateError else { return XCTFail("\($0)") }
+            XCTAssertFalse(why.isEmpty)
+        }
+        XCTAssertNil(UpdateSlot.build(of: slot.incoming))
         XCTAssertThrowsError(try slot.install(), "with nothing ready")
         XCTAssertEqual(UpdateSlot.build(of: slot.live), 5)
         XCTAssertNil(slot.record.trial)
@@ -254,9 +260,10 @@ final class UpdateTests: XCTestCase {
 
     // MARK: Looking
 
-    private func makeCenter(_ slot: UpdateSlot, release: UpdateRelease?, archive: URL? = nil, asked: AskedURLs = AskedURLs()) throws -> UpdateCenter {
+    private func makeCenter(_ slot: UpdateSlot, release: UpdateRelease?, archive: URL? = nil, asked: AskedURLs = AskedURLs(),
+                            isWindowed: Bool = false) throws -> UpdateCenter {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "update-\(UUID().uuidString)"))
-        return UpdateCenter(slot: slot, feed: feed, isWindowed: false, defaults: defaults) { request in
+        return UpdateCenter(slot: slot, feed: feed, isWindowed: isWindowed, defaults: defaults) { request in
             asked.add(request)
             guard let release else { throw UpdateError.unreachable }
             return try JSONEncoder().encode(release)
@@ -352,6 +359,51 @@ final class UpdateTests: XCTestCase {
             XCTAssertEqual(center.status, .failed(UpdateError.notThisApp.localizedDescription), address)
         }
         XCTAssertEqual(asked.all.map(\.url), [feed, feed])
+    }
+
+    /// As in a LiveContainer window, where the app may write to its own folder and to nothing beside it.
+    func testWhereNothingCanBePutBesideTheAppNothingIsDownloaded() async throws {
+        let live = try makeSlot(build: 5).live, slot = try XCTUnwrap(UpdateSlot(live: live)), made = try makeArchive(build: 6), files = FileManager.default
+        let around = live.deletingLastPathComponent().path
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: around)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: around) }
+
+        let asked = AskedURLs(), windowed = try makeCenter(slot, release: made.release, archive: made.file, asked: asked, isWindowed: true)
+        windowed.look()
+        await windowed.finishLooking()
+        XCTAssertEqual(windowed.status, .failed(UpdateError.needsFullScreen.localizedDescription))
+        let full = try makeCenter(slot, release: made.release, archive: made.file, asked: asked)
+        full.look()
+        await full.finishLooking()
+        guard case .failed(let words) = full.status else { return XCTFail("\(full.status)") }
+        XCTAssertTrue(words.contains("folder: "), words)
+        XCTAssertEqual(asked.all.map(\.url), [feed, feed])
+
+        let unasked = AskedURLs(), alone = try makeCenter(slot, release: made.release, archive: made.file, asked: unasked, isWindowed: true)
+        for _ in 0..<2 {
+            alone.lookIfDue()
+            await alone.finishLooking()
+        }
+        XCTAssertEqual(unasked.all.map(\.url), [feed], "GitHub isn't asked at every opening")
+        XCTAssertEqual(alone.status, .idle)
+
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: around)
+        full.look()
+        await full.finishLooking()
+        XCTAssertEqual(full.status, .ready(6))
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: slot.folder.path), ["incoming"])
+    }
+
+    func testAnAnswerThatIsNotGitHubsIsNotCalledDamage() async throws {
+        let slot = try makeSlot(build: 5), defaults = try XCTUnwrap(UserDefaults(suiteName: "update-\(UUID().uuidString)"))
+        let center = UpdateCenter(slot: slot, feed: feed, isWindowed: false, defaults: defaults) { _ in
+            Data("<html>Blocked</html>".utf8)
+        } download: { _ in
+            throw UpdateError.unreachable
+        }
+        center.look()
+        await center.finishLooking()
+        XCTAssertEqual(center.status, .failed(UpdateError.notGitHub.localizedDescription))
     }
 
     func testWithoutAConnectionOnlyALookThatWasAskedForSaysSo() async throws {

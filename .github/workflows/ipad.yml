@@ -127,7 +127,8 @@ jobs:
             exit 1
           fi
           mkdir "$RUNNER_TEMP/release" "$RUNNER_TEMP/unpacked"
-          aa archive -a lzfse -d "$app" -o "$RUNNER_TEMP/release/MathNotes.aar" -include-field typ,pat,lnk,dat,mod,mtm
+          aa archive -a lzfse -d "$app" -o "$RUNNER_TEMP/release/MathNotes.aar" \
+            -exclude-field all -include-field typ,pat,lnk,dat,mod,mtm
           aa extract -i "$RUNNER_TEMP/release/MathNotes.aar" -d "$RUNNER_TEMP/unpacked"
           diff -r "$app" "$RUNNER_TEMP/unpacked"
           if [ -n "$(find "$app" -type l)" ]; then
@@ -140,6 +141,20 @@ jobs:
             --arg sha256 "$(shasum -a 256 "$RUNNER_TEMP/release/MathNotes.aar" | cut -d' ' -f1)" \
             --argjson size "$(stat -f %z "$RUNNER_TEMP/release/MathNotes.aar")" \
             '{build: $build, archive: $archive, sha256: $sha256, size: $size}' | tee "$RUNNER_TEMP/release/update.json"
+
+      # With the app's own code, over a copy one build older. The Mac's tool above can take what the app can't.
+      - name: Try the update
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/ipa/Payload/OwlLuna.app"
+          live="$RUNNER_TEMP/try/Applications/OwlLuna.app"
+          mkdir -p "$RUNNER_TEMP/try/Applications"
+          ditto "$app" "$live"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $((GITHUB_RUN_NUMBER - 1))" "$live/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Add :LCPatchRevision integer 7' "$live/LCAppInfo.plist"
+          swiftc -swift-version 6 Scripts/TryUpdate/main.swift OwlLuna/Update/UpdateSlot.swift -o "$RUNNER_TEMP/try-update"
+          "$RUNNER_TEMP/try-update" "$live" "$RUNNER_TEMP/release"
+          diff -r -x LCAppInfo.plist "$app" "$live"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

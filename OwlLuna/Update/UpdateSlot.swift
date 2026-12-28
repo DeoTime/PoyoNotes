@@ -13,12 +13,19 @@ struct UpdateRelease: Codable, Equatable, Sendable {
 }
 
 enum UpdateError: LocalizedError, Equatable {
-    case unreachable, damaged, notThisApp, needsNewerSystem, noRoom, couldNotReplace, nothingToGoBackTo
+    case unreachable, notGitHub, notThisApp, needsNewerSystem, needsFullScreen, noRoom, couldNotReplace, nothingToGoBackTo
+    /// Other bytes than the release's came, this many of the number it has.
+    case damaged(got: Int64, of: Int64)
+    /// Where putting it beside the app stopped, and what the system said.
+    case couldNotUnpack(String)
 
     var errorDescription: String? {
         switch self {
         case .unreachable: String(localized: "GitHub couldn't be reached. Check the connection and try again.")
-        case .damaged: String(localized: "The update didn't arrive whole, so it wasn't used. Try again.")
+        case .notGitHub: String(localized: "The answer wasn't GitHub's. Something on this network may be in the way. Try again on another one.")
+        case .damaged(let got, let whole): String(localized: "The update didn't arrive whole, so it wasn't used. Try again. (\(got) of \(whole) bytes)")
+        case .couldNotUnpack(let why): String(localized: "The update couldn't be unpacked. This version is still here and nothing was changed. (\(why))")
+        case .needsFullScreen: String(localized: "In a window, LiveContainer doesn't let the app update itself. Open it full screen from LiveContainer's list and check again.")
         case .notThisApp: String(localized: "The update isn't a newer build of this app, so it wasn't used.")
         case .needsNewerSystem: String(localized: "The update needs a newer version of iPadOS.")
         case .noRoom: String(localized: "There isn't enough free space for the update.")
@@ -112,32 +119,64 @@ struct UpdateSlot: Sendable {
 
     // MARK: Getting a version ready
 
+    /// Why a version can't be put beside the app, nil when it can. LiveContainer lets an app of its own that runs in a
+    /// window write to the app's folder and its data, and to nothing beside them.
+    func refusal() -> UpdateError? {
+        let probe = folder.appending(path: "probe")
+        do {
+            try makeFolder()
+            try Data([1]).write(to: probe)
+            try Self.remove(probe)
+            return nil
+        } catch {
+            return Self.failure(error, at: "folder")
+        }
+    }
+
+    /// What went wrong and where, in few enough words to read from a picture of the screen.
+    private static func failure(_ error: any Error, at step: String) -> UpdateError {
+        if let error = error as? UpdateError { return error }
+        if (error as NSError).isOutOfSpace { return .noRoom }
+        var words: [String] = [], next: NSError? = error as NSError
+        while let cause = next, words.count < 3 {
+            words.append("\(cause.domain) \(cause.code)")
+            next = cause.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return .couldNotUnpack("\(step): \(words.joined(separator: ", "))")
+    }
+
     /// Unpacks a downloaded archive and checks it is this app, newer than `installed`. Only one that passes becomes `incoming`.
     func prepare(_ archive: URL, as release: UpdateRelease, over installed: Int,
                  system: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) throws {
-        guard try Self.digest(of: archive) == release.sha256.lowercased() else { throw UpdateError.damaged }
         let files = FileManager.default
+        var step = "read"
         do {
+            guard try Self.digest(of: archive) == release.sha256.lowercased() else {
+                let got = try files.attributesOfItem(atPath: archive.path(percentEncoded: false))[.size] as? Int64
+                throw UpdateError.damaged(got: got ?? 0, of: release.size)
+            }
+            step = "folder"
             try makeFolder()
             try Self.remove(unpacking)
             try files.createDirectory(at: unpacking, withIntermediateDirectories: true)
             defer { try? Self.remove(unpacking) }
+            step = "unpack"
             try Self.unpack(archive, to: unpacking)
+            step = "check"
             try check(unpacking, is: release.build, over: installed, system: system)
+            step = "keep"
             try discard(incoming)
             try files.moveItem(at: unpacking, to: incoming)
-        } catch let error as UpdateError {
-            throw error
         } catch {
-            throw (error as NSError).isOutOfSpace ? UpdateError.noRoom : UpdateError.damaged
+            throw Self.failure(error, at: step)
         }
     }
 
     private func check(_ bundle: URL, is build: Int, over installed: Int, system: OperatingSystemVersion) throws {
         guard let info = Self.plist(bundle.appending(path: "Info.plist")), let program = info["CFBundleExecutable"] as? String,
-              !program.isEmpty, !program.contains("/") else { throw UpdateError.damaged }
+              !program.isEmpty, !program.contains("/") else { throw UpdateError.couldNotUnpack("no Info.plist") }
         let file = bundle.appending(path: program).path(percentEncoded: false)
-        guard let size = try FileManager.default.attributesOfItem(atPath: file)[.size] as? Int, size > 0 else { throw UpdateError.damaged }
+        guard let size = try FileManager.default.attributesOfItem(atPath: file)[.size] as? Int, size > 0 else { throw UpdateError.couldNotUnpack("no program") }
         guard let identifier, info["CFBundleIdentifier"] as? String == identifier, Self.build(of: bundle) == build, build > installed else {
             throw UpdateError.notThisApp
         }
@@ -341,28 +380,36 @@ struct UpdateSlot: Sendable {
 
     private static func unpack(_ archive: URL, to directory: URL) throws {
         guard let file = ArchiveByteStream.fileStream(path: FilePath(archive.path(percentEncoded: false)), mode: .readOnly, options: [],
-                                                      permissions: FilePermissions(rawValue: 0o644)) else { throw UpdateError.damaged }
+                                                      permissions: FilePermissions(rawValue: 0o644)) else { throw UpdateError.couldNotUnpack("open") }
         defer { try? file.close() }
-        guard let decompress = ArchiveByteStream.decompressionStream(readingFrom: file) else { throw UpdateError.damaged }
+        guard let decompress = ArchiveByteStream.decompressionStream(readingFrom: file) else { throw UpdateError.couldNotUnpack("decompress") }
         defer { try? decompress.close() }
-        guard let decode = ArchiveStream.decodeStream(readingFrom: decompress) else { throw UpdateError.damaged }
+        guard let decode = ArchiveStream.decodeStream(readingFrom: decompress) else { throw UpdateError.couldNotUnpack("decode") }
         defer { try? decode.close() }
-        // A file that can't be written is only reported here, from another thread.
-        let failed = OSAllocatedUnfairLock<Int32?>(initialState: nil)
+        // A file that can't be written is only named here, from another thread.
+        let failed = OSAllocatedUnfairLock<Refused?>(initialState: nil)
         let inside: ArchiveHeader.EntryFilter = { message, path, _ in
             if message == .extractFail {
-                let code = errno
-                failed.withLock { $0 = $0 ?? code }
+                let refused = Refused(code: errno, path: path.string)
+                failed.withLock { $0 = $0 ?? refused }
                 return .cancel
             }
             return path.isAbsolute || path.components.contains { $0.string == ".." } ? .skip : .ok
         }
         guard let extract = ArchiveStream.extractStream(extractingTo: FilePath(directory.path(percentEncoded: false)), selectUsing: inside,
                                                         flags: [.ignoreOperationNotPermitted]) else { throw CocoaError(.fileWriteUnknown) }
-        var finished = true
-        do { _ = try ArchiveStream.process(readingFrom: decode, writingTo: extract) } catch { finished = false }
-        do { try extract.close() } catch { finished = false }
-        if let code = failed.withLock({ $0 }) { throw code == ENOSPC ? UpdateError.noRoom : UpdateError.damaged }
-        guard finished else { throw UpdateError.damaged }
+        var stopped: (any Error)?
+        do { _ = try ArchiveStream.process(readingFrom: decode, writingTo: extract) } catch { stopped = error }
+        do { try extract.close() } catch { stopped = stopped ?? error }
+        if let refused = failed.withLock({ $0 }) {
+            throw refused.code == ENOSPC ? UpdateError.noRoom : UpdateError.couldNotUnpack("\(refused.path): \(refused.code)")
+        }
+        if let stopped { throw stopped }
+    }
+
+    /// The first file that couldn't be written, with the system's number for why.
+    private struct Refused: Sendable {
+        let code: Int32
+        let path: String
     }
 }
