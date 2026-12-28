@@ -14,7 +14,7 @@ struct UpdateSettingsSection: View {
                 Toggle("Look for Updates Automatically", isOn: Bindable(center).isAutomatic)
                     .accessibilityIdentifier("settings.updates.automatic")
                     .settingsRow()
-                if let how = center.howToFindFolder { line(Text(how), color: .tomato) }
+                if let how = center.howToFindFolders { line(Text(how), color: .tomato) }
                 if let failed = center.failedBuild {
                     HStack(spacing: Space.x3) {
                         Text("Build \(failed.formatted(.number.grouping(.never))) wouldn't start, so this one was put back. It will be skipped.")

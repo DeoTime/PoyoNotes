@@ -28,8 +28,8 @@ final class UpdateCenter {
     private(set) var failedBuild: Int?
     /// The build kept from before the last update made in full screen, to go back to.
     private(set) var previousBuild: Int?
-    /// The data folder an update was cut short in, when LiveContainer has opened the app with an empty one since.
-    private(set) var lostFolder: String?
+    /// The data folders LiveContainer lost track of, as an update was cut short.
+    private(set) var lostFolders: [String] = []
 
     var isAutomatic: Bool {
         didSet { defaults.set(isAutomatic, forKey: SettingsKey.updatesItself) }
@@ -102,7 +102,7 @@ final class UpdateCenter {
         failedBuild = slot.record.failed
         previousBuild = slot.canGoBack ? UpdateSlot.build(of: slot.previous) : nil
         isListedTwice = Self.isListedTwice(slot.live)
-        findLostFolder()
+        findLostFolders()
         settle()
         proving = Task { [weak self] in
             try? await Task.sleep(for: Self.proof)
@@ -116,7 +116,7 @@ final class UpdateCenter {
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.cameBack() }
         }
-        if lostFolder != nil { sayLost() }
+        if !lostFolders.isEmpty { sayLost() }
         askOrLook()
     }
 
@@ -129,37 +129,37 @@ final class UpdateCenter {
     private var handOverKey: String { "OwlLunaHandOver." + (slot?.live.lastPathComponent ?? "") }
 
     private func noteHandOver() {
-        host().shared?.set(["folder": home.lastPathComponent, "build": build, "date": Date.now] as [String: Any], forKey: handOverKey)
+        let folders = (slot?.dataFolders ?? []).union([home.lastPathComponent])
+        host().shared?.set(["folders": folders.sorted(), "build": build, "date": Date.now] as [String: Any], forKey: handOverKey)
     }
 
     func clearHandOver() {
         host().shared?.removeObject(forKey: handOverKey)
-        lostFolder = nil
+        lostFolders = []
     }
 
-    /// Whether the folder the last update was asked for in is no longer listed as this app's.
-    func findLostFolder(now: Date = .now) {
-        guard let slot, let note = host().shared?.dictionary(forKey: handOverKey), let folder = note["folder"] as? String,
-              let date = note["date"] as? Date else { return }
+    /// Which of the data folders the app had at the last update are no longer listed as its own.
+    func findLostFolders(now: Date = .now) {
+        // With the same build as before, LiveContainer is still fetching the new one or was told not to.
+        guard let slot, let note = host().shared?.dictionary(forKey: handOverKey), let folders = note["folders"] as? [String],
+              let date = note["date"] as? Date, note["build"] as? Int != build else { return }
         let listed = slot.dataFolders
-        guard now.timeIntervalSince(date) < 30 * 24 * 3600 else { return clearHandOver() }
-        if folder == home.lastPathComponent || listed.isEmpty || listed.contains(folder) {
-            // The same build as before: LiveContainer may still be fetching the new one.
-            if note["build"] as? Int != build { clearHandOver() }
-        } else {
-            lostFolder = folder
-        }
+        guard !listed.isEmpty else { return }
+        let lost = folders.filter { $0 != home.lastPathComponent && !listed.contains($0) }
+        if lost.isEmpty || now.timeIntervalSince(date) >= 30 * 24 * 3600 { clearHandOver() } else { lostFolders = lost }
     }
 
-    var howToFindFolder: String? {
-        lostFolder.map { String(localized: "The last update was cut short, and LiveContainer opened the app with a new, empty data folder. Your notebooks are still in the old one. Close the app. In LiveContainer, open this app's settings, tap Select Unused Containers, choose \($0) and tap Done. Then tap it in the list and set it as the default container. Don't clean unused data folders before that.") }
+    var howToFindFolders: String? {
+        guard !lostFolders.isEmpty else { return nil }
+        let names = lostFolders.joined(separator: ", ")
+        return String(localized: "The last update was cut short, and LiveContainer no longer lists every data folder of this app. Your notebooks are still there, in \(names). Close the app. In LiveContainer, open this app's settings, tap Select Unused Containers, choose \(names) and tap Done. Then tap the one you use in the list and set it as the default container. Don't clean unused data folders until they are all back.")
     }
 
     private func sayLost() {
         Task { [weak self] in
             for _ in 0..<20 {
                 try? await Task.sleep(for: .seconds(1.5))
-                guard let self, let words = self.howToFindFolder else { return }
+                guard let self, let words = self.howToFindFolders else { return }
                 guard UIApplication.shared.applicationState == .active, let place = self.placeToAsk(overNotebook: true) else { continue }
                 let alert = UIAlertController(title: String(localized: "Your Notebooks Are in Another Folder"), message: words, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: String(localized: "Don't Show Again"), style: .default) { [weak self] _ in self?.clearHandOver() })
@@ -325,7 +325,7 @@ final class UpdateCenter {
 
     /// The build to ask about now: one that is ready and wasn't put off within the last day.
     func toOffer(now: Date = .now) -> Int? {
-        guard isAvailable, isAutomatic, lostFolder == nil, obstacle == nil, case .ready(let build) = status else { return nil }
+        guard isAvailable, isAutomatic, lostFolders.isEmpty, obstacle == nil, case .ready(let build) = status else { return nil }
         guard defaults.integer(forKey: SettingsKey.updatesPutOff) == build,
               let since = defaults.object(forKey: SettingsKey.updatesPutOffAt) as? Date, since <= now else { return build }
         return now.timeIntervalSince(since) >= Self.putOffFor ? build : nil
@@ -417,7 +417,8 @@ final class UpdateCenter {
     /// Asked for in Settings: everything is saved first, and then the app closes. Nil if it did.
     func installNow() async -> String? {
         guard isWindowed else { return await closeAsked { try $0.install() } }
-        if let obstacle { return obstacle }
+        // Another update would only note the folders there are now.
+        if let refusal = obstacle ?? howToFindFolders { return refusal }
         return await closeAsked { [self] _ in
             try await handOver()
             // The pen could go on while LiveContainer was asked, and something else begin. It downloads first, so there is time.

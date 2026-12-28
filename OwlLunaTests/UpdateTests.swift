@@ -465,7 +465,7 @@ final class UpdateTests: XCTestCase {
         let shared = try XCTUnwrap(UserDefaults(suiteName: "update-\(UUID().uuidString)")), host = LiveContainerHost(shared: shared)
         func opened(in folder: String, isWindowed: Bool = false, later: TimeInterval = 0) throws -> UpdateCenter {
             let center = try makeCenter(slot, release: nil, isWindowed: isWindowed, host: host, home: folders.appending(path: folder)) { _ in true }
-            center.findLostFolder(now: .now.addingTimeInterval(later))
+            center.findLostFolders(now: .now.addingTimeInterval(later))
             return center
         }
         func list(_ names: String...) throws {
@@ -474,32 +474,40 @@ final class UpdateTests: XCTestCase {
                 $0["LCContainers"] = names.map { ["folderName": $0] }
             }
         }
+        try list("data", "second")
         try await opened(in: "data", isWindowed: true).handOver()
-        XCTAssertNil(try opened(in: "data").lostFolder, "opened again before it was replaced")
+        XCTAssertEqual(try opened(in: "data").lostFolders, [], "opened again before it was replaced")
+        try list("other")
+        XCTAssertEqual(try opened(in: "other").lostFolders, [], "never replaced, and the folder was taken away on purpose")
 
         try fill(slot.live, build: 6)
         try list("new")
         for isWindowed in [true, false] {
             let center = try opened(in: "new", isWindowed: isWindowed)
-            XCTAssertEqual(center.lostFolder, "data")
-            XCTAssertTrue(try XCTUnwrap(center.howToFindFolder).contains("data"))
+            XCTAssertEqual(center.lostFolders, ["data", "second"])
+            XCTAssertTrue(try XCTUnwrap(center.howToFindFolders).contains("data, second"))
         }
+        let refusal = try await opened(in: "new", isWindowed: true).installNow()
+        XCTAssertTrue(try XCTUnwrap(refusal).contains("data, second"), "another update would forget them")
+        try list("new", "data")
+        XCTAssertEqual(try opened(in: "data").lostFolders, ["second"], "one is back")
         let told = try opened(in: "new")
         told.clearHandOver()
-        XCTAssertNil(told.lostFolder)
-        XCTAssertNil(try opened(in: "new").lostFolder, "it was told not to say so again")
+        XCTAssertEqual(told.lostFolders, [])
+        XCTAssertEqual(try opened(in: "new").lostFolders, [], "it was told not to say so again")
 
         // An update that went well, with a second data folder opened first after it.
         try list("data", "other")
         try await opened(in: "data", isWindowed: true).handOver()
         try fill(slot.live, build: 7)
-        XCTAssertNil(try opened(in: "other").lostFolder)
+        XCTAssertEqual(try opened(in: "other").lostFolders, [])
         try list("other")
-        XCTAssertNil(try opened(in: "other").lostFolder, "one taken away later on purpose")
+        XCTAssertEqual(try opened(in: "other").lostFolders, [], "one taken away later on purpose")
 
         try await opened(in: "other", isWindowed: true).handOver()
+        try fill(slot.live, build: 8)
         try list("new")
-        XCTAssertNil(try opened(in: "new", later: 60 * 24 * 3600).lostFolder, "long ago")
+        XCTAssertEqual(try opened(in: "new", later: 60 * 24 * 3600).lostFolders, [], "long ago")
     }
 
     func testAnAnswerThatIsNotGitHubsIsNotCalledDamage() async throws {
