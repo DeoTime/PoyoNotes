@@ -136,6 +136,10 @@ private final class TrySlip: NSObject, PKCanvasViewDelegate {
     /// The canvas shows something other than `raw` at `level`.
     @ObservationIgnored private var isStale = false
     @ObservationIgnored private var isSetting = false
+    /// The canvases were given a drawing a moment ago.
+    @ObservationIgnored private var isCatchingBreath = false
+    /// The level has changed again since.
+    @ObservationIgnored private var isBehind = false
     @ObservationIgnored private var turn = 0
     @ObservationIgnored private let rest = CanvasRest()
     @ObservationIgnored private weak var view: SlipView?
@@ -165,13 +169,30 @@ private final class TrySlip: NSObject, PKCanvasViewDelegate {
             canvas.overrideUserInterfaceStyle = style
         }
         guard level != self.level || flipped != self.flipped else { return }
-        let reshapes = level != self.level
         self.level = level
         self.flipped = flipped
+        showLevel()
+    }
+
+    /// Shows the sample and the writing at the level chosen. A slide of the knob changes it with every touch, and the
+    /// canvases are given a drawing no more often than they can show one, the last of them always.
+    private func showLevel() {
+        guard !isCatchingBreath else {
+            isBehind = true
+            return
+        }
+        isBehind = false
+        isCatchingBreath = true
         showSample()
-        guard reshapes, !raw.isEmpty else { return }
-        isStale = true
-        settleWhenStill()
+        if !raw.isEmpty {
+            isStale = true
+            settleWhenStill()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self else { return }
+            isCatchingBreath = false
+            if isBehind { showLevel() }
+        }
     }
 
     func clear() {

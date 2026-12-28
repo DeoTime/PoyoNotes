@@ -7,6 +7,10 @@ final class LineSmoothingTests: XCTestCase {
     /// How fast a hand samples: a finger at 60 Hz and on a ProMotion screen at 120 Hz, PencilKit merging touches nearer than 2 pt, and an Apple Pencil at 240 Hz.
     private static let hands: [(name: String, hz: Double, merge: CGFloat, pencil: Bool)] = [("60 Hz finger", 60, 2, false), ("120 Hz finger", 120, 2, false), ("240 Hz Pencil", 240, 0, true)]
 
+    /// The two ends, Standard and halfway to round; and the same with places between them.
+    private static let stops: [LineSmoothness] = [.sharper, .standard, .rounder, .roundest]
+    private static let between: [LineSmoothness] = [LineSmoothness(-0.4), LineSmoothness(0.2), LineSmoothness(0.8)]
+
     // MARK: Writing
 
     /// A line as a hand means it, with the sharp corners it was aiming for.
@@ -200,7 +204,7 @@ final class LineSmoothingTests: XCTestCase {
     // MARK: Tests
 
     func testOnlyThePenAndFinelinerAreRoundedAndTheFountainPenOnlySharpened() {
-        for level in LineSmoothness.allCases {
+        for level in Self.stops {
             XCTAssertEqual(LineSmoothing.applies(to: .pen, level), level != .standard)
             XCTAssertEqual(LineSmoothing.applies(to: .monoline, level), level != .standard)
             XCTAssertEqual(LineSmoothing.applies(to: .fountainPen, level), level == .sharper)
@@ -210,7 +214,7 @@ final class LineSmoothingTests: XCTestCase {
         for (ink, levels) in [(PKInk.InkType.pen, [LineSmoothness.sharper, .rounder, .roundest]), (.monoline, [.sharper, .rounder, .roundest]), (.fountainPen, [.sharper])] {
             let drawn = written(letter.line, hz: 120, merge: 2, ink: ink)
             XCTAssertNil(LineSmoothing.reshaped(drawn, .standard), "Standard is PencilKit's own line")
-            for level in LineSmoothness.allCases { XCTAssertEqual(LineSmoothing.reshaped(drawn, level) != nil, levels.contains(level), "\(ink.rawValue) at \(level)") }
+            for level in Self.stops { XCTAssertEqual(LineSmoothing.reshaped(drawn, level) != nil, levels.contains(level), "\(ink.rawValue) at \(level)") }
         }
         XCTAssertNil(LineSmoothing.reshaped(written(letter.line, hz: 240, pencil: true, ink: .pencil), .sharper))
     }
@@ -243,6 +247,40 @@ final class LineSmoothingTests: XCTestCase {
         }
         XCTAssertLessThan(rounder.max()! - rounder.min()!, 0.8, "Rounder is about the same at every density, \(rounder)")
         XCTAssertLessThan(roundest.max()! - roundest.min()!, 0.8, "Roundest is about the same at every density, \(roundest)")
+    }
+
+    func testCornersGoFromSharpToRoundWithoutTurningBackOrJumping() {
+        let block = letters(16, only: ["M", "V", "Z", "W", "L"])
+        for hand in Self.hands {
+            let places = stride(from: -1.0, through: 1, by: 0.25).map(LineSmoothness.init), cuts = places.map { cut(block, hand, $0) }
+            for (place, pair) in zip(places.dropFirst(), zip(cuts, cuts.dropFirst())) {
+                XCTAssertGreaterThan(pair.1, pair.0 - 0.02, "\(hand.name): never sharper again on the way to \(place.amount)")
+            }
+            XCTAssertEqual(cuts[2], (cuts[0] + cuts[4]) / 2, accuracy: 0.3, "\(hand.name): halfway to Sharper is about half as sharp")
+            for (index, letter) in block.enumerated() {
+                let drawn = written(letter, hand, seed: index + 1), line = curve(drawn)
+                for least in [-0.01, 0.01] {
+                    let made = LineSmoothing.reshaped(drawn, LineSmoothness(least)) ?? drawn
+                    XCTAssertLessThan(curve(made, step: 0.25).map { distance($0, to: line) }.max()!, 0.25, "\(letter.name), \(hand.name): the least of it, \(least), hardly shows")
+                }
+            }
+        }
+    }
+
+    func testWhatSettingsSavesIsReadBackAndTheOldStopsStillCount() {
+        for hundredth in -100...100 {
+            let level = LineSmoothness(Double(hundredth) / 100)
+            XCTAssertEqual(LineSmoothness(rawValue: level.rawValue), level, level.rawValue)
+            XCTAssertEqual(level == .standard, hundredth == 0)
+        }
+        for (name, level) in [("sharper", LineSmoothness.sharper), ("standard", .standard), ("rounder", .rounder), ("roundest", .roundest)] {
+            XCTAssertEqual(LineSmoothness(rawValue: name), level)
+            XCTAssertEqual(level.rawValue, name, "an older build still reads it")
+        }
+        XCTAssertEqual(LineSmoothness(-7), .sharper)
+        XCTAssertEqual(LineSmoothness(0.004), .standard)
+        XCTAssertEqual(LineSmoothness(.nan), .standard)
+        for word in ["", "smooth", "nan", "inf"] { XCTAssertNil(LineSmoothness(rawValue: word), word) }
     }
 
     /// Below 12 pt a finger leaves too few touches on an arch to tell it from a corner, so there only the Pencil is held to it.
@@ -290,10 +328,10 @@ final class LineSmoothingTests: XCTestCase {
 
     func testTheResultOnScreenIsTheSameAtEveryZoomAndUnderATransform() throws {
         let letter = letters(16, only: ["M"])[0], tremor = letters(16, only: ["e"])[0]
-        for level in [LineSmoothness.sharper, .rounder, .roundest] {
+        for level in [LineSmoothness.sharper, LineSmoothness(-0.4), .rounder, .roundest] {
             for source in [letter, tremor] {
                 let screen = written(source.line, hz: 240, pencil: true)
-                let plain = try XCTUnwrap(LineSmoothing.reshaped(screen, level, zoom: 1).map { curve($0) } ?? (level == .sharper && source.name == "e" ? curve(screen) : nil))
+                let plain = try XCTUnwrap(LineSmoothing.reshaped(screen, level, zoom: 1).map { curve($0) } ?? (level.amount < 0 && source.name == "e" ? curve(screen) : nil))
                 for zoom in [0.5, 1.3, 2, 3] as [CGFloat] {
                     let points = screen.path.map { $0.moved(to: CGPoint(x: $0.location.x / zoom, y: $0.location.y / zoom)) }
                     let page = PKStroke(ink: screen.ink, path: PKStrokePath(controlPoints: points, creationDate: screen.path.creationDate))
@@ -338,7 +376,7 @@ final class LineSmoothingTests: XCTestCase {
         let letter = letters(16, only: ["Z"])[0], loop = letters(16, only: ["e"])[0]
         for source in [letter, loop] {
             let drawn = written(source.line, hz: 240, pencil: true), before = Array(drawn.path)
-            for level in [LineSmoothness.sharper, .rounder, .roundest] {
+            for level in Self.stops + Self.between {
                 guard let made = LineSmoothing.reshaped(drawn, level) else { continue }
                 for point in made.path {
                     if let was = before.first(where: { $0.timeOffset == point.timeOffset }) {
@@ -364,7 +402,7 @@ final class LineSmoothingTests: XCTestCase {
         for (index, letter) in letters(16).enumerated() {
             for hand in Self.hands {
                 let drawn = written(letter, hand, seed: index + 1)
-                for level in [LineSmoothness.sharper, .rounder, .roundest] {
+                for level in Self.stops + Self.between {
                     guard let made = LineSmoothing.reshaped(drawn, level) else { continue }
                     let times = made.path.map(\.timeOffset), name = "\(letter.name), \(hand.name), \(level)"
                     XCTAssertTrue(zip(times, times.dropFirst()).allSatisfy { $1 >= $0 }, "\(name): time never runs back")
@@ -379,9 +417,29 @@ final class LineSmoothingTests: XCTestCase {
         }
     }
 
+    /// A quick flick back as the pen lifts is a cusp whose far side can reach past the last touch.
+    func testALineThatEndsInAFlickBackKeepsItsEnd() {
+        for length in stride(from: 20, through: 21, by: 0.1) as StrideThrough<CGFloat> {
+            for flick in stride(from: 0.8, through: 2.4, by: 0.1) as StrideThrough<CGFloat> {
+                let places = stride(from: 0, through: length, by: 1).map { CGPoint(x: 10 + $0, y: 30) } + [CGPoint(x: 10 + length, y: 30)]
+                    + [flick / 2, flick].map { CGPoint(x: 10 + length - $0, y: 30.05) }
+                let drawn = PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: places.enumerated().map { i, place in
+                    PKStrokePoint(location: place, timeOffset: Double(i) / 240, size: CGSize(width: 3.2, height: 3.2), opacity: 1, force: 0, azimuth: 0, altitude: .pi / 2)
+                }, creationDate: Date(timeIntervalSince1970: 1_790_000_000)))
+                for level in Self.stops + Self.between + [LineSmoothness(-0.01)] {
+                    guard let made = LineSmoothing.reshaped(drawn, level) else { continue }
+                    let name = "\(length) pt and \(flick) back at \(level.amount)"
+                    XCTAssertEqual(made.path.last?.location, drawn.path.last?.location, name)
+                    XCTAssertEqual(made.path.last?.timeOffset, drawn.path.last?.timeOffset, name)
+                    XCTAssertEqual(made.path.map(\.location.x).max() ?? 0, 10 + length, accuracy: 0.6, "\(name): the line still reaches as far")
+                }
+            }
+        }
+    }
+
     func testStrokesItCannotOrNeedNotChangeComeBackAsNil() {
         let letter = letters(16, only: ["Z"])[0], drawn = written(letter.line, hz: 120, merge: 2)
-        for level in LineSmoothness.allCases {
+        for level in Self.stops {
             XCTAssertNil(LineSmoothing.reshaped(PKStroke(ink: drawn.ink, path: drawn.path, transform: .identity, mask: UIBezierPath(rect: CGRect(x: 0, y: 0, width: 500, height: 500))), level),
                          "\(level): a partly erased stroke is left alone")
             for count in 1...3 {
@@ -394,7 +452,7 @@ final class LineSmoothingTests: XCTestCase {
         let even = PKStroke(ink: drawn.ink, path: PKStrokePath(controlPoints: (0...40).map { i in
             PKStrokePoint(location: CGPoint(x: 10 + 2 * CGFloat(i), y: 30), timeOffset: Double(i) / 60, size: CGSize(width: 3.2, height: 3.2), opacity: 1, force: 0, azimuth: 0, altitude: .pi / 2)
         }, creationDate: drawn.path.creationDate))
-        for level in [LineSmoothness.sharper, .rounder, .roundest] { XCTAssertNil(LineSmoothing.reshaped(even, level), "\(level): an even straight line stays as it is") }
+        for level in Self.stops + Self.between { XCTAssertNil(LineSmoothing.reshaped(even, level), "\(level): an even straight line stays as it is") }
         let sharpened = LineSmoothing.reshaped(drawn, .sharper)
         XCTAssertNotNil(sharpened)
         if let sharpened { XCTAssertNil(LineSmoothing.reshaped(sharpened, .sharper), "a sharpened stroke has nothing left to sharpen") }
@@ -417,7 +475,7 @@ final class LineSmoothingTests: XCTestCase {
         odd += block.map { ("\($0.name) on a whiteboard", Array(written($0.line, hz: 240, pencil: true).path)) }
         for (name, points) in odd {
             let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: points, creationDate: date))
-            for level in LineSmoothness.allCases {
+            for level in Self.stops + Self.between {
                 for zoom in [0.25, 1, 3] as [CGFloat] {
                     let once = LineSmoothing.reshaped(stroke, level, zoom: zoom) ?? stroke, twice = LineSmoothing.reshaped(once, level, zoom: zoom) ?? once
                     for made in [once, twice] {

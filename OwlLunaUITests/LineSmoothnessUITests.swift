@@ -57,6 +57,10 @@ final class LineSmoothnessUITests: XCTestCase {
         writeAndUndo(at: "roundest")
     }
 
+    func testStrokesBetweenTheEndsAllLandAndUndoTakesOneAStep() throws {
+        writeAndUndo(at: "0.35")
+    }
+
     func testSharperStrokesAllLandAndUndoTakesOneAStep() throws {
         writeAndUndo(at: "sharper")
     }

@@ -41,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- Line Smoothness slides freely from Sharper to Rounder, with Standard in the middle, instead of settling on one of four stops. What was chosen before is kept.
 - The app opens straight to the library, or to the notebook that was left open. The opening animation is gone.
 - Scribble to Erase is on unless you turn it off in Settings › Apple Pencil.
 - The sidebar's Shelves are now Courses: a folder at the top level is a course and one inside it is a unit. New Course is also in the New menu and on an empty library.

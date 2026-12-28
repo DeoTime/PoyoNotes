@@ -74,7 +74,7 @@ final class LineSmoothnessCanvasTests: XCTestCase {
     }
 
     func testThePageHoldsAStrokeReshapedFromThePassItLandsInAndItsCanvasShowsItOnceAtRest() async throws {
-        for level in [LineSmoothness.sharper, .rounder, .roundest] {
+        for level in [LineSmoothness.sharper, LineSmoothness(-0.4), .rounder, .roundest] {
             set(level)
             let open = try await OpenPage.open(self, ink: [])
             let canvas = open.canvas, drawn = zigzag(at: CGPoint(x: 100, y: 100), stamp: 1), wanted = try reshaped(drawn, on: canvas, level)

@@ -12,6 +12,22 @@ struct StopStrip<Stop: Hashable>: View {
     let high: LocalizedStringKey
     let identifier: String
     @Environment(\.layoutDirection) private var direction
+
+    var body: some View {
+        StripLayout(title: title, readout: name(selection), low: low, high: high) {
+            StopTrack(level: $selection, stops: stops, label: Text(title), value: Text(name(selection)),
+                      identifier: identifier, flipped: direction == .rightToLeft)
+        }
+    }
+}
+
+/// How a Settings strip is laid out: its title and what is chosen over the track, with a word at each end.
+struct StripLayout<Track: View>: View {
+    let title: LocalizedStringKey
+    let readout: String
+    let low: LocalizedStringKey
+    let high: LocalizedStringKey
+    @ViewBuilder let track: Track
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -37,7 +53,7 @@ struct StopStrip<Stop: Hashable>: View {
     }
 
     private var heading: some View {
-        let label = Text(title), readout = Text(name(selection)).foregroundStyle(Color.textSecondary)
+        let label = Text(title), readout = Text(readout).foregroundStyle(Color.textSecondary)
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: Space.x3) {
                 label.lineLimit(1)
@@ -52,11 +68,6 @@ struct StopStrip<Stop: Hashable>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityHidden(true)
-    }
-
-    private var track: some View {
-        StopTrack(level: $selection, stops: stops, label: Text(title), value: Text(name(selection)),
-                  identifier: identifier, flipped: direction == .rightToLeft)
     }
 
     private func end(_ word: LocalizedStringKey) -> some View {
@@ -174,7 +185,7 @@ private struct StopTrack<Stop: Hashable>: View {
 }
 
 /// A tap, or a slide that starts sideways, on the strip. A slide that starts up or down is left to whatever scrolls.
-private struct StripHold: UIGestureRecognizerRepresentable {
+struct StripHold: UIGestureRecognizerRepresentable {
     enum Phase { case tap, began, moved, ended }
 
     let changed: (CGPoint, Phase) -> Void
@@ -195,7 +206,7 @@ private struct StripHold: UIGestureRecognizerRepresentable {
 
 /// Waits until the touch has moved a few points: across, it is a slide and the page around it must not scroll; up or
 /// down, it gives way. Lifted before that, it is a tap.
-private final class StripHoldRecognizer: UIGestureRecognizer {
+final class StripHoldRecognizer: UIGestureRecognizer {
     private(set) var isTap = false
     private var touch: UITouch?
     private var start = CGPoint.zero

@@ -1,6 +1,6 @@
 import PencilKit
 
-/// Reshapes a stroke PencilKit has handed over by moving its control points: sharper puts each corner where its legs meet, rounder rounds it off along them, and loops and curves keep their shape.
+/// Reshapes a stroke PencilKit has handed over by moving its control points: sharper takes each corner towards where its legs meet, rounder rounds it off along them, and loops and curves keep their shape.
 enum LineSmoothing {
     /// Strokes of fewer points than this are left as drawn: dots, ticks and the shortest dashes.
     static let fewestPoints = 4
@@ -8,8 +8,8 @@ enum LineSmoothing {
     /// Whether strokes in `ink` are reshaped at `level`.
     static func applies(to ink: PKInk.InkType, _ level: LineSmoothness) -> Bool {
         switch ink {
-        case .pen, .monoline: level != .standard
-        case .fountainPen: level == .sharper
+        case .pen, .monoline: level.amount != 0
+        case .fountainPen: level.amount < 0
         default: false
         }
     }
@@ -18,6 +18,8 @@ enum LineSmoothing {
     struct Shape: Equatable {
         /// The least turn, in radians, that is taken for a corner.
         var least: CGFloat
+        /// How much of the way a sharpened corner goes from where it was drawn to where its legs meet.
+        var sharpness: CGFloat = 1
         /// How far along each leg from the corner its rounding starts; 0 sharpens the corner instead.
         var reach: CGFloat = 0
         /// The widest a rounded corner's arc may be, so a slight bend is rounded no more than a sharp one.
@@ -30,12 +32,12 @@ enum LineSmoothing {
 
     /// What `level` does; nil for the line as drawn.
     static func shape(_ level: LineSmoothness) -> Shape? {
-        switch level {
-        case .standard: nil
-        case .sharper: Shape(least: .pi * 50 / 180)
-        case .rounder: Shape(least: .pi / 6, reach: 5, radius: 6, share: 0.38, steady: 1.2)
-        case .roundest: Shape(least: .pi / 6, reach: 8, radius: 10, share: 0.45, steady: 1.8)
-        }
+        let amount = CGFloat(level.amount)
+        guard amount != 0 else { return nil }
+        guard amount > 0 else { return Shape(least: .pi * 50 / 180, sharpness: -amount) }
+        // Up from nothing to `rounder`, halfway, and more slowly from there to `roundest`, so letters stay readable.
+        let half = min(amount * 2, 1), rest = max(amount * 2 - 1, 0)
+        return Shape(least: .pi / 6, reach: 5 * half + 3 * rest, radius: 6 * half + 4 * rest, share: 0.38 + 0.07 * rest, steady: 1.2 * half + 0.6 * rest)
     }
 
     /// `stroke` as `level` leaves it, or nil where it stays as drawn. Strengths are in points on the screen, and `zoom` is how many of those a page point takes.
@@ -61,7 +63,7 @@ enum LineSmoothing {
             if shape.steady > 0 { moved = steadied(moved, sigma: shape.steady * unit, keeping: found.filter(\.cusp).map(\.centre), line) }
         } else {
             guard !found.isEmpty else { return nil }
-            moved = sharpened(points, path, line, found, unit: unit)
+            moved = sharpened(points, path, line, found, shape.sharpness, unit: unit)
         }
         guard moved.count >= fewestPoints else { return nil }
         let still = 0.01 * unit
@@ -276,7 +278,8 @@ enum LineSmoothing {
         }
         for tip in tips {
             let into = unit2(offset(q[tip], q[tip - wide])), out = unit2(offset(q[tip + wide], q[tip]))
-            found.append(Corner(start: CGFloat(tip - wide) * h, end: CGFloat(tip + wide) * h, centre: CGFloat(tip) * h, meet: q[tip], tip: q[tip], into: into, out: out,
+            // The last step along the line may be cut short, and a corner ends no further than the line does.
+            found.append(Corner(start: CGFloat(tip - wide) * h, end: min(CGFloat(tip + wide) * h, total), centre: CGFloat(tip) * h, meet: q[tip], tip: q[tip], into: into, out: out,
                                 turn: atan2(into.x * out.y - into.y * out.x, into.x * out.x + into.y * out.y), cusp: true))
         }
         return found.sorted { $0.centre < $1.centre }
@@ -285,7 +288,7 @@ enum LineSmoothing {
     // MARK: Sharper
 
     /// The points with each corner's turning part laid along its legs and the tip given three times, which takes the curve through it; a corner it already passes through is left.
-    private static func sharpened(_ points: [PKStrokePoint], _ path: PKStrokePath, _ line: Touches, _ corners: [Corner], unit: CGFloat) -> [PKStrokePoint] {
+    private static func sharpened(_ points: [PKStrokePoint], _ path: PKStrokePath, _ line: Touches, _ corners: [Corner], _ sharpness: CGFloat, unit: CGFloat) -> [PKStrokePoint] {
         let corners = corners.filter { corner in
             let centre = line.place(corner.centre)
             var at = line.segment(corner.start).0, held = 0
@@ -296,6 +299,7 @@ enum LineSmoothing {
             return held < 3
         }
         guard !corners.isEmpty else { return points }
+        guard sharpness >= 1 else { return partlySharpened(points, path, line, corners, sharpness, unit: unit) }
         var out: [PKStrokePoint] = []
         out.reserveCapacity(points.count + 3 * corners.count)
         var c = 0, tipLaid = false
@@ -331,6 +335,38 @@ enum LineSmoothing {
     private static func tip(_ corner: Corner, _ nib: PKStrokePoint, _ line: Touches) -> [PKStrokePoint] {
         let point = nib.placed(at: line.absolute(corner.tip))
         return [point, point, point]
+    }
+
+    /// The points with each corner's turning part taken `sharpness` of the way from the curve PencilKit drew to the legs and the tip, so that the least of it changes next to nothing.
+    private static func partlySharpened(_ points: [PKStrokePoint], _ path: PKStrokePath, _ line: Touches, _ corners: [Corner], _ sharpness: CGFloat, unit: CGFloat) -> [PKStrokePoint] {
+        func moved(_ x: CGFloat, to target: CGPoint) -> PKStrokePoint {
+            let drawn = line.point(at: x, path), from = drawn.location, to = line.absolute(target)
+            return drawn.placed(at: CGPoint(x: from.x + (to.x - from.x) * sharpness, y: from.y + (to.y - from.y) * sharpness))
+        }
+        /// Along one leg, `a` to `b`, which the line runs from `start` to `end`.
+        func leg(from start: CGFloat, to end: CGFloat, _ a: CGPoint, _ b: CGPoint, _ steps: ClosedRange<Int>, of count: Int) -> [PKStrokePoint] {
+            steps.map { step in
+                let f = CGFloat(step) / CGFloat(count)
+                return moved(start + (end - start) * f, to: CGPoint(x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f))
+            }
+        }
+        func pieces(_ length: CGFloat) -> Int { min(max(Int((length / (0.5 * unit)).rounded(.up)), 2), 32) }
+        var out: [PKStrokePoint] = [], c = 0
+        out.reserveCapacity(points.count + 16 * corners.count)
+        for (i, point) in points.enumerated() {
+            let s = line.s[i]
+            while c < corners.count, s >= corners[c].end {
+                let corner = corners[c], before = pieces(corner.centre - corner.start), after = pieces(corner.end - corner.centre)
+                let tip = moved(corner.centre, to: corner.tip)
+                out += leg(from: corner.start, to: corner.centre, line.place(corner.start), corner.tip, 0...(before - 1), of: before)
+                out += [tip, tip, tip]
+                out += leg(from: corner.centre, to: corner.end, corner.tip, line.place(corner.end), 1...after, of: after)
+                c += 1
+            }
+            if c < corners.count, s > corners[c].start { continue }
+            out.append(point)
+        }
+        return out
     }
 
     // MARK: Rounder

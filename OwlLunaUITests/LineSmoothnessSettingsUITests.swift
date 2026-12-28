@@ -1,11 +1,9 @@
 import XCTest
 
-/// Line Smoothness in Settings: the strip chooses every stop and keeps the choice, and the slip under it keeps what is
+/// Line Smoothness in Settings: the strip slides anywhere between its ends and keeps the choice, and the slip under it keeps what is
 /// written on it until Clear and takes a finger only when Draw With lets fingers draw.
 @MainActor
 final class LineSmoothnessSettingsUITests: XCTestCase {
-    private let stops = ["Sharper", "Standard", "Rounder", "Roundest"]
-
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
@@ -55,43 +53,55 @@ final class LineSmoothnessSettingsUITests: XCTestCase {
         XCTAssertTrue(strip.isHittable && pad.isHittable, "the strip and the slip are on screen")
     }
 
-    /// A stop's mark on the strip: the knob is 14 pt wide and the stops share the rest evenly.
-    private func mark(_ index: Int, on strip: XCUIElement) -> XCUICoordinate {
-        let x = 7 + (strip.frame.width - 14) * CGFloat(index) / CGFloat(stops.count - 1)
+    /// A place on the strip, from -1 at its sharp end to 1 at its round one: the knob is 14 pt wide and slides the rest.
+    private func place(_ value: CGFloat, on strip: XCUIElement) -> XCUICoordinate {
+        let x = 7 + (strip.frame.width - 14) * (value + 1) / 2
         return strip.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: strip.frame.height / 2))
     }
 
-    func testTheStripChoosesEveryStopAndKeepsIt() throws {
+    private func assertReads(_ strip: XCUIElement, _ way: String, about percent: Int, _ message: String, line: UInt = #line) {
+        let value = strip.value as? String ?? "", read = Int(value.filter(\.isNumber)) ?? -1
+        XCTAssertTrue(value.hasPrefix(way) && abs(read - percent) <= 3, "\(message): \(value)", line: line)
+    }
+
+    func testTheStripSlidesAnywhereBetweenItsEndsAndKeepsIt() throws {
         let app = launch()
         var strip = openStrip(app)
         XCTAssertEqual(strip.value as? String, "Standard", "PencilKit's own line to begin with")
 
-        for (index, name) in stops.enumerated() {
-            mark(index, on: strip).tap()
-            XCTAssertEqual(strip.value as? String, name, "tapping its mark chooses \(name)")
-            attach("stop-\(name.lowercased())")
+        place(-1, on: strip).tap()
+        XCTAssertEqual(strip.value as? String, "Sharper 100%")
+        attach("sharpest")
+        place(1, on: strip).tap()
+        XCTAssertEqual(strip.value as? String, "Rounder 100%")
+        attach("roundest")
+        for (value, way, percent) in [(-0.7, "Sharper", 70), (-0.3, "Sharper", 30), (0.25, "Rounder", 25), (0.6, "Rounder", 60)] as [(CGFloat, String, Int)] {
+            place(value, on: strip).tap()
+            assertReads(strip, way, about: percent, "a tap between the ends stays where it is")
         }
-        for (index, name) in stops.enumerated().reversed().dropFirst() {
-            mark(index, on: strip).tap()
-            XCTAssertEqual(strip.value as? String, name, "and back again to \(name)")
-        }
+        place(0, on: strip).tap()
+        XCTAssertEqual(strip.value as? String, "Standard", "tapping its mark goes back to Standard")
 
-        mark(1, on: strip).press(forDuration: 0.05, thenDragTo: mark(3, on: strip), withVelocity: 300, thenHoldForDuration: 0.1)
-        XCTAssertEqual(strip.value as? String, "Roundest", "the knob slides to the far end")
-        mark(3, on: strip).press(forDuration: 0.05, thenDragTo: mark(2, on: strip).withOffset(CGVector(dx: 8, dy: 0)), withVelocity: 300, thenHoldForDuration: 0.1)
-        XCTAssertEqual(strip.value as? String, "Rounder", "let go between two marks, it settles on the nearer")
-        attach("slid-to-rounder")
+        place(0, on: strip).press(forDuration: 0.05, thenDragTo: place(1, on: strip).withOffset(CGVector(dx: 10, dy: 0)), withVelocity: 300, thenHoldForDuration: 0.1)
+        XCTAssertEqual(strip.value as? String, "Rounder 100%", "the knob slides to the far end")
+        // From away from the knob, which then comes under the finger; held by the knob, it trails by what the finger moved before it was a slide.
+        place(0.5, on: strip).press(forDuration: 0.05, thenDragTo: place(0, on: strip).withOffset(CGVector(dx: 3, dy: 0)), withVelocity: 300, thenHoldForDuration: 0.1)
+        XCTAssertEqual(strip.value as? String, "Standard", "let go close by the middle, it is the middle")
+        place(-0.8, on: strip).press(forDuration: 0.05, thenDragTo: place(-0.4, on: strip), withVelocity: 300, thenHoldForDuration: 0.1)
+        assertReads(strip, "Sharper", about: 40, "let go anywhere else, it stays there")
+        let chosen = strip.value as? String
+        attach("slid-between")
 
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(strip.waitForNonExistence(timeout: 5))
         strip = openStrip(app)
-        XCTAssertEqual(strip.value as? String, "Rounder", "the choice is kept when Settings opens again")
+        XCTAssertEqual(strip.value as? String, chosen, "the choice is kept when Settings opens again")
     }
 
     func testTheSlipKeepsWritingUntilClear() throws {
         let app = launch(["-lineSmoothness", "rounder", "-drawingInput", "anyInput"])
         let strip = openStrip(app)
-        XCTAssertEqual(strip.value as? String, "Rounder", "launched with -lineSmoothness rounder, it opens on Rounder")
+        XCTAssertEqual(strip.value as? String, "Rounder 50%", "Rounder as it was saved when there were four stops is halfway")
         let pad = app.element("settings.pencil.smoothness.pad"), clear = app.buttons["settings.pencil.smoothness.clear"]
         XCTAssertEqual(pad.value as? String, "Sample", "before anything is written the slip shows the sample and the hint")
         XCTAssertFalse(clear.exists)
