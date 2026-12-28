@@ -141,7 +141,6 @@ enum SettingsKey {
     static let updatesItself = "updatesItself"
     static let updatesLastLook = "updatesLastLook"
     static let updatesFound = "updatesFound"
-    static let updatesOpened = "updatesOpened"
     /// The build that Later was tapped for, and when.
     static let updatesPutOff = "updatesPutOff"
     static let updatesPutOffAt = "updatesPutOffAt"

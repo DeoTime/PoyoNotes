@@ -430,7 +430,7 @@ final class UpdateTests: XCTestCase {
 
     func testAWindowDoesNotAskALiveContainerThatWouldGetItWrong() async throws {
         let slot = try makeSlot(build: 5), made = try makeArchive(build: 6), opener = Opener()
-        for host in [LiveContainerHost(isFirst: false), LiveContainerHost(restartsApps: true)] {
+        for host in [LiveContainerHost(isFirst: false), LiveContainerHost(isShared: true), LiveContainerHost(restartsApps: true)] {
             let center = try makeCenter(slot, release: made.release, isWindowed: true, host: host) { opener.open($0) }
             center.look()
             await center.finishLooking()
@@ -462,25 +462,44 @@ final class UpdateTests: XCTestCase {
     /// LiveContainer, stopped while it signs the new build, opens it with a new data folder.
     func testAnUpdateCutShortSaysWhereTheNotebooksAre() async throws {
         let slot = try makeSlot(build: 5), folders = temporaryRoot(self).url
-        let old = folders.appending(path: "OLD", directoryHint: .isDirectory), new = folders.appending(path: "NEW", directoryHint: .isDirectory)
-        for folder in [old, new] { try FileManager.default.createDirectory(at: folder.appending(path: "Library"), withIntermediateDirectories: true) }
-        try await makeCenter(slot, release: nil, isWindowed: true, home: old) { _ in true }.handOver()
+        let shared = try XCTUnwrap(UserDefaults(suiteName: "update-\(UUID().uuidString)")), host = LiveContainerHost(shared: shared)
+        func opened(in folder: String, isWindowed: Bool = false, later: TimeInterval = 0) throws -> UpdateCenter {
+            let center = try makeCenter(slot, release: nil, isWindowed: isWindowed, host: host, home: folders.appending(path: folder)) { _ in true }
+            center.findLostFolder(now: .now.addingTimeInterval(later))
+            return center
+        }
+        func list(_ names: String...) throws {
+            try note(slot) {
+                $0["LCDataUUID"] = names[0]
+                $0["LCContainers"] = names.map { ["folderName": $0] }
+            }
+        }
+        try await opened(in: "data", isWindowed: true).handOver()
+        XCTAssertNil(try opened(in: "data").lostFolder, "opened again before it was replaced")
 
-        let empty = try makeCenter(slot, release: nil, home: new)
-        empty.findLostFolder(now: .now.addingTimeInterval(60 * 24 * 3600))
-        XCTAssertNil(empty.lostFolder, "long ago")
-        let lost = try makeCenter(slot, release: nil, home: new)
-        lost.findLostFolder()
-        XCTAssertEqual(lost.lostFolder, "OLD")
-        XCTAssertTrue(try XCTUnwrap(lost.howToFindFolder).contains("OLD"))
+        try fill(slot.live, build: 6)
+        try list("new")
+        for isWindowed in [true, false] {
+            let center = try opened(in: "new", isWindowed: isWindowed)
+            XCTAssertEqual(center.lostFolder, "data")
+            XCTAssertTrue(try XCTUnwrap(center.howToFindFolder).contains("data"))
+        }
+        let told = try opened(in: "new")
+        told.clearHandOver()
+        XCTAssertNil(told.lostFolder)
+        XCTAssertNil(try opened(in: "new").lostFolder, "it was told not to say so again")
 
-        // Opened with the right one again, or after an update that went well, there is nothing to say.
-        let found = try makeCenter(slot, release: nil, home: old)
-        found.findLostFolder()
-        XCTAssertNil(found.lostFolder)
-        let after = try makeCenter(slot, release: nil, home: new)
-        after.findLostFolder()
-        XCTAssertNil(after.lostFolder)
+        // An update that went well, with a second data folder opened first after it.
+        try list("data", "other")
+        try await opened(in: "data", isWindowed: true).handOver()
+        try fill(slot.live, build: 7)
+        XCTAssertNil(try opened(in: "other").lostFolder)
+        try list("other")
+        XCTAssertNil(try opened(in: "other").lostFolder, "one taken away later on purpose")
+
+        try await opened(in: "other", isWindowed: true).handOver()
+        try list("new")
+        XCTAssertNil(try opened(in: "new", later: 60 * 24 * 3600).lostFolder, "long ago")
     }
 
     func testAnAnswerThatIsNotGitHubsIsNotCalledDamage() async throws {

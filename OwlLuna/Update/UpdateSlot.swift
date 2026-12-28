@@ -113,6 +113,13 @@ struct UpdateSlot: Sendable {
         try? Data(String(skipped).utf8).write(to: skippedFile, options: .atomic)
     }
 
+    /// The data folders LiveContainer lists as this app's.
+    var dataFolders: Set<String> {
+        guard let notes = Self.plist(live.appending(path: Self.notes)) else { return [] }
+        let listed = (notes["LCContainers"] as? [[String: Any]] ?? []).compactMap { $0["folderName"] as? String }
+        return Set(listed + [notes["LCDataUUID"] as? String].compactMap(\.self))
+    }
+
     var canGoBack: Bool { Self.build(of: previous) != nil && Self.hasRun(previous) }
 
     var record: Record {

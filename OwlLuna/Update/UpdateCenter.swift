@@ -122,37 +122,37 @@ final class UpdateCenter {
 
     // MARK: An update cut short
 
-    /// Left in the data folder while LiveContainer replaces the app. It writes down which data folders are the app's last of all, so
-    /// stopped before that it opens the app with a new one. The notebooks are still in the old one, which it takes for unused.
-    private struct HandOver: Codable {
-        let app: String
-        let date: Date
-    }
+    // LiveContainer writes down which data folders are the app's last of all, so stopped while it replaces the app it opens the new
+    // version with a new one. The notebooks are still in the old one, which it takes for unused. Which one that is stays in the
+    // settings LiveContainer shares with every app it runs, as a window can't see any data folder but its own.
 
-    private static let handOverFile = "Library/update-handover.json"
+    private var handOverKey: String { "OwlLunaHandOver." + (slot?.live.lastPathComponent ?? "") }
 
     private func noteHandOver() {
-        guard let slot, let data = try? JSONEncoder().encode(HandOver(app: slot.live.lastPathComponent, date: .now)) else { return }
-        try? data.write(to: home.appending(path: Self.handOverFile), options: .atomic)
+        host().shared?.set(["folder": home.lastPathComponent, "build": build, "date": Date.now] as [String: Any], forKey: handOverKey)
     }
 
-    private func clearHandOver() { try? FileManager.default.removeItem(at: home.appending(path: Self.handOverFile)) }
+    func clearHandOver() {
+        host().shared?.removeObject(forKey: handOverKey)
+        lostFolder = nil
+    }
 
-    /// Looks beside this data folder, if it is new, for one that was left in the middle of an update. A window can't see any but its own.
+    /// Whether the folder the last update was asked for in is no longer listed as this app's.
     func findLostFolder(now: Date = .now) {
-        clearHandOver()
-        guard let slot, !isWindowed, !defaults.bool(forKey: SettingsKey.updatesOpened) else { return }
-        let beside = (try? FileManager.default.contentsOfDirectory(at: home.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? []
-        lostFolder = beside.first { folder in
-            guard folder.lastPathComponent != home.lastPathComponent, let data = try? Data(contentsOf: folder.appending(path: Self.handOverFile)),
-                  let left = try? JSONDecoder().decode(HandOver.self, from: data) else { return false }
-            return left.app == slot.live.lastPathComponent && now.timeIntervalSince(left.date) < 30 * 24 * 3600
-        }?.lastPathComponent
-        if lostFolder == nil { defaults.set(true, forKey: SettingsKey.updatesOpened) }
+        guard let slot, let note = host().shared?.dictionary(forKey: handOverKey), let folder = note["folder"] as? String,
+              let date = note["date"] as? Date else { return }
+        let listed = slot.dataFolders
+        guard now.timeIntervalSince(date) < 30 * 24 * 3600 else { return clearHandOver() }
+        if folder == home.lastPathComponent || listed.isEmpty || listed.contains(folder) {
+            // The same build as before: LiveContainer may still be fetching the new one.
+            if note["build"] as? Int != build { clearHandOver() }
+        } else {
+            lostFolder = folder
+        }
     }
 
     var howToFindFolder: String? {
-        lostFolder.map { String(localized: "The last update was cut short, and LiveContainer opened the app with a new, empty data folder. Your notebooks are still in the old one. Close the app. In LiveContainer, open this app's settings, tap Select Unused Containers, choose \($0) and set it as the default container. Don't clean unused data folders before that.") }
+        lostFolder.map { String(localized: "The last update was cut short, and LiveContainer opened the app with a new, empty data folder. Your notebooks are still in the old one. Close the app. In LiveContainer, open this app's settings, tap Select Unused Containers, choose \($0) and tap Done. Then tap it in the list and set it as the default container. Don't clean unused data folders before that.") }
     }
 
     private func sayLost() {
@@ -162,6 +162,7 @@ final class UpdateCenter {
                 guard let self, let words = self.howToFindFolder else { return }
                 guard UIApplication.shared.applicationState == .active, let place = self.placeToAsk(overNotebook: true) else { continue }
                 let alert = UIAlertController(title: String(localized: "Your Notebooks Are in Another Folder"), message: words, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: String(localized: "Don't Show Again"), style: .default) { [weak self] _ in self?.clearHandOver() })
                 alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
                 place.present(alert, animated: true)
                 return
@@ -178,11 +179,14 @@ final class UpdateCenter {
 
     /// Whether the app is kept where every LiveContainer on the iPad lists it, and there is more than one.
     private static func isListedTwice(_ live: URL) -> Bool {
+        isShared(live) && ["livecontainer", "livecontainer2", "livecontainer3"].compactMap { URL(string: "\($0)://") }
+            .filter { UIApplication.shared.canOpenURL($0) }.count > 1
+    }
+
+    fileprivate static func isShared(_ live: URL) -> Bool {
         guard let home = getenv("LC_HOME_PATH").map({ String(cString: $0) }) else { return false }
         let own = URL(filePath: home).appending(path: "Documents/Applications").resolvingSymlinksInPath().path
-        guard live.deletingLastPathComponent().resolvingSymlinksInPath().path != own else { return false }
-        return ["livecontainer", "livecontainer2", "livecontainer3"].compactMap { URL(string: "\($0)://") }
-            .filter { UIApplication.shared.canOpenURL($0) }.count > 1
+        return live.deletingLastPathComponent().resolvingSymlinksInPath().path != own
     }
 
     /// What was fetched before is still good, if it is newer than this.
@@ -437,9 +441,10 @@ final class UpdateCenter {
     var obstacle: String? {
         guard isWindowed else { return nil }
         let host = self.host()
-        // Only the first one installs apps, and it may not know of the data folders another one has made.
-        if isListedTwice || !host.isFirst {
-            return String(localized: "Only an app that is in the first LiveContainer alone can be updated in a window. Open it full screen from LiveContainer's list and update it there.")
+        // Only the first one installs apps, and it may not know of the data folders another one has made. Nor does it let a data
+        // folder that a shared app lost be chosen again.
+        if host.isShared || !host.isFirst {
+            return String(localized: "An app that is shared between LiveContainers, or in another one than the first, can't be updated in a window. Open it full screen from LiveContainer's list and update it there.")
         }
         // It would open the old version again while that is being replaced.
         if host.restartsApps {
@@ -504,13 +509,21 @@ final class UpdateCenter {
 struct LiveContainerHost {
     /// The first LiveContainer on the iPad, which is the one that installs apps.
     var isFirst = true
+    /// The app is kept where every LiveContainer lists it.
+    var isShared = false
     /// An app that closes in a window is opened again at once.
     var restartsApps = false
+    /// The settings every LiveContainer and the apps in its windows can read.
+    var shared: UserDefaults?
 
     @MainActor static var current: LiveContainerHost {
         let scheme = ask("lcAppUrlScheme") as? String, shared = ask("lcSharedDefaults") as? UserDefaults
         return LiveContainerHost(isFirst: !["livecontainer2", "livecontainer3"].contains(scheme),
-                                 restartsApps: ["LCSkipTerminatedScreen", "LCRestartTerminatedApp"].allSatisfy { shared?.bool(forKey: $0) == true })
+                                 isShared: UpdateCenter.isShared(Bundle.main.bundleURL),
+                                 // Not in windows of the system's own, which are mode 1.
+                                 restartsApps: shared?.integer(forKey: "LCMultitaskMode") != 1
+                                     && ["LCSkipTerminatedScreen", "LCRestartTerminatedApp"].allSatisfy { shared?.bool(forKey: $0) == true },
+                                 shared: shared)
     }
 
     private static func ask(_ name: String) -> AnyObject? {
