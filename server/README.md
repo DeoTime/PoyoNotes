@@ -73,6 +73,8 @@ Whoever has it can read every note on the server and send PDFs to the iPad, from
 
 A desktop can't change or delete a note. The one thing it can add is a PDF: choose it under Send to iPad, or drop it anywhere on the page, and pick a course. It waits here, up to 50 of them and 200 MB each, until the app is next open on an iPad, which makes a notebook of it.
 
+The arrow at the top of an open notebook downloads it as a PDF, offline too. Its pages are the pictures the iPad sent, so for sharp ink at any size and words that can be searched, export it on the iPad.
+
 A desktop keeps the notes and every page's picture in the browser's storage, unencrypted like any other file of yours, so connect only computers you trust. Disconnect erases that copy, and so does revoking the desktop, the next time it is online.
 
 ## Look after it

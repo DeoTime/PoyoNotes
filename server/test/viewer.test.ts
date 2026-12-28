@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
+import { inflateSync } from 'node:zlib'
 // @ts-ignore: the viewer is plain JavaScript
 import { build, parse, Unsupported } from '../web/math.js'
 // @ts-ignore
@@ -8,6 +9,9 @@ import { addDays, answerRuns, cloth, Courses, dueText, filesOf, findIn, groupHom
 
 // @ts-ignore
 import { Copy } from '../web/copy.js'
+// @ts-ignore
+import { fetchPictures, fileName, makePDF, readPNG } from '../web/pdf.js'
+import { drawPage } from '../tools/pictures.ts'
 // @ts-ignore
 import { homework } from '../web/views.js'
 // @ts-ignore
@@ -334,4 +338,79 @@ test('one that is cancelled goes no further', async t => {
   assert.equal(got.posts.length, 0)
   assert.ok(got.pieces <= 2)
   assert.equal(sender.items.length, 0)
+})
+
+// MARK: Downloading a notebook as a PDF
+
+const written = async (blob: Blob) => Buffer.from(await blob.arrayBuffer())
+
+test('a page’s PNG goes into a PDF as it is, and only the kinds that can', () => {
+  const png = drawPage(['x = 2'], { width: 60, height: 40 }), found = readPNG(new Uint8Array(png))
+  assert.deepEqual([found.width, found.height, found.channels], [60, 40, 3])
+  assert.equal(inflateSync(Buffer.concat(found.data)).length, 40 * (1 + 60 * 3))
+  const changed = (at: number, value: number) => { const copy = new Uint8Array(png); copy[at] = value; return copy }
+  assert.equal(readPNG(changed(24, 16)), null, 'sixteen bits')
+  for (const colour of [3, 4, 6]) assert.equal(readPNG(changed(25, colour)), null, `colour type ${colour}`)
+  assert.equal(readPNG(changed(28, 1)), null, 'interlaced')
+  assert.equal(readPNG(new Uint8Array(png.subarray(0, png.length - 20))), null, 'cut short')
+  assert.equal(readPNG(changed(0, 0)), null, 'no PNG')
+  assert.equal(readPNG(new Uint8Array()), null)
+})
+
+test('a PDF has a page for each, of its own size, and a table that finds every part', async () => {
+  const picture = readPNG(new Uint8Array(drawPage(['1'], { width: 60, height: 40 })))
+  const jpeg = { width: 5, height: 4, channels: 3, isJPEG: true, data: [new Uint8Array([0xff, 0xd8, 0xff, 0xd9])] }
+  const bytes = await written(makePDF('Unité (3) ∫', [{ width: 612, height: 792, picture }, { width: 595.276, height: 841.89, picture: null }, { width: 28_800, height: 14_400, picture: jpeg }]))
+  const text = bytes.toString('latin1')
+  assert.ok(text.startsWith('%PDF-1.7\n') && text.endsWith('%%EOF\n'))
+  assert.deepEqual(text.match(/\/MediaBox \[[^\]]*\]/g), ['/MediaBox [0 0 612 792]', '/MediaBox [0 0 595.28 841.89]', '/MediaBox [0 0 14400 7200]'])
+  assert.match(text, /\/Count 3 \/Kids \[4 0 R 7 0 R 10 0 R\]/)
+  const title = /\/Title <FEFF([0-9a-f]*)>/.exec(text)![1]
+  assert.equal(Buffer.from(title, 'hex').swap16().toString('utf16le'), 'Unité (3) ∫')
+  const table = Number(/startxref\n(\d+)\n/.exec(text)![1])
+  assert.ok(text.startsWith('xref\n0 13\n', table))
+  const rows = text.slice(table + 'xref\n0 13\n'.length).match(/.{18} \n/g)!.slice(0, 13)
+  assert.equal(rows.length, 13)
+  rows.slice(1).forEach((row, index) => assert.ok(text.startsWith(`${index + 1} 0 obj\n`, Number(row.slice(0, 10))), `object ${index + 1}`))
+  for (const { index, 1: length } of text.matchAll(/\/Length (\d+) >>\nstream\n/g)) assert.ok(text.startsWith('\nendstream', index! + `/Length ${length} >>\nstream\n`.length + Number(length)))
+  assert.equal(text.match(/DCTDecode/g)!.length, 1)
+})
+
+test('the pictures come in the order of the pages, with a gap for one that isn’t there', async t => {
+  const hash = (digit: number) => String(digit).repeat(64), sizes = [30, 20, 10]
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    const digit = Number(path.at(-1))
+    // The first one asked for is the last to come.
+    await new Promise(resolve => setTimeout(resolve, 30 - digit * 3))
+    return digit === 9 ? new Response('{}', { status: 404 }) : new Response(drawPage([], { width: sizes[digit], height: 10 }))
+  })
+  const pages = [0, 1, 9, 2].map(digit => ({ image: { sha256: hash(digit) } })), seen: number[] = []
+  const pictures = await fetchPictures([...pages, { image: null }], (done: number) => seen.push(done))
+  assert.deepEqual(pictures.map((picture: any) => picture?.width ?? null), [30, 20, null, 10, null])
+  assert.deepEqual(seen, [1, 2, 3, 4, 5])
+})
+
+test('no PDF is made of what couldn’t be fetched', async t => {
+  const pages = Array.from({ length: 9 }, () => ({ image: { sha256: '0'.repeat(64) } }))
+  t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 502 }))
+  await assert.rejects(fetchPictures(pages), /502/)
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Failed to fetch') })
+  await assert.rejects(fetchPictures(pages), TypeError)
+})
+
+test('nothing is heard of the other pages once one has failed', async t => {
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    if (path.endsWith('0')) throw new TypeError('Failed to fetch')
+    await new Promise(resolve => setTimeout(resolve, 10))
+    return new Response(drawPage([], { width: 10, height: 10 }))
+  })
+  const seen: number[] = []
+  await assert.rejects(fetchPictures([0, 1, 2, 3, 4, 5].map(digit => ({ image: { sha256: String(digit).repeat(64) } })), (done: number) => seen.push(done)), TypeError)
+  await new Promise(resolve => setTimeout(resolve, 40))
+  assert.deepEqual(seen, [])
+})
+
+test('a title makes a file name that Windows takes', () => {
+  for (const [title, name] of [['Unit 3', 'Unit 3.pdf'], ['p. 84 #1-9: a/b?', 'p. 84 #1-9 a b.pdf'], ['  ...  ', 'Notebook.pdf'], ['', 'Notebook.pdf'], ['a\nb', 'a b.pdf'], ['Été 数学 📐', 'Été 数学 📐.pdf']]) assert.equal(fileName(title), name)
+  assert.equal(fileName('📐'.repeat(200)), `${'📐'.repeat(120)}.pdf`)
 })

@@ -1,6 +1,7 @@
 // An open notebook: every page in one long column, with zoom, a way to any page, and what was said and marked beside it.
-import { formula, h, icon, iconButton, picture } from './parts.js'
-import { cloth, lengthText } from './text.js'
+import { formula, h, icon, iconButton, picture, question } from './parts.js'
+import { fetchPictures, fileName, makePDF, save } from './pdf.js'
+import { cloth, counted, lengthText } from './text.js'
 import { notebookLink } from './views.js'
 
 const STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]
@@ -13,6 +14,34 @@ const GAP = 24
 let zoom = 0
 let isPanelOpen = false
 const textShown = new Set()
+
+/** How much of a PDF is made, from 0 to 1, or null. It goes on while the notebook is drawn again or another is opened. */
+let made = null
+let downloadButton = null
+
+function showMade(part) {
+  made = part
+  if (!downloadButton) return
+  downloadButton.setAttribute('aria-disabled', String(made !== null))
+  downloadButton.replaceChildren(made === null ? icon('download') : `${Math.floor(made * 100)}%`)
+}
+
+async function download(app, title, pages) {
+  if (made !== null) return
+  showMade(0)
+  app.say('Making the PDF')
+  try {
+    const pictures = await fetchPictures(pages, done => showMade(done / pages.length)).catch(() => null)
+    if (!pictures) return void question('The PDF couldn’t be made', 'Not every page is saved on this computer, and the server couldn’t be reached. Try again when this computer is online.', 'OK', 'primary')
+    const missing = pictures.filter(picture => !picture).length
+    if (missing === pages.length) return void question('There is nothing to download yet', 'The iPad hasn’t sent the pictures of these pages. Open the app on it and wait a moment.', 'OK', 'primary')
+    if (missing > 0 && !await question(`${counted(missing, 'page isn’t', 'pages aren’t')} here yet`, 'The iPad hasn’t sent everything. What is missing would be blank in the PDF.', 'Download Anyway', 'primary')) return
+    save(makePDF(title, pages.map((page, index) => ({ width: page.width || 612, height: page.height || 792, picture: pictures[index] }))), fileName(title))
+    app.say(`${title} was downloaded as a PDF`)
+  } finally {
+    showMade(null)
+  }
+}
 
 export function reader(app, id, start, recording) {
   const notebook = app.copy.notebooks.get(id)
@@ -145,11 +174,13 @@ export function reader(app, id, start, recording) {
     ].filter(part => part)
   }
 
+  downloadButton = pages.length > 0 ? iconButton('download', 'Download as a PDF', () => download(app, view.title || 'Untitled', pages), { 'data-key': 'download' }) : null
+  showMade(made)
   const bar = h('header', { class: 'bar' },
     h('a', { class: 'bar-icon', href: course ? `#/course/${course.id}` : '#/', title: 'Back (Esc)', 'aria-label': course ? `Back to ${course.name}` : 'Back to All Notebooks' }, icon('back')),
     h('div', { class: 'bar-title' }, course && h('span', { class: 'spine', cloth: cloth(course.color) }), h('h1', { tabindex: '-1', title: view.title }, view.title || 'Untitled')),
     pages.length > 0 && h('div', { class: 'group plate' }, iconButton('back', 'Previous page (←)', () => go(at - 1)), number, h('span', { class: 'of' }, `of ${pages.length}`), iconButton('next', 'Next page (→)', () => go(at + 1))),
-    pages.length > 0 && h('div', { class: 'group plate zoom' }, iconButton('minus', 'Smaller (−)', () => step(-1)), percent, iconButton('plus', 'Larger (+)', () => step(1)), fit), panelButton)
+    pages.length > 0 && h('div', { class: 'group plate zoom' }, iconButton('minus', 'Smaller (−)', () => step(-1)), percent, iconButton('plus', 'Larger (+)', () => step(1)), fit), downloadButton, panelButton)
   const element = h('div', { class: 'reader' }, bar, h('div', { class: 'reader-body' }, desk, panel))
 
   // MARK: Living on the page

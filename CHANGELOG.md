@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Scribbling over a formula or typed text with a pen deletes it, as it does ink. One Undo brings everything back.
 - Check Homework goes through every page of a notebook you have added as homework, such as a worksheet from a PDF. OpenAI finds the mistakes and sorts them by kind and topic; each says what went wrong, keeps the right answer folded away, and can be sorted again, struck out or put in the book of wrong questions. It only runs when you tap it.
 - Mistake Analysis on a course’s page adds those up: the kinds and topics that go wrong most, what to work on first, and how it changes from one homework to the next.
+- The notes server’s web page downloads an open notebook as a PDF, offline too.
 - Check My Work takes any subject: chemistry with its Lewis structures and equations, physics, biology, written answers, languages and drawings. OpenAI checks what isn’t maths, names every mistake it finds, and the app says that only OpenAI did. If a printed question was circled with the work, it is read too. It has a button of its own beside Solve.
 - Math Pen, Solve and Turn into Formula tell chemistry from maths. Lewis structures and other drawings stay as ink, and a reaction written along a line is set with its arrow and upright symbols.
 - Solve and Check My Work have OpenAI check what this device can't, such as integrals, limits and inequalities, and say that it did. They said “couldn't check this one”.

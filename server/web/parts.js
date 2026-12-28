@@ -19,7 +19,7 @@ const SHAPES = {
   search: 'M9 4a5 5 0 1 0 0 10A5 5 0 0 0 9 4m3.6 8.6L17 17', menu: 'M3 5h14M3 10h14M3 15h14', close: 'M5 5l10 10M15 5L5 15', minus: 'M4 10h12', plus: 'M4 10h12M10 4v12',
   back: 'M12 4l-6 6 6 6', next: 'M8 4l6 6-6 6', books: 'M4 3v14M4 3h4v14H4M8 5h4v12H8M12.5 5.5l3.4-.8L18 16.2l-3.4.8z', list: 'M3 5l1.5 1.5L7 4M3 12l1.5 1.5L7 11M10 5.5h7M10 12.5h7',
   cross: 'M4 3h12v14H4zM7.5 7.5l5 5M12.5 7.5l-5 5', cards: 'M3 7h11v9H3zM6 7V4h11v9h-3', panel: 'M3 4h14v12H3zM12 4v12', mark: 'M6 3h8v14l-4-3.5L6 17z',
-  done: 'M4 10.5l4 4 8-9', send: 'M10 13V3M6 7l4-4 4 4M3 12v5h14v-5', sound: 'M3 8v4M6.5 5v10M10 3v14M13.5 6v8M17 8.5v3', help: 'M7.5 7.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M10 14.5v.5', fit: 'M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4',
+  done: 'M4 10.5l4 4 8-9', send: 'M10 13V3M6 7l4-4 4 4M3 12v5h14v-5', download: 'M10 3v10M6 9l4 4 4-4M3 12v5h14v-5', sound: 'M3 8v4M6.5 5v10M10 3v14M13.5 6v8M17 8.5v3', help: 'M7.5 7.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.7M10 14.5v.5', fit: 'M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4',
 }
 
 export function icon(name) {
@@ -70,12 +70,12 @@ export function chooser(label, options, value, onchoose) {
 }
 
 /** A dialog that Escape and Cancel close. Gives whether the main button was pressed. */
-export function question(title, text, action) {
+export function question(title, text, action, look = 'destructive') {
   return new Promise(resolve => {
     const dialog = h('dialog', { class: 'notice', 'aria-labelledby': 'notice-title' },
       h('h2', { id: 'notice-title' }, title), h('p', {}, text),
       h('div', { class: 'notice-buttons' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
-        h('button', { type: 'button', class: 'button destructive', onclick: () => dialog.close('yes') }, action)))
+        h('button', { type: 'button', class: `button ${look}`, onclick: () => dialog.close('yes') }, action)))
     dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue === 'yes') })
     document.body.append(dialog)
     dialog.showModal()
