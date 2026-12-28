@@ -69,6 +69,9 @@ final class ServerInbox {
         }
     }
 
+    /// Not while the app is away, for one.
+    var isAsking: Bool { isOn }
+
     func stop() {
         isOn = false
         loop?.cancel()

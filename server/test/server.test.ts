@@ -725,8 +725,8 @@ test('a desktop has the iPad sync at once, and hears how far it got', async t =>
   assert.deepEqual(first, { n: 0, id: null, state: 'none', problem: null })
 
   const waiting = ipad.ask('POST', '/v1/inbox/take?wait=20&sync=1'), hearing = news(0)
-  const { id } = is(await desk.ask('POST', '/viewer/sync', {}), 200)
-  assert.deepEqual(is(await waiting, 200), { files: [], sync: id })
+  assert.deepEqual(is(await desk.ask('POST', '/viewer/sync', {}), 200), { n: 1, isBusy: false, isOld: false })
+  const id = is(await waiting, 200).sync as string
   // Told of at once, and of a step that was taken before it asked again.
   assert.equal((await hearing).id, id)
   assert.deepEqual(await news(1), { n: 2, id, state: 'heard', problem: null })
@@ -741,22 +741,27 @@ test('a desktop has the iPad sync at once, and hears how far it got', async t =>
   assert.deepEqual(is(await ipad.ask('POST', '/v1/inbox/take?sync=1'), 200), { files: [] })
 })
 
-test('a sync asked for again, too late, by a stranger or of an older app', async t => {
+test('a sync asked for twice, too late, by a stranger or of an older app', async t => {
   let now = Date.now()
   const { base, store, paired } = await serve(t)
   t.mock.method(store as any, 'now', () => now)
   const desk = await desktop(base, store.makeCode()), ipad = await paired()
-  const ask = async () => is(await desk.ask('POST', '/viewer/sync', {}), 200).id as string
-  const first = await ask()
+  const ask = async () => is(await desk.ask('POST', '/viewer/sync', {}), 200)
+  assert.deepEqual(await ask(), { n: 1, isBusy: false, isOld: false })
+  assert.equal((await ask()).n, 1, 'one that nobody took up does for both')
   assert.deepEqual(is(await ipad.ask('POST', '/v1/inbox/take'), 200), { files: [] }, 'an older app isn’t told what it can’t do')
-  assert.equal(is(await ipad.ask('POST', '/v1/inbox/take?sync=1'), 200).sync, first)
-  const second = await ask()
+  assert.ok((await ask()).isOld)
+  const first = is(await ipad.ask('POST', '/v1/inbox/take?sync=1'), 200).sync as string
+  assert.deepEqual(await ask(), { n: 3, isBusy: true, isOld: false }, 'something may have been written since')
+  const second = store.sync.id as string
   is(await ipad.ask('POST', `/v1/sync/${first}/done`, { json: {} }), 200)
   assert.equal(store.sync.state, 'asked', 'the first says nothing of the second')
+  assert.ok(!(await ask()).isBusy)
   assert.equal(is(await ipad.ask('POST', '/v1/inbox/take?sync=1'), 200).sync, second)
-  await ask()
+  assert.equal((await ask()).n, 5)
   now += 6 * 60_000
   assert.deepEqual(is(await ipad.ask('POST', '/v1/inbox/take?sync=1'), 200), { files: [] }, 'it has long sent everything by itself')
+  assert.deepEqual(await ask(), { n: 6, isBusy: false, isOld: false }, 'nor is one that is long gone at work')
 
   is(await desk.ask('POST', '/viewer/sync', {}, { 'Sec-Fetch-Site': 'cross-site' }), 403)
   is(await ipad.ask('POST', '/viewer/sync', { json: {} }), 403)

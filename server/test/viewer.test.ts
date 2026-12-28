@@ -345,34 +345,34 @@ test('one that is cancelled goes no further', async t => {
 // MARK: Sync Now
 
 /** The page's button, with a server that takes the wish and a clock of its own. */
-function makeSync(t: TestContext, before: () => void = () => {}) {
-  let asked = 0
+function makeSync(t: TestContext, reply: () => object | Promise<object> = () => ({})) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
+  const copy = { sync: { n: 0, id: null, state: 'none', problem: null } as any, isTaking: false, wakes: 0, wakeUp() { copy.wakes++ } }, said: string[] = []
   t.mock.method(globalThis, 'fetch', async () => {
-    const id = `s${++asked}`
-    before()
-    return new Response(JSON.stringify({ id }))
+    const n = ++copy.sync.n
+    Object.assign(copy.sync, { state: 'asked', problem: null })
+    return new Response(JSON.stringify({ n, isBusy: false, isOld: false, ...await reply() }))
   })
-  const copy = { sync: { n: 0, id: null, state: 'none', problem: null } as any, wakes: 0, wakeUp() { copy.wakes++ } }, said: string[] = []
   const sync: any = new SyncNow(copy, () => said.push(sync.text))
-  return { copy, said, sync, tell: (state: string, problem: string | null = null, id = `s${asked}`) => { copy.sync = { n: copy.sync.n + 1, id, state, problem }; sync.hear() } }
+  return { copy, said, sync, tell: (state: string, problem: string | null = null, n = copy.sync.n + 1) => { copy.sync = { n, state, problem }; sync.hear() } }
 }
 
 test('Sync Now follows the iPad until it is done', async t => {
   const { copy, said, sync, tell } = makeSync(t)
   await sync.run()
   assert.equal(copy.wakes, 1)
-  tell('done', null, 'an older one')
-  assert.equal(sync.state, 'asking')
+  tell('done', null, 0)
+  assert.equal(sync.state, 'asking', 'that was an older one')
+  copy.sync.n = 1
   tell('heard')
   // Longer than the iPad has to answer.
   t.mock.timers.tick(60_000)
-  tell('heard')
+  sync.hear()
   tell('done')
   assert.deepEqual(said, ['Asking the iPad…', 'The iPad is sending…', 'Everything is up to date'])
   assert.ok(!sync.isLate && sync.state === null)
-  t.mock.timers.tick(600_000)
-  assert.equal(said.length, 3, 'nothing is left running')
+  t.mock.timers.tick(60_000)
+  assert.equal(sync.text, '', 'no longer news')
 
   await sync.run()
   tell('done', 'unsaved')
@@ -380,29 +380,72 @@ test('Sync Now follows the iPad until it is done', async t => {
   assert.ok(sync.isLate)
 })
 
-test('Sync Now says when nobody answers, and can be pressed again', async t => {
-  const { sync, tell } = makeSync(t)
+test('Sync Now says when nobody answers, and late news corrects it', async t => {
+  const { copy, sync, tell } = makeSync(t)
   await sync.run()
   await sync.run()
+  assert.equal(copy.sync.n, 1, 'one at a time')
+  copy.isTaking = true
+  t.mock.timers.tick(15_000)
+  assert.equal(sync.state, 'asking', 'nothing is heard while notes are fetched')
+  copy.isTaking = false
   t.mock.timers.tick(15_000)
   assert.match(sync.text, /didn’t answer/)
-  tell('done')
-  assert.match(sync.text, /didn’t answer/, 'too late to count')
-  await sync.run()
   tell('heard')
+  assert.equal(sync.state, 'sending')
   t.mock.timers.tick(180_000)
   assert.match(sync.text, /still sending/)
+  sync.hear()
+  assert.equal(sync.state, null, 'nothing new')
+  tell('done')
+  assert.equal(sync.text, 'Everything is up to date')
 })
 
-test('Sync Now hears an answer that is quicker than the server’s own, and of a server that is away', async t => {
-  const quick = makeSync(t, () => quick.tell('done'))
+test('Sync Now shares the iPad with other computers', async t => {
+  const { sync, tell } = makeSync(t, () => ({ isBusy: true }))
+  await sync.run()
+  assert.equal(sync.state, 'sending', 'at work on one from before')
+  t.mock.timers.tick(60_000)
+  tell('heard')
+  // Another computer asks, which leaves this one waiting for the iPad's next round.
+  tell('asked')
+  assert.equal(sync.state, 'sending')
+  tell('heard')
+  tell('done')
+  assert.equal(sync.text, 'Everything is up to date')
+})
+
+test('Sync Now with a quick iPad, an older app, a server that is away and one left behind', async t => {
+  const quick = makeSync(t, () => { quick.tell('done'); return {} })
   await quick.sync.run()
   assert.equal(quick.sync.text, 'Everything is up to date')
+
   t.mock.reset()
-  const away = makeSync(t, () => { throw new TypeError('Failed to fetch') })
+  const old = makeSync(t, () => ({ isOld: true }))
+  await old.sync.run()
+  assert.match(old.sync.text, /needs its update/)
+
+  t.mock.reset()
+  let fail = (_: Error) => {}, count = 0
+  const away = makeSync(t, () => count++ === 0 ? new Promise((_, reject) => { fail = reject }) : {})
+  const first = away.sync.run()
+  await Promise.resolve()
+  t.mock.timers.tick(15_000)
   await away.sync.run()
-  assert.equal(away.sync.text, 'The server couldn’t be reached.')
-  assert.ok(away.sync.isLate && away.sync.state === null)
+  away.tell('heard')
+  fail(new TypeError('Failed to fetch'))
+  await first
+  assert.equal(away.sync.state, 'sending', 'an earlier press says nothing of this one')
+  away.sync.reset()
+  assert.ok(away.sync.text === '' && away.sync.state === null)
+  t.mock.timers.tick(600_000)
+  assert.equal(away.sync.text, '')
+
+  t.mock.reset()
+  const gone = makeSync(t, () => { throw new TypeError('Failed to fetch') })
+  await gone.sync.run()
+  assert.equal(gone.sync.text, 'The server couldn’t be reached.')
+  assert.ok(gone.sync.isLate && gone.sync.state === null)
 })
 
 // MARK: Downloading a notebook as a PDF

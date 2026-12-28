@@ -257,10 +257,11 @@ function routes(limiter: Limiter): Route[] {
     } },
     // A POST, because it is this iPad's to bring in from then on.
     { method: 'POST', path: /^\/v1\/inbox\/take$/, name: '/v1/inbox/take', who: 'ipad', run: async call => {
-      const { res, url, store, device } = call, until = performance.now() + waitOf(url)
+      const { res, url, store, device } = call, until = performance.now() + waitOf(url), canSync = url.searchParams.get('sync') === '1'
+      // An app from before desktops could ask for a sync doesn't say that it can.
+      if (!canSync) store.meetOlder()
       for (;;) {
-        // An app from before desktops could ask for a sync doesn't say that it can.
-        const files = store.take(device.id), sync = url.searchParams.get('sync') === '1' ? store.hearSync(device.id) : null, left = until - performance.now()
+        const files = store.take(device.id), sync = canSync ? store.hearSync(device.id) : null, left = until - performance.now()
         // What this iPad sends itself is a change too, so it goes on waiting after one.
         if (files.length > 0 || sync || left <= 0 || store.isStopping) return send(res, 200, { files, ...sync ? { sync } : {} })
         if (!await changed(call, 'ipad', left)) return
@@ -317,7 +318,7 @@ function routes(limiter: Limiter): Route[] {
     // Nothing of the notes: the iPad is only asked to send what it would send a little later by itself.
     { method: 'POST', path: /^\/viewer\/sync$/, name: '/viewer/sync', who: 'viewer', run: ({ req, res, store }) => {
       sameSite(req)
-      send(res, 200, { id: store.askSync() })
+      send(res, 200, store.askSync())
     } },
 
     // The only things a desktop can add: PDFs, which stay apart from the notes until an iPad makes a notebook of each.

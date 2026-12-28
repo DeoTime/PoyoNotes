@@ -51,7 +51,8 @@ final class SyncNow {
         let outcome = server.outcome
         var fetched = await fetching.value
         // Sending can take minutes, and the server may have been out of reach for a moment only.
-        if case .failed = fetched, outcome == .done { fetched = await fetch() }
+        // Not once the app was left, which has the inbox start afresh on coming back.
+        if case .failed = fetched, outcome == .done, inbox.isAsking { fetched = await fetch() }
         // PDFs that came in have said so by now. What follows takes their slip's place, so it says it too.
         let arrival = inbox.arrival == last ? nil : inbox.arrival
         if let trouble = problem(isSaved: isSaved, outcome: outcome, fetched: fetched) {

@@ -31,15 +31,19 @@ const app = {
   say(text) { said.textContent = text },
 }
 
-app.sync = new SyncNow(app.copy, () => { drawFoot(); app.say(app.sync.text) })
+app.sync = new SyncNow(app.copy, () => { drawFoot(); if (app.sync.text) app.say(app.sync.text) })
+app.copy.onSync = () => app.sync.hear()
 
 // MARK: The frame
 
-let sidebar, foot, field, isPaired = false
+let sidebar, foot, syncButton, syncNote, field, isPaired = false
 
 function frame() {
   sidebar = h('nav', { class: 'side-nav', 'aria-label': 'Library' })
-  foot = h('div', { class: 'side-foot' })
+  foot = h('div')
+  // Never drawn again, so that it keeps the focus. Not disabled while it runs, for the same reason.
+  syncButton = h('button', { type: 'button', class: 'button small sync-now', title: 'Have the iPad save and send right now', onclick: () => app.sync.run() }, icon('sync'), 'Sync Now')
+  syncNote = h('p', { class: 'quiet' })
   let timer
   const find = () => {
     clearTimeout(timer)
@@ -62,7 +66,9 @@ function frame() {
     h('div', { class: 'top' }, iconButton('menu', 'Menu', () => openMenu(!root.classList.contains('open')), { id: 'menu', 'aria-expanded': 'false', 'aria-controls': 'side' }), h('span', { class: 'top-title' }, 'OwlLuna'),
       iconButton('search', 'Search', () => { openMenu(true); field.focus() })),
     h('div', { class: 'side', id: 'side' }, h('a', { class: 'mark', href: '#/' }, h('img', { src: '/icon-192.png', alt: '', draggable: 'false', width: '36', height: '36' }), 'OwlLuna'),
-      h('div', { class: 'field' }, icon('search'), field), sidebar, foot),
+      h('div', { class: 'field' }, icon('search'), field), sidebar,
+      h('div', { class: 'side-foot' }, foot, syncButton, syncNote,
+        h('div', { class: 'foot-buttons' }, h('button', { type: 'button', class: 'quiet-button', onclick: showKeys }, 'Keys'), h('button', { type: 'button', class: 'quiet-button', onclick: leave }, 'Disconnect…')))),
     h('div', { class: 'shade', onclick: () => openMenu(false) }), app.main)
 }
 
@@ -95,17 +101,16 @@ function drawFoot() {
   const { online, meta, pictures, isRead } = app.copy
   const seen = meta.ipad ? new Date(meta.ipad.seenAt) : null, sent = meta.ipad?.sentAt ? new Date(meta.ipad.sentAt) : null
   const saved = pictures.full ? 'This browser has no room for all the pages.' : pictures.have < pictures.all ? `Saving pages, ${pictures.have} of ${pictures.all}` : online ? 'Saved here for offline reading' : 'Reading the copy on this computer'
-  const { sync } = app, hasFocus = document.activeElement?.dataset?.key === 'sync'
-  // Not disabled while it runs, which would take the focus from it.
-  const syncButton = h('button', { type: 'button', class: 'button small sync-now', 'data-key': 'sync', 'aria-disabled': String(sync.state !== null), title: 'Have the iPad save and send right now', onclick: () => sync.run() }, icon('sync'), 'Sync Now')
   const thread = h('progress', { max: pictures.all || 1, value: pictures.have, 'aria-label': 'Pages saved on this computer' })
   foot.replaceChildren(...[
     h('p', { class: 'status' }, h('span', { class: `light${online ? '' : ' off'}` }), h('span', {}, !online ? 'Offline' : seen ? `iPad last connected ${timeText(seen)}` : isRead ? 'No iPad is connected yet' : 'Connecting…')),
     sent && h('p', { class: 'quiet' }, `Last change ${timeText(sent)}`), isRead && h('p', { class: 'quiet' }, saved), ...pictures.have < pictures.all ? [thread] : [],
-    syncButton, sync.text && h('p', { class: `quiet${sync.isLate ? ' late' : ''}` }, sync.text),
-    h('div', { class: 'foot-buttons' }, h('button', { type: 'button', class: 'quiet-button', onclick: showKeys }, 'Keys'), h('button', { type: 'button', class: 'quiet-button', onclick: leave }, 'Disconnect…')),
   ].filter(part => part))
-  if (hasFocus) syncButton.focus()
+  const { sync } = app
+  syncButton.setAttribute('aria-disabled', String(sync.state !== null))
+  syncNote.textContent = sync.text
+  syncNote.hidden = !sync.text
+  syncNote.classList.toggle('late', sync.isLate)
 }
 
 app.copy.onPictures = drawFoot
@@ -275,6 +280,7 @@ async function begin() {
     await app.copy.follow()
   } catch (error) {
     if (!(error instanceof SignedOut)) throw error
+    app.sync.reset()
     app.sender.clear()
     pairing('This computer is no longer connected. Its copy of the notes was erased.')
   }

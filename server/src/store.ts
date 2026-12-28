@@ -100,6 +100,10 @@ export class Store {
   private readonly waiting = new Set<() => void>()
   /** Only in memory: after a restart it is worth nothing. */
   private wish: Sync & { askedAt: number; device: string | null } = { n: 0, id: null, state: 'none', problem: null, askedAt: 0, device: null }
+  /** The iPad that took up a wish and hasn't said yet that it is done. */
+  private syncing: string | null = null
+  /** When an iPad last waited whose app can't be asked. */
+  private olderAt = -Infinity
   /** Nothing waits for a change any longer once the server is stopping. */
   isStopping = false
 
@@ -454,18 +458,33 @@ export class Store {
     return { n, id, state, problem }
   }
 
-  /** A desktop wants what is on the iPad now. It takes the place of one asked for before. */
-  askSync(): string {
-    const id = randomUUID()
-    this.wish = { n: this.wish.n + 1, id, state: 'asked', problem: null, askedAt: this.now(), device: null }
-    this.wake()
-    return id
+  /**
+   * A desktop wants what is on the iPad now. One that nobody took up yet will do for it too, and one that is being done won't, as
+   * something may have been written since. Any wish with an `n` from this one's on covers it.
+   */
+  askSync(): { n: number; isBusy: boolean; isOld: boolean } {
+    const now = this.now()
+    if (this.wish.state !== 'asked' || now - this.wish.askedAt > WISH) {
+      this.wish = { n: this.wish.n + 1, id: randomUUID(), state: 'asked', problem: null, askedAt: now, device: null }
+      this.wake()
+    }
+    const seen = this.syncing === null ? undefined : this.one<{ seen: number }>('SELECT seen FROM devices WHERE id = ? AND revoked IS NULL', this.syncing)?.seen
+    return { n: this.wish.n, isBusy: seen !== undefined && now - seen < 60_000, isOld: now - this.olderAt < 60_000 }
+  }
+
+  /** An iPad waits whose app is from before it could be asked. */
+  meetOlder() {
+    this.olderAt = this.now()
   }
 
   /** Hands the wish to the first iPad that asks. That one is handed it again until it says it is done, in case the answer was lost. */
   hearSync(device: string): string | null {
+    this.olderAt = -Infinity
+    // One that asks isn't at work any longer.
+    if (this.syncing === device) this.syncing = null
     const { state, askedAt, id } = this.wish
     if (this.now() - askedAt > WISH || !(state === 'asked' || (state === 'heard' && this.wish.device === device))) return null
+    this.syncing = device
     if (state === 'asked') {
       this.wish = { ...this.wish, n: this.wish.n + 1, state: 'heard', device }
       this.wake()
@@ -475,6 +494,7 @@ export class Store {
 
   /** One that was asked for again meanwhile isn't done yet. */
   finishSync(id: string, problem: string | null, device: string) {
+    if (this.syncing === device) this.syncing = null
     if (this.wish.id !== id || this.wish.state !== 'heard' || this.wish.device !== device) return
     this.wish = { ...this.wish, n: this.wish.n + 1, state: 'done', problem }
     this.wake()

@@ -51,6 +51,8 @@ export class Copy {
     this.knowsSent = false
     /** How far the sync that was asked for last has got. */
     this.sync = { n: 0, id: null, state: 'none', problem: null }
+    /** Whether the notes themselves are being fetched, and not only waited for. */
+    this.isTaking = false
     this.wakeUp = () => {}
   }
 
@@ -156,6 +158,11 @@ export class Copy {
     // Before the rest is fetched, which may take a while: a PDF sent meanwhile is added to it.
     this.sent = sent
     this.knowsSent = true
+    // So is that the iPad heard of a sync.
+    if (news.sync && news.sync.state !== 'done') {
+      this.sync = news.sync
+      this.onSync?.()
+    }
     const removed = news.notebooks.filter(notebook => notebook.deleted || notebook.viewRev === 0).map(notebook => notebook.id)
     if (isAll) {
       const listed = new Set(news.notebooks.map(notebook => notebook.id))
@@ -185,7 +192,12 @@ export class Copy {
         }
       }
     }
-    await Promise.all([take(), take(), take(), take()])
+    this.isTaking = true
+    try {
+      await Promise.all([take(), take(), take(), take()])
+    } finally {
+      this.isTaking = false
+    }
     this.meta = { ...this.meta, since: news.rev, server: news.server, device: news.device, ipad: news.ipad }
     this.isRead = true
     // After the notes are here, so that a sync isn't said to be done before what it brought can be read.
