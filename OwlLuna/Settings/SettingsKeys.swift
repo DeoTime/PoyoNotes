@@ -140,6 +140,7 @@ enum SettingsKey {
     static let syncsWithICloud = "syncsWithICloud"
     static let updatesItself = "updatesItself"
     static let updatesLastLook = "updatesLastLook"
+    static let updatesFound = "updatesFound"
     /// The build that Later was tapped for, and when.
     static let updatesPutOff = "updatesPutOff"
     static let updatesPutOffAt = "updatesPutOffAt"

@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Settings › Server connects a server of your own. It keeps a picture and the words of every page to read on a computer, and a backup of the notebooks to restore from. Locked notebooks are never sent, and recordings only if you turn that on.
 - Send PDFs from a computer connected to your server. Choose them or drop them on its page, pick a course, and each comes into the library as a notebook the next time the app is open.
 - Sync Now, in the library's bar and a notebook's More menu once a server is connected. It saves what you just wrote, sends it to the server and brings in PDFs waiting from a computer, all at once, and says how it went. The server’s web page has a Sync Now too, which has the iPad save and send while the app is open on it.
+- In a LiveContainer window the app can update too. LiveContainer downloads the new build and asks which app to replace, and the notebooks stay.
 - A book of wrong questions. Draw round a question with the lasso, printed or written, and tap Wrong Question to keep it with the reason it went wrong and the right answer. Look through them by course and by reason, retry them when they come due, and print them as a practice sheet with room to work. Solve can keep its problem there too.
 - Solve reads printed questions. Draw round one on a PDF or a photo with the lasso and tap Solve: that part of the page is sent as a picture.
 - Simplified and Traditional Chinese, in the app, its widgets, Siri phrases and permission messages. The translations have not yet been checked by native speakers.
@@ -50,7 +51,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- In LiveContainer, an update that couldn't be unpacked always said it “didn't arrive whole”. In a LiveContainer window, where the app may not replace itself, it now says to open the app full screen, before anything is downloaded. Anything else that stops an update is named.
+- In LiveContainer, an update that couldn't be unpacked always said it “didn't arrive whole”. What stopped it is now named, and found out before the download where it can be.
 - A button in the tool tray no longer stays highlighted when a card or a sheet opens while an Apple Pencil or a pointer is over it. A grey square could stay on Study Tape, Handwriting to Text or Sticker, or land beside the button after a shortcut was added, until something else was clicked. The same goes for every other button that opens a card or a sheet. A shortcut that is on also keeps a clean blue frame under the Pencil or the pointer, where the frame was drawn twice. (Issue 87)
 - A cover or a page's thumbnail drawn at the same moment as others could come out partly in their colours, and was kept that way: a seam across a cover's cloth, or half a page's lines in another paper's colour. A PDF's slides with see-through shapes could look like that in the editor too. Each is now drawn apart from the rest, and thumbnails saved before are drawn again.
 - Zooming all the way out or in, far down a long PDF or notebook, no longer makes the pages vanish for a moment as you let go. After a zoom out from close up, a slow PDF also fills the screen sooner.

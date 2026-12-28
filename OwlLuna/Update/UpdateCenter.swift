@@ -38,6 +38,7 @@ final class UpdateCenter {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let fetch: @Sendable (URLRequest) async throws -> Data
     @ObservationIgnored private let download: @Sendable (URLRequest) async throws -> URL
+    @ObservationIgnored private let open: @MainActor (URL) async -> Bool
     @ObservationIgnored private var offering: Task<Void, Never>?
     /// The pen has been down since the app was opened or come back to.
     @ObservationIgnored private var hasWritten = false
@@ -48,7 +49,8 @@ final class UpdateCenter {
     /// Only a build made to be released knows where to look, and only LiveContainer lets the app replace itself.
     var isAvailable: Bool { slot != nil && feed != nil }
 
-    /// In a window of its own the app runs beside LiveContainer, which would write its notes on the old version over the new one's.
+    /// In a window of its own the app runs beside LiveContainer, which lets it write to nothing beside its folder, and would write
+    /// its notes on the old version over the new one's. So LiveContainer is asked to fetch and install the new version itself.
     let isWindowed: Bool
     /// Another LiveContainer that lists this app too, and is open, would do the same.
     private(set) var isListedTwice = false
@@ -58,13 +60,15 @@ final class UpdateCenter {
          isWindowed: Bool = NSClassFromString("LiveProcessHandler") != nil,
          defaults: UserDefaults = .standard,
          fetch: @escaping @Sendable (URLRequest) async throws -> Data = UpdateCenter.fetched,
-         download: @escaping @Sendable (URLRequest) async throws -> URL = UpdateCenter.downloaded) {
+         download: @escaping @Sendable (URLRequest) async throws -> URL = UpdateCenter.downloaded,
+         open: @escaping @MainActor (URL) async -> Bool = UpdateCenter.opened) {
         self.slot = slot
         self.feed = feed?.scheme == "https" ? feed : nil
         self.isWindowed = isWindowed
         self.defaults = defaults
         self.fetch = fetch
         self.download = download
+        self.open = open
         build = slot.flatMap { UpdateSlot.build(of: $0.live) } ?? 0
         isAutomatic = defaults.object(forKey: SettingsKey.updatesItself) as? Bool ?? true
     }
@@ -121,8 +125,10 @@ final class UpdateCenter {
     }
 
     /// What was fetched before is still good, if it is newer than this.
-    private func settle() {
-        guard let slot, let waiting = UpdateSlot.build(of: slot.incoming), waiting > newest else { return }
+    func settle() {
+        guard let slot else { return }
+        let found: Int? = isWindowed ? defaults.integer(forKey: SettingsKey.updatesFound) : UpdateSlot.build(of: slot.incoming)
+        guard let waiting = found, waiting > newest else { return }
         status = .ready(waiting)
     }
 
@@ -167,6 +173,12 @@ final class UpdateCenter {
         } catch is DecodingError {
             throw UpdateError.notGitHub
         }
+        if isWindowed {
+            // LiveContainer fetches it once the person says so. Until then it is only kept in mind.
+            defaults.set(release.build, forKey: SettingsKey.updatesFound)
+            status = release.build > newest ? .ready(release.build) : .current
+            return
+        }
         // One that has been withdrawn since it was fetched is not put in place.
         if let waiting = UpdateSlot.build(of: slot.incoming), waiting > release.build { try? slot.discard(slot.incoming) }
         guard release.build > newest else {
@@ -182,7 +194,7 @@ final class UpdateCenter {
         if let refusal = slot.refusal() {
             // It would be again, so GitHub isn't asked every time the app is opened.
             defaults.set(Date.now, forKey: SettingsKey.updatesLastLook)
-            throw isWindowed && refusal != .noRoom ? UpdateError.needsFullScreen : refusal
+            throw refusal
         }
         status = .downloading(release.build)
         let file = try await download(request(release.archive, asked: asked))
@@ -248,7 +260,7 @@ final class UpdateCenter {
 
     /// The build to ask about now: one that is ready and wasn't put off within the last day.
     func toOffer(now: Date = .now) -> Int? {
-        guard isAvailable, isAutomatic, !isWindowed, case .ready(let build) = status else { return nil }
+        guard isAvailable, isAutomatic, case .ready(let build) = status else { return nil }
         guard defaults.integer(forKey: SettingsKey.updatesPutOff) == build,
               let since = defaults.object(forKey: SettingsKey.updatesPutOffAt) as? Date, since <= now else { return build }
         return now.timeIntervalSince(since) >= Self.putOffFor ? build : nil
@@ -282,7 +294,9 @@ final class UpdateCenter {
     private func offer(overNotebook: Bool) -> Bool {
         guard let build = toOffer(), looking == nil, !isBusy, UIApplication.shared.applicationState == .active, !isTyping,
               let place = placeToAsk(overNotebook: overNotebook) else { return false }
-        var words = String(localized: "Build \(build.formatted(.number.grouping(.never))) is ready. The app closes to update. Then open it from LiveContainer's own list. Your notebooks stay as they are.")
+        let number = build.formatted(.number.grouping(.never))
+        var words = String(localized: "Build \(number) is ready. The app closes to update. Then open it from LiveContainer's own list. Your notebooks stay as they are.")
+        if isWindowed { words = String(localized: "Build \(number) is ready.") + " " + howInWindow }
         if isListedTwice { words += "\n\n" + String(localized: "Another LiveContainer lists this app too. Close it in the app switcher before you update.") }
         let alert = UIAlertController(title: String(localized: "Update Available"), message: words, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { [weak self] _ in
@@ -336,22 +350,60 @@ final class UpdateCenter {
     }
 
     /// Asked for in Settings: everything is saved first, and then the app closes. Nil if it did.
-    func installNow() async -> String? { await closeAsked { try $0.install() } }
-    func goBack() async -> String? { await closeAsked { try $0.goBack() } }
+    func installNow() async -> String? {
+        guard isWindowed else { return await closeAsked { try $0.install() } }
+        return await closeAsked { [self] _ in
+            try await handOver()
+            // The pen could go on while LiveContainer was asked.
+            await saveEverything()
+        }
+    }
 
-    private func closeAsked(_ change: (UpdateSlot) throws -> Void) async -> String? {
+    func goBack() async -> String? {
         guard !isWindowed else { return nil }
+        return await closeAsked { try $0.goBack() }
+    }
+
+    /// What happens after Close and Update in a window. LiveContainer lists each copy of an app by the name of its folder.
+    var howInWindow: String {
+        let name = slot?.live.lastPathComponent ?? ""
+        return String(localized: "The app closes, and LiveContainer downloads the new build. When it asks, tap “\(name)”, not “Install as new”. Then open the app again. Your notebooks stay as they are.")
+    }
+
+    /// Has LiveContainer fetch the newest release and put it in this app's place, as it does with an .ipa opened by hand: it asks
+    /// which app to replace, and takes the data folders and settings of that one over. The app has to close before that.
+    func handOver() async throws {
+        guard let feed, let address = Self.installer(beside: feed), await open(address) else { throw UpdateError.notOpened }
+    }
+
+    /// The .ipa is beside update.json in every release. Only the first LiveContainer installs apps, whichever this one runs in.
+    static func installer(beside feed: URL) -> URL? {
+        var address = URLComponents()
+        address.scheme = "livecontainer"
+        address.host = "install"
+        address.queryItems = [URLQueryItem(name: "url", value: feed.deletingLastPathComponent().appending(path: "MathNotes.ipa").absoluteString)]
+        return address.url
+    }
+
+    /// Whether another app took the address. No answer is taken for a yes, as LiveContainer may be about to replace this app.
+    static func opened(_ address: URL) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let answer = FirstAnswer(continuation)
+            UIApplication.shared.open(address, options: [:]) { isOpen in answer.give(isOpen) }
+            Task {
+                try? await Task.sleep(for: .seconds(5))
+                answer.give(true)
+            }
+        }
+    }
+
+    private func closeAsked(_ change: @MainActor (UpdateSlot) async throws -> Void) async -> String? {
         if AudioSessionOwner.shared.use == .recording { return String(localized: "Stop the recording first.") }
         proved()
         await saveEverything()
         guard looking == nil, !isBusy else { return String(localized: "Something is still being saved or sent. Try again in a moment.") }
-        do { try close(change) } catch { return error.localizedDescription }
-        return nil
-    }
-
-    private func close(_ change: (UpdateSlot) throws -> Void) throws {
-        guard let slot else { return }
-        try change(slot)
+        guard let slot else { return nil }
+        do { try await change(slot) } catch { return error.localizedDescription }
         exit(0)
     }
 
@@ -362,5 +414,18 @@ final class UpdateCenter {
         record.failed = nil
         try? slot.save(record)
         failedBuild = nil
+    }
+}
+
+/// Lets only the first of two answers through.
+@MainActor
+private final class FirstAnswer {
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+
+    func give(_ answer: Bool) {
+        continuation?.resume(returning: answer)
+        continuation = nil
     }
 }

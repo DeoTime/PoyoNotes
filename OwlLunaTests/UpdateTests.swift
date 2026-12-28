@@ -261,8 +261,8 @@ final class UpdateTests: XCTestCase {
     // MARK: Looking
 
     private func makeCenter(_ slot: UpdateSlot, release: UpdateRelease?, archive: URL? = nil, asked: AskedURLs = AskedURLs(),
-                            isWindowed: Bool = false) throws -> UpdateCenter {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "update-\(UUID().uuidString)"))
+                            isWindowed: Bool = false, defaults kept: UserDefaults? = nil, open: @escaping @MainActor (URL) async -> Bool = { _ in false }) throws -> UpdateCenter {
+        let defaults = try kept ?? XCTUnwrap(UserDefaults(suiteName: "update-\(UUID().uuidString)"))
         return UpdateCenter(slot: slot, feed: feed, isWindowed: isWindowed, defaults: defaults) { request in
             asked.add(request)
             guard let release else { throw UpdateError.unreachable }
@@ -273,7 +273,7 @@ final class UpdateTests: XCTestCase {
             let copy = archive.deletingLastPathComponent().appending(path: UUID().uuidString)
             try FileManager.default.copyItem(at: archive, to: copy)
             return copy
-        }
+        } open: { await open($0) }
     }
 
     func testANewBuildIsFetchedOnceAndMadeReady() async throws {
@@ -361,25 +361,21 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(asked.all.map(\.url), [feed, feed])
     }
 
-    /// As in a LiveContainer window, where the app may write to its own folder and to nothing beside it.
+    /// In a LiveContainer window the app may write to its own folder and to nothing beside it.
     func testWhereNothingCanBePutBesideTheAppNothingIsDownloaded() async throws {
         let live = try makeSlot(build: 5).live, slot = try XCTUnwrap(UpdateSlot(live: live)), made = try makeArchive(build: 6), files = FileManager.default
         let around = live.deletingLastPathComponent().path
         try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: around)
         addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: around) }
 
-        let asked = AskedURLs(), windowed = try makeCenter(slot, release: made.release, archive: made.file, asked: asked, isWindowed: true)
-        windowed.look()
-        await windowed.finishLooking()
-        XCTAssertEqual(windowed.status, .failed(UpdateError.needsFullScreen.localizedDescription))
-        let full = try makeCenter(slot, release: made.release, archive: made.file, asked: asked)
+        let asked = AskedURLs(), full = try makeCenter(slot, release: made.release, archive: made.file, asked: asked)
         full.look()
         await full.finishLooking()
         guard case .failed(let words) = full.status else { return XCTFail("\(full.status)") }
         XCTAssertTrue(words.contains("folder: "), words)
-        XCTAssertEqual(asked.all.map(\.url), [feed, feed])
+        XCTAssertEqual(asked.all.map(\.url), [feed])
 
-        let unasked = AskedURLs(), alone = try makeCenter(slot, release: made.release, archive: made.file, asked: unasked, isWindowed: true)
+        let unasked = AskedURLs(), alone = try makeCenter(slot, release: made.release, archive: made.file, asked: unasked)
         for _ in 0..<2 {
             alone.lookIfDue()
             await alone.finishLooking()
@@ -392,6 +388,43 @@ final class UpdateTests: XCTestCase {
         await full.finishLooking()
         XCTAssertEqual(full.status, .ready(6))
         XCTAssertEqual(try files.contentsOfDirectory(atPath: slot.folder.path), ["incoming"])
+    }
+
+    func testInAWindowLiveContainerIsAskedToInstallIt() async throws {
+        let slot = try makeSlot(build: 5), made = try makeArchive(build: 6), asked = AskedURLs()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "update-\(UUID().uuidString)"))
+        let opener = Opener()
+        let center = try makeCenter(slot, release: made.release, archive: made.file, asked: asked, isWindowed: true, defaults: defaults) { opener.open($0) }
+        center.lookIfDue()
+        await center.finishLooking()
+        XCTAssertEqual(center.toOffer(), 6)
+        XCTAssertEqual(asked.all.map(\.url), [feed], "LiveContainer downloads it")
+        XCTAssertNil(UpdateSlot.build(of: slot.incoming))
+        XCTAssertTrue(center.howInWindow.contains("dev.test.App.app"), "the one to tap in LiveContainer's question")
+
+        try await center.handOver()
+        let address = try XCTUnwrap(opener.opened.first), parts = try XCTUnwrap(URLComponents(url: address, resolvingAgainstBaseURL: false))
+        XCTAssertEqual([parts.scheme, parts.host], ["livecontainer", "install"])
+        XCTAssertEqual(parts.queryItems, [URLQueryItem(name: "url", value: "https://example.com/latest/MathNotes.ipa")])
+        opener.isThere = false
+        do {
+            try await center.handOver()
+            XCTFail("the app would close with nothing to replace it")
+        } catch {
+            XCTAssertEqual(error as? UpdateError, .notOpened)
+        }
+
+        // Opened again before the next look, it still knows. Once LiveContainer has put the build there, it is the newest.
+        let again = try makeCenter(slot, release: nil, isWindowed: true, defaults: defaults)
+        again.settle()
+        XCTAssertEqual(again.toOffer(), 6)
+        try fill(slot.live, build: 6)
+        let updated = try makeCenter(slot, release: made.release, isWindowed: true, defaults: defaults)
+        updated.settle()
+        XCTAssertNil(updated.toOffer())
+        updated.look()
+        await updated.finishLooking()
+        XCTAssertEqual(updated.status, .current)
     }
 
     func testAnAnswerThatIsNotGitHubsIsNotCalledDamage() async throws {
@@ -414,6 +447,17 @@ final class UpdateTests: XCTestCase {
         center.look()
         await center.finishLooking()
         XCTAssertEqual(center.status, .failed(UpdateError.unreachable.localizedDescription))
+    }
+}
+
+/// Stands in for what opens an address in another app.
+@MainActor
+private final class Opener {
+    var opened: [URL] = [], isThere = true
+
+    func open(_ address: URL) -> Bool {
+        opened.append(address)
+        return isThere
     }
 }
 

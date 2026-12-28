@@ -57,15 +57,12 @@ struct UpdateSettingsSection: View {
         case .downloading(let build): line(Text("Downloading build \(build.formatted(.number.grouping(.never)))…"))
         case .failed(let why): line(Text(why), color: .tomato)
         case .ready(let build):
-            if center.isWindowed {
-                line(Text("Build \(build.formatted(.number.grouping(.never))) is ready. Open the app full screen in LiveContainer to update; it can't be done in a window."))
-            } else {
-                if center.isListedTwice { line(Text("Another LiveContainer lists this app too. Close it in the app switcher before you update.")) }
-                SettingsActionRow(title: "Close and Update to Build \(build.formatted(.number.grouping(.never)))", systemImage: "arrow.down.app") {
-                    Task { message = await center.installNow() }
-                }
-                .accessibilityIdentifier("settings.updates.install")
+            if center.isWindowed { line(Text(center.howInWindow)) }
+            if center.isListedTwice { line(Text("Another LiveContainer lists this app too. Close it in the app switcher before you update.")) }
+            SettingsActionRow(title: "Close and Update to Build \(build.formatted(.number.grouping(.never)))", systemImage: "arrow.down.app") {
+                Task { message = await center.installNow() }
             }
+            .accessibilityIdentifier("settings.updates.install")
         }
     }
 

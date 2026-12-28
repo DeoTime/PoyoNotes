@@ -13,7 +13,7 @@ struct UpdateRelease: Codable, Equatable, Sendable {
 }
 
 enum UpdateError: LocalizedError, Equatable {
-    case unreachable, notGitHub, notThisApp, needsNewerSystem, needsFullScreen, noRoom, couldNotReplace, nothingToGoBackTo
+    case unreachable, notGitHub, notThisApp, needsNewerSystem, notOpened, noRoom, couldNotReplace, nothingToGoBackTo
     /// Other bytes than the release's came, this many of the number it has.
     case damaged(got: Int64, of: Int64)
     /// Where putting it beside the app stopped, and what the system said.
@@ -25,7 +25,7 @@ enum UpdateError: LocalizedError, Equatable {
         case .notGitHub: String(localized: "The answer wasn't GitHub's. Something on this network may be in the way. Try again on another one.")
         case .damaged(let got, let whole): String(localized: "The update didn't arrive whole, so it wasn't used. Try again. (\(got) of \(whole) bytes)")
         case .couldNotUnpack(let why): String(localized: "The update couldn't be unpacked. This version is still here and nothing was changed. (\(why))")
-        case .needsFullScreen: String(localized: "In a window, LiveContainer doesn't let the app update itself. Open it full screen from LiveContainer's list and check again.")
+        case .notOpened: String(localized: "LiveContainer couldn't be asked to update the app, and nothing was changed. Open the app full screen from LiveContainer's list and update it there.")
         case .notThisApp: String(localized: "The update isn't a newer build of this app, so it wasn't used.")
         case .needsNewerSystem: String(localized: "The update needs a newer version of iPadOS.")
         case .noRoom: String(localized: "There isn't enough free space for the update.")
