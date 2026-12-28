@@ -50,6 +50,9 @@ final class ServerCenter {
         var name: String
     }
 
+    /// How a pass ended. One is stopped by letting the server go, or by bringing notebooks back.
+    enum Outcome { case done, failed, stopped }
+
     /// How far bringing notebooks back has got.
     enum Restoring: Equatable {
         case looking, fetching(SyncProgress), adding
@@ -93,6 +96,8 @@ final class ServerCenter {
     /// Set by Cancel, which can come before there is anything to fetch or after all of it is here.
     @ObservationIgnored private var isRestoreStopped = false
     @ObservationIgnored private var wantsAnotherPass = false
+    /// How the last pass ended, once `sendNow` has returned.
+    @ObservationIgnored private(set) var outcome = Outcome.stopped
     /// When the first change not yet sent was made, so that writing without a pause doesn't put sending off for good.
     @ObservationIgnored private var waitingSince: ContinuousClock.Instant?
     /// Nothing goes before this while a notebook is being written in.
@@ -219,7 +224,10 @@ final class ServerCenter {
 
     /// Sends what has changed. `asked` is the user's own word, which doesn't wait out a failure.
     func sendNow(asked: Bool = true) async {
-        guard canSend else { return }
+        guard canSend else {
+            outcome = .stopped
+            return
+        }
         // Before the delay is looked at, so that leaving the app waits for a pass that was asked for during one.
         if let sending {
             wantsAnotherPass = true
@@ -236,6 +244,8 @@ final class ServerCenter {
                 quietUntil = nil
                 await pass()
             } while wantsAnotherPass && canSend && lastError == nil
+            // The one asked for since never ran, so what it was for may not have gone.
+            if wantsAnotherPass, outcome == .done { outcome = .stopped }
             isSending = false
             progress = nil
             sending = nil
@@ -245,6 +255,7 @@ final class ServerCenter {
     }
 
     private func pass() async {
+        outcome = .stopped
         guard let pairing else { return }
         var chosen = answers
         chosen.includesRecordings = includesRecordings
@@ -261,6 +272,7 @@ final class ServerCenter {
         do {
             let done = try await task.value
             guard self.pairing == pairing else { return }
+            outcome = .done
             report = done
             lastSent = .now
             lastError = nil
@@ -274,6 +286,7 @@ final class ServerCenter {
         } catch {
             guard self.pairing == pairing else { return }
             log.error("sending to the server failed: \(error.localizedDescription)")
+            outcome = .failed
             lastError = error.localizedDescription
             if error as? ServerError == .notPaired {
                 needsPairing = true

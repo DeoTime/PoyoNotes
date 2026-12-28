@@ -958,9 +958,13 @@ struct ShelfView: View {
             .accessibilityIdentifier("library.done")
     }
 
-    /// Sort, and with `withLayout` Shelf or List as well, for a bar with no room for the layout's own control.
-    private func sortMenu(withLayout: Bool) -> some View {
+    /// Sort, and with `withLayout` Shelf or List as well, for a bar with no room for the layout's own control. The same goes for `withSync`.
+    private func sortMenu(withLayout: Bool, withSync: Bool = false) -> some View {
         OwlLunaMenu {
+            if withSync, let sync = app?.syncNow, sync.isOffered {
+                SyncNowButton(sync: sync)
+                MenuBreak()
+            }
             if withLayout {
                 OwlLunaPicker("View As", selection: $layout) {
                     ForEach(LibraryLayout.allCases) { Text($0.displayName).tag($0) }
@@ -990,6 +994,7 @@ struct ShelfView: View {
                 }
             } else {
                 if let sync = app?.sync, !sync.news.isEmpty { SyncNoticeButton(sync: sync, onOpen: onOpen) }
+                if let sync = app?.syncNow, sync.isOffered { SyncNowButton(sync: sync).labelStyle(.iconOnly) }
                 if scope == .trash {
                     Button("Empty") { confirmingEmptyTrash = true }.disabled(visible.isEmpty)
                 } else {
@@ -1033,6 +1038,7 @@ struct ShelfView: View {
     private func actions(_ visible: [NotebookRecord], _ cut: BarCut, live: Bool) -> some View {
         HStack(spacing: Space.x2) {
             if let sync = app?.sync, !sync.news.isEmpty { SyncNoticeButton(sync: sync, onOpen: onOpen) }
+            if cut < .tight, let sync = app?.syncNow, sync.isOffered { SyncNowButton(sync: sync).symbolOnly(cut != .worded) }
             if cut < .folded {
                 OwlLunaSegmentedPicker("Layout", selection: $layout, options: LibraryLayout.allCases, inBar: true,
                                        identifier: { "library.layout.\($0.rawValue)" }) { option in
@@ -1042,7 +1048,7 @@ struct ShelfView: View {
             if scope == .trash {
                 Button("Empty") { confirmingEmptyTrash = true }.disabled(visible.isEmpty)
             } else {
-                sortMenu(withLayout: cut >= .folded).symbolOnly(cut != .worded)
+                sortMenu(withLayout: cut >= .folded, withSync: cut == .tight).symbolOnly(cut != .worded)
             }
             Group {
                 if cut == .tight {

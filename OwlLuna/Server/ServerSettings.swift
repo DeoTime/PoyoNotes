@@ -5,10 +5,11 @@ struct ServerSettingsSection: View {
     @Environment(AppModel.self) private var app: AppModel?
 
     var body: some View {
-        if let server = app?.server {
+        if let app {
+            let server = app.server
             SettingsSection("Server", note: "Connect a server of your own to read your notebooks on a computer and keep a backup of them there. PDFs you send from that computer come in as notebooks. It is sent a picture and the words of every page, what was said in transcribed recordings, your flashcards, courses, homework and wrong questions, and the notebooks' files. Whoever runs the server can read all of it. Locked notebooks are never sent, and locking a notebook erases its copy on the server, its backup there included.") {
                 if server.pairing != nil, !server.needsPairing {
-                    ServerRows(server: server)
+                    ServerRows(server: server, syncNow: app.syncNow)
                 } else {
                     ServerPairing(server: server)
                 }
@@ -88,6 +89,7 @@ private struct ServerField: View {
 
 private struct ServerRows: View {
     let server: ServerCenter
+    let syncNow: SyncNow
     /// What came of an answer, told here because the question it was given to has gone by then.
     @State private var message: String?
 
@@ -97,10 +99,10 @@ private struct ServerRows: View {
         if !server.isStored {
             Text("The connection couldn't be saved on this device. It will be forgotten when the app closes.").serverRow(color: .tomato)
         }
-        SettingsActionRow(title: "Sync Now", systemImage: "arrow.triangle.2.circlepath", isBusy: server.isSending) {
-            Task { await server.sendNow() }
+        SettingsActionRow(title: "Sync Now", systemImage: "arrow.triangle.2.circlepath", isBusy: server.isSending || syncNow.isRunning) {
+            Task { await syncNow.run() }
         }
-        .disabled(server.isSending || server.restoring != nil)
+        .disabled(syncNow.isBusy)
         .accessibilityIdentifier("settings.server.now")
         ServerStatus(server: server)
         ServerQuestions(server: server) { message = $0 }

@@ -18,6 +18,7 @@ final class AppModel {
     let sync: SyncCenter
     let server: ServerCenter
     let inbox: ServerInbox
+    let syncNow: SyncNow
     let spotlight: SpotlightIndexer
     let trash: TrashPurge
     private let shortcutParameters = ShortcutParameters()
@@ -40,6 +41,13 @@ final class AppModel {
         sync = SyncCenter(root: root)
         server = ServerCenter(root: root)
         inbox = ServerInbox(center: server, library: library)
+        syncNow = SyncNow(server: server, inbox: inbox) {
+            var isSaved = true
+            for document in DocumentRegistry.shared.openDocuments where document.hasUnsavedChanges {
+                if await !document.flush() { isSaved = false }
+            }
+            return isSaved
+        }
         spotlight = SpotlightIndexer(container: container)
         trash = TrashPurge(library: library, sync: sync)
         library.onPermanentlyDeleted = { [activity, flashcards, server] in

@@ -299,6 +299,7 @@ struct LibraryRootView: View {
             incoming.isOnShow = { id in shownID == id || window.beside?.id == id }
         }
         .onChange(of: app.inbox.arrival) { _, arrival in show(arrival) }
+        .onChange(of: app.syncNow.news) { _, news in tell(news) }
         .task { await shareLaunchPDFs() }
         .task(id: app.phase) { await openWhatWaits() }
         .onChange(of: app.pendingAction) { takePendingAction() }
@@ -309,6 +310,13 @@ struct LibraryRootView: View {
     private func show(_ arrival: ServerInbox.Arrival?) {
         guard let arrival else { return }
         incoming.added = IncomingPDFDesk.Added(notebook: arrival.notebook, message: arrival.message, firstPage: nil)
+    }
+
+    /// Says what came of Sync Now.
+    private func tell(_ news: SyncNow.News?) {
+        guard let news else { return }
+        incoming.added = IncomingPDFDesk.Added(notebook: news.notebook, message: news.message, firstPage: nil,
+                                               symbol: news.isTrouble ? "exclamationmark.triangle" : "checkmark", stays: news.isTrouble)
     }
 
     /// The notebook on show in the editor's first pane: the tab on show, when there are tabs.

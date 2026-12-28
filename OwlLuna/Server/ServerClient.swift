@@ -327,6 +327,9 @@ struct ServerClient: Sendable {
 
     // MARK: PDFs from a computer
 
+    /// Why not all of the notes went when a computer asked for them, as it is told.
+    enum SyncProblem: String, Sendable { case unsaved, failed, busy, look }
+
     private struct Parcels: Decodable {
         struct File: Decodable {
             var id: UUID
@@ -336,17 +339,27 @@ struct ServerClient: Sendable {
             var size: Int
         }
         var files: [File]
+        var sync: UUID?
     }
 
     /// The PDFs waiting for a device, which are this one's to bring in from then on. With none there the server answers when one comes,
-    /// or after `wait` seconds.
-    func takeParcels(wait: Int = 25) async throws -> [ServerParcel] {
-        let reply: Parcels = try await ask(request("POST", "inbox/take", ["wait": "\(wait)"], body: Data("{}".utf8)))
-        return try reply.files.map { file in
+    /// or after `wait` seconds. With `sync` it also says when a computer wants the notes at once, by the ID of what it asked.
+    func takeWaiting(wait: Int = 25, sync: Bool = false) async throws -> (parcels: [ServerParcel], sync: UUID?) {
+        var query = ["wait": "\(wait)"]
+        if sync { query["sync"] = "1" }
+        let reply: Parcels = try await ask(request("POST", "inbox/take", query, body: Data("{}".utf8)))
+        let parcels = try reply.files.map { file in
             let named = JSONValue.object(["sha256": .string(file.sha256), "size": .number(Double(file.size))])
             guard let blob = ServerBlob(json: named) else { throw ServerError.badReply }
             return ServerParcel(id: file.id, name: file.name, courseID: file.courseID, blob: blob)
         }
+        return (parcels, reply.sync)
+    }
+
+    /// Says that what a computer asked for has been sent, or why not all of it was.
+    func finishSync(_ id: UUID, problem: SyncProblem?) async throws {
+        let body = JSONValue.object(problem.map { ["problem": .string($0.rawValue)] } ?? [:])
+        _ = try await bytes(request("POST", "sync/\(id.uuidString.lowercased())/done", body: body.serialized(pretty: false)))
     }
 
     /// Says that a PDF is in, or why it can't be.

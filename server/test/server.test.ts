@@ -717,6 +717,56 @@ test('an iPad that waits hears of a PDF at once, and nothing else wakes it', asy
   assert.equal(is(await news, 200).sent[0].problem, 'locked')
 })
 
+test('a desktop has the iPad sync at once, and hears how far it got', async t => {
+  const { base, store, paired } = await serve(t)
+  const desk = await desktop(base, store.makeCode()), ipad = await paired(), other = await paired('Other iPad')
+  const news = async (n: number) => is(await desk.ask('GET', `/viewer/changes?since=${store.rev}&sync=${n}&wait=20`), 200).sync
+  const first = is(await desk.ask('GET', '/viewer/changes'), 200).sync
+  assert.deepEqual(first, { n: 0, id: null, state: 'none', problem: null })
+
+  const waiting = ipad.ask('POST', '/v1/inbox/take?wait=20&sync=1'), hearing = news(0)
+  const { id } = is(await desk.ask('POST', '/viewer/sync', {}), 200)
+  assert.deepEqual(is(await waiting, 200), { files: [], sync: id })
+  // Told of at once, and of a step that was taken before it asked again.
+  assert.equal((await hearing).id, id)
+  assert.deepEqual(await news(1), { n: 2, id, state: 'heard', problem: null })
+  assert.deepEqual(is(await other.ask('POST', '/v1/inbox/take?sync=1'), 200), { files: [] }, 'one iPad is enough')
+  assert.deepEqual(is(await ipad.ask('POST', '/v1/inbox/take?sync=1'), 200), { files: [], sync: id }, 'told again until it is done')
+
+  is(await other.ask('POST', `/v1/sync/${id}/done`, { json: {} }), 200)
+  assert.equal(store.sync.state, 'heard', 'not the other’s to end')
+  is(await ipad.ask('POST', `/v1/sync/${id}/done`, { json: { problem: 'made up' } }), 400)
+  is(await ipad.ask('POST', `/v1/sync/${id}/done`, { json: { problem: 'busy' } }), 200)
+  assert.deepEqual(await news(2), { n: 3, id, state: 'done', problem: 'busy' })
+  assert.deepEqual(is(await ipad.ask('POST', '/v1/inbox/take?sync=1'), 200), { files: [] })
+})
+
+test('a sync asked for again, too late, by a stranger or of an older app', async t => {
+  let now = Date.now()
+  const { base, store, paired } = await serve(t)
+  t.mock.method(store as any, 'now', () => now)
+  const desk = await desktop(base, store.makeCode()), ipad = await paired()
+  const ask = async () => is(await desk.ask('POST', '/viewer/sync', {}), 200).id as string
+  const first = await ask()
+  assert.deepEqual(is(await ipad.ask('POST', '/v1/inbox/take'), 200), { files: [] }, 'an older app isn’t told what it can’t do')
+  assert.equal(is(await ipad.ask('POST', '/v1/inbox/take?sync=1'), 200).sync, first)
+  const second = await ask()
+  is(await ipad.ask('POST', `/v1/sync/${first}/done`, { json: {} }), 200)
+  assert.equal(store.sync.state, 'asked', 'the first says nothing of the second')
+  assert.equal(is(await ipad.ask('POST', '/v1/inbox/take?sync=1'), 200).sync, second)
+  await ask()
+  now += 6 * 60_000
+  assert.deepEqual(is(await ipad.ask('POST', '/v1/inbox/take?sync=1'), 200), { files: [] }, 'it has long sent everything by itself')
+
+  is(await desk.ask('POST', '/viewer/sync', {}, { 'Sec-Fetch-Site': 'cross-site' }), 403)
+  is(await ipad.ask('POST', '/viewer/sync', { json: {} }), 403)
+  is(await desk.ask('POST', `/v1/sync/${second}/done`, {}), 403)
+  // A page from before there was a sync waits as it always did.
+  const waiting = desk.ask('GET', `/viewer/changes?since=${store.rev}&wait=20`)
+  is(await ipad.put('/v1/library', {}), 200)
+  assert.equal(is(await waiting, 200).rev, store.rev)
+})
+
 test('another iPad may bring a PDF in when the first never did', async t => {
   const { base, store, paired } = await serve(t)
   const desk = await desktop(base, store.makeCode()), ipad = await paired(), other = await paired()

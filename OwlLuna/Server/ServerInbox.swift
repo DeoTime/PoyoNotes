@@ -40,6 +40,9 @@ final class ServerInbox {
 
     private(set) var arrival: Arrival?
 
+    /// Sync Now was pressed on a computer: saves and sends, and says why not all of it went.
+    @ObservationIgnored var onAsked: (@MainActor () async -> ServerClient.SyncProblem?)?
+
     @ObservationIgnored private let center: ServerCenter
     @ObservationIgnored private let library: LibraryStore
     /// Where a PDF is while it is fetched. One that was cut off carries on from what is there.
@@ -76,18 +79,50 @@ final class ServerInbox {
         start()
     }
 
+    /// Asks at once, without waiting out a failure or for a PDF still to be sent, and returns when what waited is in.
+    /// Then it goes on asking as before.
+    func checkNow() async throws {
+        guard center.inboxClient != nil else { return }
+        stop()
+        isOn = true
+        // One that was coming in is taken up again from what is here.
+        let last = loop
+        let check = Task { [weak self] in
+            await last?.value
+            try await self?.checkOnce()
+        }
+        loop = Task { [weak self] in
+            await withTaskCancellationHandler { _ = await check.result } onCancel: { check.cancel() }
+            await self?.run()
+        }
+        try await check.value
+    }
+
+    private func checkOnce() async throws {
+        guard let client = center.inboxClient else { return }
+        do {
+            try await bringIn(client.takeWaiting(wait: 0).parcels, from: client)
+        } catch ServerError.notFound {
+            // An older server, which takes no PDFs.
+        } catch where Task.isCancelled {
+            throw CancellationError()
+        }
+    }
+
     private func run() async {
         var failures = 0
         while !Task.isCancelled, let client = center.inboxClient {
             let asked = ContinuousClock.now
             var isAnswered = false
             do {
-                let parcels = try await client.takeParcels()
+                let (parcels, sync) = try await client.takeWaiting(sync: onAsked != nil)
                 isAnswered = true
+                // First, because somebody waits for it. A PDF can take a while.
+                if let sync { try await answer(sync, to: client) }
                 try await bringIn(parcels, from: client)
                 failures = 0
                 // A server that has nothing holds the answer back. One that didn't is stopping.
-                if parcels.isEmpty, ContinuousClock.now - asked < .seconds(5) { try await Task.sleep(for: .seconds(5)) }
+                if parcels.isEmpty, sync == nil, ContinuousClock.now - asked < .seconds(5) { try await Task.sleep(for: .seconds(5)) }
             } catch is CancellationError {
                 break
             } catch ServerError.notPaired {
@@ -106,6 +141,13 @@ final class ServerInbox {
             }
         }
         if !Task.isCancelled { isOn = false }
+    }
+
+    private func answer(_ id: UUID, to client: ServerClient) async throws {
+        guard let onAsked else { return }
+        let problem = await onAsked()
+        // Said even when the app was left meanwhile, which stops the loop but not what it sends.
+        try await Task { try await client.finishSync(id, problem: problem) }.value
     }
 
     /// One that fails doesn't hold up those after it, unless it is the server that failed.

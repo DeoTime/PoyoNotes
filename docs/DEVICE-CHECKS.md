@@ -174,8 +174,10 @@ Setup: a server of your own from `server/`, on a test address with a real certif
 4. Lock a notebook the server has, and tap Sync Now.
 5. Delete the app, install it, connect again and use Restore from Server. The first time, tap Cancel once the last file is counted.
 6. On a computer connected to the server, send three PDFs to a course: one of many pages, one with a password and a small one. Go to the Home Screen while the first comes in, and back.
+7. Write a line and tap More › Sync Now at once. Then turn the network off, send a PDF from the computer, tap Sync Now in the library, turn the network on and tap it again. Look at the library's bar in full screen, half and a narrow window.
+8. Write a line and press Sync Now on the computer at once. Do it again with the app closed on the iPad.
 
-Expect: 1 connects once and says in words why the others fail. In 2 both pages are on the server within a minute. 3 carries on without starting over. After 4 the notebook is gone from the server. 5 adds nothing after Cancel, then brings every unlocked notebook back, and none of yours is replaced. In 6 two notebooks come into the course, each once, a slip says so, and the computer says that the third has a password.
+Expect: 1 connects once and says in words why the others fail. In 2 both pages are on the server within a minute. 3 carries on without starting over. After 4 the notebook is gone from the server. 5 adds nothing after Cancel, then brings every unlocked notebook back, and none of yours is replaced. In 6 two notebooks come into the course, each once, a slip says so, and the computer says that the third has a password. In 7 the line is on the computer within a few seconds, the slip says the server couldn't be reached and then that the PDF came in, and the bar's buttons all fit. In 8 the computer says that everything is up to date and shows the line, and then that the iPad didn't answer.
 
 ## Tool tray
 

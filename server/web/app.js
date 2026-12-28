@@ -2,13 +2,14 @@ import { ask, Copy, SignedOut } from './copy.js'
 import { h, icon, iconButton, question } from './parts.js'
 import { reader } from './reader.js'
 import { Sender, sending } from './send.js'
+import { SyncNow } from './sync.js'
 import { cloth, Courses, dayKey, timeText } from './text.js'
 import { cards, course, homework, library, search, wrong } from './views.js'
 
 const root = document.getElementById('app'), said = document.getElementById('said')
 
 const app = {
-  copy: new Copy(isNews => { app.courses = new Courses(app.copy.library?.courses ?? []); drawSidebar(); if (isNews) app.draw() }),
+  copy: new Copy(isNews => { app.courses = new Courses(app.copy.library?.courses ?? []); drawSidebar(); if (isNews) app.draw(); app.sync.hear() }),
   courses: new Courses(),
   main: null,
   /** The course the next PDFs go in. */
@@ -22,12 +23,15 @@ const app = {
     },
     onFail: item => app.say(`${item.name}: ${item.error}`),
   }),
+  sync: null,
   sendFiles(files) {
     if (files.length > 0) app.sender.add(Array.from(files), app.sending.course)
   },
   draw: () => show(true),
   say(text) { said.textContent = text },
 }
+
+app.sync = new SyncNow(app.copy, () => { drawFoot(); app.say(app.sync.text) })
 
 // MARK: The frame
 
@@ -91,12 +95,17 @@ function drawFoot() {
   const { online, meta, pictures, isRead } = app.copy
   const seen = meta.ipad ? new Date(meta.ipad.seenAt) : null, sent = meta.ipad?.sentAt ? new Date(meta.ipad.sentAt) : null
   const saved = pictures.full ? 'This browser has no room for all the pages.' : pictures.have < pictures.all ? `Saving pages, ${pictures.have} of ${pictures.all}` : online ? 'Saved here for offline reading' : 'Reading the copy on this computer'
+  const { sync } = app, hasFocus = document.activeElement?.dataset?.key === 'sync'
+  // Not disabled while it runs, which would take the focus from it.
+  const syncButton = h('button', { type: 'button', class: 'button small sync-now', 'data-key': 'sync', 'aria-disabled': String(sync.state !== null), title: 'Have the iPad save and send right now', onclick: () => sync.run() }, icon('sync'), 'Sync Now')
   const thread = h('progress', { max: pictures.all || 1, value: pictures.have, 'aria-label': 'Pages saved on this computer' })
   foot.replaceChildren(...[
     h('p', { class: 'status' }, h('span', { class: `light${online ? '' : ' off'}` }), h('span', {}, !online ? 'Offline' : seen ? `iPad last connected ${timeText(seen)}` : isRead ? 'No iPad is connected yet' : 'Connecting…')),
     sent && h('p', { class: 'quiet' }, `Last change ${timeText(sent)}`), isRead && h('p', { class: 'quiet' }, saved), ...pictures.have < pictures.all ? [thread] : [],
+    syncButton, sync.text && h('p', { class: `quiet${sync.isLate ? ' late' : ''}` }, sync.text),
     h('div', { class: 'foot-buttons' }, h('button', { type: 'button', class: 'quiet-button', onclick: showKeys }, 'Keys'), h('button', { type: 'button', class: 'quiet-button', onclick: leave }, 'Disconnect…')),
   ].filter(part => part))
+  if (hasFocus) syncButton.focus()
 }
 
 app.copy.onPictures = drawFoot

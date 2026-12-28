@@ -16,6 +16,8 @@ import { drawPage } from '../tools/pictures.ts'
 import { homework } from '../web/views.js'
 // @ts-ignore
 import { Sender } from '../web/send.js'
+// @ts-ignore
+import { SyncNow } from '../web/sync.js'
 
 type Tree = [string, Record<string, string>, ...(Tree | string)[]]
 
@@ -338,6 +340,69 @@ test('one that is cancelled goes no further', async t => {
   assert.equal(got.posts.length, 0)
   assert.ok(got.pieces <= 2)
   assert.equal(sender.items.length, 0)
+})
+
+// MARK: Sync Now
+
+/** The page's button, with a server that takes the wish and a clock of its own. */
+function makeSync(t: TestContext, before: () => void = () => {}) {
+  let asked = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(globalThis, 'fetch', async () => {
+    const id = `s${++asked}`
+    before()
+    return new Response(JSON.stringify({ id }))
+  })
+  const copy = { sync: { n: 0, id: null, state: 'none', problem: null } as any, wakes: 0, wakeUp() { copy.wakes++ } }, said: string[] = []
+  const sync: any = new SyncNow(copy, () => said.push(sync.text))
+  return { copy, said, sync, tell: (state: string, problem: string | null = null, id = `s${asked}`) => { copy.sync = { n: copy.sync.n + 1, id, state, problem }; sync.hear() } }
+}
+
+test('Sync Now follows the iPad until it is done', async t => {
+  const { copy, said, sync, tell } = makeSync(t)
+  await sync.run()
+  assert.equal(copy.wakes, 1)
+  tell('done', null, 'an older one')
+  assert.equal(sync.state, 'asking')
+  tell('heard')
+  // Longer than the iPad has to answer.
+  t.mock.timers.tick(60_000)
+  tell('heard')
+  tell('done')
+  assert.deepEqual(said, ['Asking the iPad…', 'The iPad is sending…', 'Everything is up to date'])
+  assert.ok(!sync.isLate && sync.state === null)
+  t.mock.timers.tick(600_000)
+  assert.equal(said.length, 3, 'nothing is left running')
+
+  await sync.run()
+  tell('done', 'unsaved')
+  assert.match(sync.text, /couldn’t save/)
+  assert.ok(sync.isLate)
+})
+
+test('Sync Now says when nobody answers, and can be pressed again', async t => {
+  const { sync, tell } = makeSync(t)
+  await sync.run()
+  await sync.run()
+  t.mock.timers.tick(15_000)
+  assert.match(sync.text, /didn’t answer/)
+  tell('done')
+  assert.match(sync.text, /didn’t answer/, 'too late to count')
+  await sync.run()
+  tell('heard')
+  t.mock.timers.tick(180_000)
+  assert.match(sync.text, /still sending/)
+})
+
+test('Sync Now hears an answer that is quicker than the server’s own, and of a server that is away', async t => {
+  const quick = makeSync(t, () => quick.tell('done'))
+  await quick.sync.run()
+  assert.equal(quick.sync.text, 'Everything is up to date')
+  t.mock.reset()
+  const away = makeSync(t, () => { throw new TypeError('Failed to fetch') })
+  await away.sync.run()
+  assert.equal(away.sync.text, 'The server couldn’t be reached.')
+  assert.ok(away.sync.isLate && away.sync.state === null)
 })
 
 // MARK: Downloading a notebook as a PDF

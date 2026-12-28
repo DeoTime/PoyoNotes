@@ -147,10 +147,11 @@ Version 1, JSON over HTTPS, `Authorization: Bearer <token>`. An error is `{"erro
 | `GET` of the same three | The document, with its revision as the `ETag` |
 | `DELETE /v1/notebooks/<id>` | Kept for 30 days. Needs `If-Match`. With `?purge=1` erased at once, together with the library's old revisions and every file in no list. That needs no `If-Match`, and is done even when the answer is `404` because the notebook never came |
 | `GET /v1/changes?since=<rev>` | What changed since, deleted notebooks among them |
-| `POST /v1/inbox/take?wait=<seconds>` | The PDFs desktops sent, which are this iPad's to bring in for 15 minutes. With none there it answers when one comes, or after `wait` seconds, 25 at most |
+| `POST /v1/inbox/take?wait=<seconds>` | The PDFs desktops sent, which are this iPad's to bring in for 15 minutes. With none there it answers when one comes, or after `wait` seconds, 25 at most. With `&sync=1` it also answers when a desktop wants the notes at once, with the ID of that in `sync` |
+| `POST /v1/sync/<id>/done` | What the desktop asked for has been sent, or `{"problem": "unsaved"}`, `"failed"`, `"busy"` or `"look"` says why not all of it was |
 | `POST /v1/inbox/<id>/done` | The PDF is in, as the notebook with that ID, or `{"problem": "locked"}`, `"unreadable"` or `"empty"`. `404` when the desktop took it back |
 
-A desktop has a few requests of its own under `/viewer`, which take only its cookie and only from the server's own page. It sends a PDF with `PUT /viewer/files/<sha256>?offset=&size=`, as an iPad sends a file, then puts it in line with `POST /viewer/inbox`.
+A desktop has a few requests of its own under `/viewer`, which take only its cookie and only from the server's own page. It sends a PDF with `PUT /viewer/files/<sha256>?offset=&size=`, as an iPad sends a file, then puts it in line with `POST /viewer/inbox`. `POST /viewer/sync` has the iPad save and send at once, if the app is open on it, and `sync` in `GET /viewer/changes` says how far that got.
 
 `401` means the token was revoked or never was, `507` that there is no space, `426` another version of the protocol. The checks on each document are in [src/shape.ts](src/shape.ts). Fields the server doesn't know are kept as they came.
 

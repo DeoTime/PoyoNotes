@@ -1877,6 +1877,7 @@ fileprivate struct EditorContent: View {
                 exportMenu
                 MenuBreak()
             }
+            if let sync = app?.syncNow, sync.isOffered { SyncNowButton(sync: sync) }
             Button { enter(.finding) } label: { Label("Find in Notebook…", systemImage: "magnifyingglass") }
             OwlLunaMenu { pageRows } label: { Label("Page", systemImage: "doc") }
                 .disabled(document.isReadOnly)

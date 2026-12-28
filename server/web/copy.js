@@ -49,6 +49,8 @@ export class Copy {
     /** The PDFs sent to the iPad from any computer lately, as the server lists them. */
     this.sent = []
     this.knowsSent = false
+    /** How far the sync that was asked for last has got. */
+    this.sync = { n: 0, id: null, state: 'none', problem: null }
     this.wakeUp = () => {}
   }
 
@@ -141,7 +143,7 @@ export class Copy {
   }
 
   async update(waits) {
-    const { body: news } = await ask('GET', `/viewer/changes?since=${this.meta.since}${waits ? '&wait=25' : ''}`)
+    const { body: news } = await ask('GET', `/viewer/changes?since=${this.meta.since}&sync=${this.sync.n}${waits ? '&wait=25' : ''}`)
     if (this.meta.server && this.meta.server.id !== news.server.id) {
       // Another server's notes: what is here says nothing about them.
       await this.erase()
@@ -186,6 +188,8 @@ export class Copy {
     await Promise.all([take(), take(), take(), take()])
     this.meta = { ...this.meta, since: news.rev, server: news.server, device: news.device, ipad: news.ipad }
     this.isRead = true
+    // After the notes are here, so that a sync isn't said to be done before what it brought can be read.
+    this.sync = news.sync ?? this.sync
     await this.write()
     this.onChange(isNews)
   }

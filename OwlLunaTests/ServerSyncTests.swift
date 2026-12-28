@@ -47,6 +47,8 @@ private final class FakeServer: @unchecked Sendable {
     /// The PDFs computers sent, and what was said of each: "" when it came in.
     var parcels: [ServerParcel] = [], finished: [UUID: String] = [:]
     var hasInbox = true
+    /// What a computer asked for with Sync Now, and what was said of each: "" when all of it went.
+    private var wish: UUID?, granted: [UUID: String] = [:]
     /// How many pieces to lose the connection in, how many files to find damaged, and how many to lose before a commit.
     var cuts = 0, spoils = 0, losses = 0
     /// What a pairing is refused with, and how many seconds the answer says to wait.
@@ -77,7 +79,17 @@ private final class FakeServer: @unchecked Sendable {
 
     /// Safe while requests are being answered.
     func outcome(of parcel: UUID) -> String? { lock.withLock { finished[parcel] } }
+    func ask(_ wish: UUID) { lock.withLock { self.wish = wish } }
+    func add(_ parcel: ServerParcel, _ data: Data) {
+        lock.withLock {
+            blobs[parcel.blob.sha256] = data
+            parcels.append(parcel)
+        }
+    }
+    func answer(to wish: UUID) -> String? { lock.withLock { granted[wish] } }
     func timesAsked(_ path: String) -> Int { lock.withLock { asked.count { $0.path == path } } }
+    /// How often a PDF was asked for without waiting for one.
+    var timesAskedAtOnce: Int { lock.withLock { asked.count { $0.path == "/v1/inbox/take" && $0.query["wait"] == "0" } } }
 
     /// Another device's version in the place of what is there.
     func write(_ json: JSONValue, to key: String, by device: ServerDevice) throws {
@@ -126,10 +138,16 @@ private final class FakeServer: @unchecked Sendable {
         case ("POST", "inbox") where !hasInbox:
             return answer(["error": "not_found"], 404)
         case ("POST", "inbox") where path[2] == "take":
-            return answer(["files": parcels.map { parcel -> [String: Any] in
+            let files = parcels.map { parcel -> [String: Any] in
                 let course: Any = parcel.courseID?.uuidString.lowercased() ?? NSNull()
                 return ["id": parcel.id.uuidString.lowercased(), "name": parcel.name, "courseID": course, "sha256": parcel.blob.sha256, "size": parcel.blob.size]
-            }])
+            }
+            guard let wish, query["sync"] == "1" else { return answer(["files": files]) }
+            return answer(["files": files, "sync": wish.uuidString.lowercased()])
+        case ("POST", "sync"):
+            if let id = UUID(uuidString: path[2]) { granted[id] = try JSONValue.parse(body)["problem"]?.stringValue ?? "" }
+            wish = nil
+            return answer([:])
         case ("POST", "inbox"):
             guard let index = parcels.firstIndex(where: { $0.id == UUID(uuidString: path[2]) }) else { return answer(["error": "not_found"], 404) }
             finished[parcels.remove(at: index).id] = try JSONValue.parse(body)["problem"]?.stringValue ?? ""
@@ -1029,8 +1047,7 @@ final class ServerSyncTests: XCTestCase {
     @discardableResult
     private func post(_ data: Data, _ name: String, to course: UUID? = nil) -> UUID {
         let parcel = ServerParcel(id: UUID(), name: name, courseID: course, blob: ServerBlob(of: data))
-        server.blobs[parcel.blob.sha256] = data
-        server.parcels.append(parcel)
+        server.add(parcel, data)
         return parcel.id
     }
 
@@ -1097,6 +1114,111 @@ final class ServerSyncTests: XCTestCase {
         await waitUntil { server.timesAsked("/v1/inbox/take") > 0 }
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(server.timesAsked("/v1/inbox/take"), 1)
+    }
+
+    func testSyncNowSavesSendsAndBringsInWhatWaitsWithoutAPause() async throws {
+        let notebook = try await makeNotebook("Mechanics")
+        let (inbox, center, store) = try await makeInbox()
+        inbox.start()
+        // With nothing there it is five seconds until the next time it asks.
+        await waitUntil { server.timesAsked("/v1/inbox/take") > 0 }
+        try await Task.sleep(for: .milliseconds(100))
+        let id = post(pdf(pages: 1), "Worksheet")
+        center.sendSoon()
+        let syncNow = SyncNow(server: center, inbox: inbox) { (try? await self.edit(notebook.id, title: "Waves")) != nil }
+        XCTAssertTrue(syncNow.isOffered)
+        XCTAssertEqual(server.timesAskedAtOnce, 0)
+        await syncNow.run()
+        XCTAssertEqual(server.timesAskedAtOnce, 1)
+        XCTAssertEqual(server.outcome(of: id), "")
+        XCTAssertEqual(store.record(id)?.title, "Worksheet")
+        XCTAssertEqual(inbox.arrival?.notebook, id)
+        XCTAssertEqual(try server.view(notebook.id)["title"], .string("Waves"), "what was open was saved first")
+        XCTAssertNil(syncNow.news, "the PDF has a slip of its own")
+        XCTAssertFalse(syncNow.isBusy)
+    }
+
+    func testSyncNowDoesNotWaitOutAFailureAndSaysWhatCameOfIt() async throws {
+        let (inbox, center, _) = try await makeInbox()
+        let isOffline = Shared(true)
+        server.before = { _ in if isOffline.value { throw URLError(.notConnectedToInternet) } }
+        let syncNow = SyncNow(server: center, inbox: inbox) { true }
+        await syncNow.run()
+        XCTAssertEqual(syncNow.news?.message, ServerError.offline.localizedDescription)
+        XCTAssertEqual(syncNow.news?.isTrouble, true)
+
+        // By itself it would be half a minute until either is tried again.
+        isOffline.value = false
+        let id = post(pdf(pages: 1), "Worksheet")
+        await syncNow.run()
+        XCTAssertEqual(server.outcome(of: id), "")
+        XCTAssertNil(center.lastError)
+        await syncNow.run()
+        XCTAssertEqual(syncNow.news?.message, String(localized: "Everything is up to date"))
+        XCTAssertEqual(syncNow.news?.isTrouble, false)
+
+        // It goes on asking by itself, until the server is let go.
+        let asked = server.timesAsked("/v1/inbox/take")
+        await waitUntil { server.timesAsked("/v1/inbox/take") > asked }
+        center.disconnect()
+        XCTAssertFalse(syncNow.isOffered)
+        server.asked = []
+        await syncNow.run()
+        XCTAssertEqual(server.asked.count, 0)
+    }
+
+    func testAComputerCanAskForASyncAndIsToldWhatCameOfIt() async throws {
+        let notebook = try await makeNotebook("Mechanics")
+        let (inbox, center, _) = try await makeInbox()
+        let isSaved = Shared(true), syncNow = SyncNow(server: center, inbox: inbox) {
+            (try? await self.edit(notebook.id, title: "Waves")) != nil && isSaved.value
+        }
+        let wish = UUID(), id = post(pdf(pages: 1), "Worksheet")
+        server.ask(wish)
+        inbox.start()
+        await waitUntil { server.answer(to: wish) != nil && server.outcome(of: id) != nil }
+        XCTAssertEqual(server.answer(to: wish), "")
+        XCTAssertEqual(try server.view(notebook.id)["title"], .string("Waves"))
+        XCTAssertEqual(server.outcome(of: id), "", "a PDF that waits comes in as well")
+        XCTAssertNil(syncNow.news, "only the computer is told")
+
+        inbox.stop()
+        isSaved.value = false
+        let other = UUID()
+        server.ask(other)
+        inbox.start()
+        await waitUntil { server.answer(to: other) != nil }
+        XCTAssertEqual(server.answer(to: other), "unsaved")
+    }
+
+    func testSyncNowNeverSaysAllIsWellWhenItWasStoppedOrCouldNotSave() async throws {
+        let (inbox, center, _) = try await makeInbox()
+        // Set before anything asks, because the inbox goes on asking by itself.
+        let isHolding = Shared(false), isHeld = Shared(false), isSaved = Shared(false)
+        server.before = { _ in
+            guard isHolding.value else { return }
+            isHeld.value = true
+            try await Task.sleep(for: .seconds(600))
+        }
+        let syncNow = SyncNow(server: center, inbox: inbox) { isSaved.value }
+        let id = post(pdf(pages: 1), "Worksheet")
+        await syncNow.run()
+        let news = try XCTUnwrap(syncNow.news)
+        XCTAssertTrue(news.isTrouble)
+        XCTAssertEqual(news.notebook, id, "the PDF that came in can still be opened")
+        XCTAssertTrue(news.message.contains("Worksheet"))
+
+        // Let go while it waits for the server.
+        isSaved.value = true
+        inbox.stop()
+        center.onPairingChanged = { inbox.restart() }
+        isHolding.value = true
+        let run = Task { await syncNow.run() }
+        await waitUntil { isHeld.value && center.isSending }
+        center.disconnect()
+        await run.value
+        XCTAssertEqual(syncNow.news, news, "nothing new was said")
+        XCTAssertFalse(syncNow.isBusy)
     }
 
     // MARK: The center

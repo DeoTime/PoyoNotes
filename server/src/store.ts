@@ -20,6 +20,8 @@ const HOLD = 15 * 60_000
 /** The part of the space that PDFs from desktops leave for the notes. */
 const NOTES_SHARE = 1 / 4
 const TELL = 7 * DAY
+/** How long an iPad may still take up a wish to sync. Later it has long sent everything by itself. */
+const WISH = 5 * 60_000
 /** The most PDFs that can wait at once. */
 const MOST_WAITING = 50
 /** Without 0, O, 1, I, L and U, which are easily misread. */
@@ -35,6 +37,8 @@ export type Segment = { text: string; hit: boolean }
 /** A PDF a desktop sent for an iPad to bring in. `problem` is why it couldn't. */
 export type Parcel = { id: string; name: string; courseID: string | null; sha256: string; size: number }
 export type Sent = { id: string; name: string; courseID: string | null; size: number; sentAt: string; doneAt: string | null; problem: string | null }
+/** A desktop's wish that the iPad save and send now. `n` goes up with every step, and `problem` is why not all of it went. */
+export type Sync = { n: number; id: string | null; state: 'none' | 'asked' | 'heard' | 'done'; problem: string | null }
 export type Found = { kind: EntryKind; id: string; notebookID: string | null; number: number | null; snippet: Segment[] }
 
 const SCHEMA = `
@@ -94,6 +98,8 @@ export class Store {
   private readonly now: () => number
   private readonly uploads = new Map<string, Upload>()
   private readonly waiting = new Set<() => void>()
+  /** Only in memory: after a restart it is worth nothing. */
+  private wish: Sync & { askedAt: number; device: string | null } = { n: 0, id: null, state: 'none', problem: null, askedAt: 0, device: null }
   /** Nothing waits for a change any longer once the server is stopping. */
   isStopping = false
 
@@ -439,6 +445,39 @@ export class Store {
     return this.all<{ id: string; name: string; course: string | null; size: number; made: number; done: number | null; problem: string | null }>(
       'SELECT id, name, course, size, made, done, problem FROM inbox ORDER BY made DESC, id LIMIT 200')
       .map(row => ({ id: row.id, name: row.name, courseID: row.course, size: row.size, sentAt: date(row.made), doneAt: row.done === null ? null : date(row.done), problem: row.problem }))
+  }
+
+  // MARK: Sync Now
+
+  get sync(): Sync {
+    const { n, id, state, problem } = this.wish
+    return { n, id, state, problem }
+  }
+
+  /** A desktop wants what is on the iPad now. It takes the place of one asked for before. */
+  askSync(): string {
+    const id = randomUUID()
+    this.wish = { n: this.wish.n + 1, id, state: 'asked', problem: null, askedAt: this.now(), device: null }
+    this.wake()
+    return id
+  }
+
+  /** Hands the wish to the first iPad that asks. That one is handed it again until it says it is done, in case the answer was lost. */
+  hearSync(device: string): string | null {
+    const { state, askedAt, id } = this.wish
+    if (this.now() - askedAt > WISH || !(state === 'asked' || (state === 'heard' && this.wish.device === device))) return null
+    if (state === 'asked') {
+      this.wish = { ...this.wish, n: this.wish.n + 1, state: 'heard', device }
+      this.wake()
+    }
+    return id
+  }
+
+  /** One that was asked for again meanwhile isn't done yet. */
+  finishSync(id: string, problem: string | null, device: string) {
+    if (this.wish.id !== id || this.wish.state !== 'heard' || this.wish.device !== device) return
+    this.wish = { ...this.wish, n: this.wish.n + 1, state: 'done', problem }
+    this.wake()
   }
 
   // MARK: Views, backups and the library

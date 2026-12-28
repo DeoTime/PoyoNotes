@@ -18,6 +18,8 @@ const LONGEST_WAIT = 25
 /** The largest PDF a desktop can send: it reads the file whole to name it by its hash. */
 const LARGEST_PDF = 200 * MEGABYTE
 const PROBLEMS = new Set(['locked', 'unreadable', 'empty'])
+/** Why not all of the iPad’s notes went when a desktop asked for them. */
+const SYNC_PROBLEMS = new Set(['unsaved', 'failed', 'busy', 'look'])
 
 type Call = { req: IncomingMessage; res: ServerResponse; url: URL; store: Store; parts: string[] }
 type Signed = Call & { device: Device }
@@ -257,9 +259,10 @@ function routes(limiter: Limiter): Route[] {
     { method: 'POST', path: /^\/v1\/inbox\/take$/, name: '/v1/inbox/take', who: 'ipad', run: async call => {
       const { res, url, store, device } = call, until = performance.now() + waitOf(url)
       for (;;) {
-        const files = store.take(device.id), left = until - performance.now()
+        // An app from before desktops could ask for a sync doesn't say that it can.
+        const files = store.take(device.id), sync = url.searchParams.get('sync') === '1' ? store.hearSync(device.id) : null, left = until - performance.now()
         // What this iPad sends itself is a change too, so it goes on waiting after one.
-        if (files.length > 0 || left <= 0 || store.isStopping) return send(res, 200, { files })
+        if (files.length > 0 || sync || left <= 0 || store.isStopping) return send(res, 200, { files, ...sync ? { sync } : {} })
         if (!await changed(call, 'ipad', left)) return
       }
     } },
@@ -267,6 +270,12 @@ function routes(limiter: Limiter): Route[] {
       const body = await readJSON(req, 4096) as { problem?: unknown } | null, problem = body?.problem ?? null
       if (problem !== null && !PROBLEMS.has(problem as string)) throw invalid('problem has to be one of the known ones.')
       store.finish(parts[0].toLowerCase(), problem as string | null, device.id)
+      send(res, 200, {})
+    } },
+    { method: 'POST', path: new RegExp(`^/v1/sync/${ID}/done$`), name: '/v1/sync/:id/done', who: 'ipad', run: async ({ req, res, store, parts, device }) => {
+      const body = await readJSON(req, 4096) as { problem?: unknown } | null, problem = body?.problem ?? null
+      if (problem !== null && !SYNC_PROBLEMS.has(problem as string)) throw invalid('problem has to be one of the known ones.')
+      store.finishSync(parts[0].toLowerCase(), problem as string | null, device.id)
       send(res, 200, {})
     } },
     { method: 'GET', path: /^\/v1\/changes$/, name: '/v1/changes', who: 'device', run: ({ res, url, store }) => {
@@ -296,12 +305,19 @@ function routes(limiter: Limiter): Route[] {
     } },
     { method: 'GET', path: /^\/viewer\/changes$/, name: '/viewer/changes', who: 'viewer', run: async call => {
       const { req, res, url, store, device } = call, since = wholeNumber(url, 'since', 0)
-      const wait = waitOf(url)
-      if (wait > 0 && store.rev === since && !await changed(call, 'viewer', wait)) return
+      // How far it followed a sync that was asked for. A step taken since the last answer isn't waited past.
+      const step = url.searchParams.has('sync') ? wholeNumber(url, 'sync') : store.sync.n, wait = waitOf(url)
+      if (wait > 0 && store.rev === since && store.sync.n === step && !await changed(call, 'viewer', wait)) return
       // Sent again each time, so that a viewer in use never runs out.
       const token = cookie(req)
-      send(res, 200, { ...store.changes(since), server: store.server, device: { name: device.name }, ipad: store.lastSync(), sent: store.sent() },
+      send(res, 200, { ...store.changes(since), server: store.server, device: { name: device.name }, ipad: store.lastSync(), sent: store.sent(), sync: store.sync },
         token ? setCookie(token, YEAR) : {})
+    } },
+
+    // Nothing of the notes: the iPad is only asked to send what it would send a little later by itself.
+    { method: 'POST', path: /^\/viewer\/sync$/, name: '/viewer/sync', who: 'viewer', run: ({ req, res, store }) => {
+      sameSite(req)
+      send(res, 200, { id: store.askSync() })
     } },
 
     // The only things a desktop can add: PDFs, which stay apart from the notes until an iPad makes a notebook of each.
