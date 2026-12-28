@@ -26,7 +26,10 @@ final class UpdateCenter {
     private(set) var status = Status.idle
     /// The build that was put back in place of one that wouldn't start.
     private(set) var failedBuild: Int?
-    private(set) var canGoBack = false
+    /// The build kept from before the last update made in full screen, to go back to.
+    private(set) var previousBuild: Int?
+    /// The data folder an update was cut short in, when LiveContainer has opened the app with an empty one since.
+    private(set) var lostFolder: String?
 
     var isAutomatic: Bool {
         didSet { defaults.set(isAutomatic, forKey: SettingsKey.updatesItself) }
@@ -39,6 +42,9 @@ final class UpdateCenter {
     @ObservationIgnored private let fetch: @Sendable (URLRequest) async throws -> Data
     @ObservationIgnored private let download: @Sendable (URLRequest) async throws -> URL
     @ObservationIgnored private let open: @MainActor (URL) async -> Bool
+    @ObservationIgnored private let host: @MainActor () -> LiveContainerHost
+    /// The data folder LiveContainer runs the app with.
+    @ObservationIgnored private let home: URL
     @ObservationIgnored private var offering: Task<Void, Never>?
     /// The pen has been down since the app was opened or come back to.
     @ObservationIgnored private var hasWritten = false
@@ -59,9 +65,11 @@ final class UpdateCenter {
          feed: URL? = (Bundle.main.object(forInfoDictionaryKey: "UpdateFeed") as? String).flatMap(URL.init(string:)),
          isWindowed: Bool = NSClassFromString("LiveProcessHandler") != nil,
          defaults: UserDefaults = .standard,
+         home: URL = URL(filePath: getenv("HOME").map { String(cString: $0) } ?? NSHomeDirectory(), directoryHint: .isDirectory),
          fetch: @escaping @Sendable (URLRequest) async throws -> Data = UpdateCenter.fetched,
          download: @escaping @Sendable (URLRequest) async throws -> URL = UpdateCenter.downloaded,
-         open: @escaping @MainActor (URL) async -> Bool = UpdateCenter.opened) {
+         open: @escaping @MainActor (URL) async -> Bool = UpdateCenter.opened,
+         host: @escaping @MainActor () -> LiveContainerHost = { .current }) {
         self.slot = slot
         self.feed = feed?.scheme == "https" ? feed : nil
         self.isWindowed = isWindowed
@@ -69,6 +77,8 @@ final class UpdateCenter {
         self.fetch = fetch
         self.download = download
         self.open = open
+        self.host = host
+        self.home = home
         build = slot.flatMap { UpdateSlot.build(of: $0.live) } ?? 0
         isAutomatic = defaults.object(forKey: SettingsKey.updatesItself) as? Bool ?? true
     }
@@ -90,8 +100,9 @@ final class UpdateCenter {
         guard isAvailable, !started, let slot else { return }
         started = true
         failedBuild = slot.record.failed
-        canGoBack = slot.canGoBack
+        previousBuild = slot.canGoBack ? UpdateSlot.build(of: slot.previous) : nil
         isListedTwice = Self.isListedTwice(slot.live)
+        findLostFolder()
         settle()
         proving = Task { [weak self] in
             try? await Task.sleep(for: Self.proof)
@@ -105,7 +116,57 @@ final class UpdateCenter {
         center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.cameBack() }
         }
+        if lostFolder != nil { sayLost() }
         askOrLook()
+    }
+
+    // MARK: An update cut short
+
+    /// Left in the data folder while LiveContainer replaces the app. It writes down which data folders are the app's last of all, so
+    /// stopped before that it opens the app with a new one. The notebooks are still in the old one, which it takes for unused.
+    private struct HandOver: Codable {
+        let app: String
+        let date: Date
+    }
+
+    private static let handOverFile = "Library/update-handover.json"
+
+    private func noteHandOver() {
+        guard let slot, let data = try? JSONEncoder().encode(HandOver(app: slot.live.lastPathComponent, date: .now)) else { return }
+        try? data.write(to: home.appending(path: Self.handOverFile), options: .atomic)
+    }
+
+    private func clearHandOver() { try? FileManager.default.removeItem(at: home.appending(path: Self.handOverFile)) }
+
+    /// Looks beside this data folder, if it is new, for one that was left in the middle of an update. A window can't see any but its own.
+    func findLostFolder(now: Date = .now) {
+        clearHandOver()
+        guard let slot, !isWindowed, !defaults.bool(forKey: SettingsKey.updatesOpened) else { return }
+        let beside = (try? FileManager.default.contentsOfDirectory(at: home.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? []
+        lostFolder = beside.first { folder in
+            guard folder.lastPathComponent != home.lastPathComponent, let data = try? Data(contentsOf: folder.appending(path: Self.handOverFile)),
+                  let left = try? JSONDecoder().decode(HandOver.self, from: data) else { return false }
+            return left.app == slot.live.lastPathComponent && now.timeIntervalSince(left.date) < 30 * 24 * 3600
+        }?.lastPathComponent
+        if lostFolder == nil { defaults.set(true, forKey: SettingsKey.updatesOpened) }
+    }
+
+    var howToFindFolder: String? {
+        lostFolder.map { String(localized: "The last update was cut short, and LiveContainer opened the app with a new, empty data folder. Your notebooks are still in the old one. Close the app. In LiveContainer, open this app's settings, tap Select Unused Containers, choose \($0) and set it as the default container. Don't clean unused data folders before that.") }
+    }
+
+    private func sayLost() {
+        Task { [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard let self, let words = self.howToFindFolder else { return }
+                guard UIApplication.shared.applicationState == .active, let place = self.placeToAsk(overNotebook: true) else { continue }
+                let alert = UIAlertController(title: String(localized: "Your Notebooks Are in Another Folder"), message: words, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .cancel))
+                place.present(alert, animated: true)
+                return
+            }
+        }
     }
 
     /// This version works: it has run for a while, or it was left in the ordinary way.
@@ -133,7 +194,7 @@ final class UpdateCenter {
     }
 
     /// The build a new one has to be newer than.
-    private var newest: Int { max(build, slot?.record.skipped ?? 0) }
+    private var newest: Int { max(build, slot?.skipped ?? 0) }
 
     // MARK: Looking
 
@@ -260,7 +321,7 @@ final class UpdateCenter {
 
     /// The build to ask about now: one that is ready and wasn't put off within the last day.
     func toOffer(now: Date = .now) -> Int? {
-        guard isAvailable, isAutomatic, case .ready(let build) = status else { return nil }
+        guard isAvailable, isAutomatic, lostFolder == nil, obstacle == nil, case .ready(let build) = status else { return nil }
         guard defaults.integer(forKey: SettingsKey.updatesPutOff) == build,
               let since = defaults.object(forKey: SettingsKey.updatesPutOffAt) as? Date, since <= now else { return build }
         return now.timeIntervalSince(since) >= Self.putOffFor ? build : nil
@@ -352,9 +413,11 @@ final class UpdateCenter {
     /// Asked for in Settings: everything is saved first, and then the app closes. Nil if it did.
     func installNow() async -> String? {
         guard isWindowed else { return await closeAsked { try $0.install() } }
+        if let obstacle { return obstacle }
         return await closeAsked { [self] _ in
             try await handOver()
-            // The pen could go on while LiveContainer was asked.
+            // The pen could go on while LiveContainer was asked, and something else begin. It downloads first, so there is time.
+            for _ in 0..<10 where isBusy { try? await Task.sleep(for: .milliseconds(300)) }
             await saveEverything()
         }
     }
@@ -367,13 +430,33 @@ final class UpdateCenter {
     /// What happens after Close and Update in a window. LiveContainer lists each copy of an app by the name of its folder.
     var howInWindow: String {
         let name = slot?.live.lastPathComponent ?? ""
-        return String(localized: "The app closes, and LiveContainer downloads the new build. When it asks, tap “\(name)”, not “Install as new”. Then open the app again. Your notebooks stay as they are.")
+        return String(localized: "The app closes, and LiveContainer downloads the new build. When it asks, tap “\(name)”, not “Install as new”. Keep LiveContainer open until it is done, then open the app again. If it doesn't ask, open its main window and update again. Your notebooks stay as they are.")
+    }
+
+    /// Why LiveContainer can't be asked from this window, nil when it can.
+    var obstacle: String? {
+        guard isWindowed else { return nil }
+        let host = self.host()
+        // Only the first one installs apps, and it may not know of the data folders another one has made.
+        if isListedTwice || !host.isFirst {
+            return String(localized: "Only an app that is in the first LiveContainer alone can be updated in a window. Open it full screen from LiveContainer's list and update it there.")
+        }
+        // It would open the old version again while that is being replaced.
+        if host.restartsApps {
+            return String(localized: "LiveContainer is set to restart apps that close, so this one can't be updated in a window. Turn off “Restart app automatically after termination” in LiveContainer's settings, or open the app full screen and update it there.")
+        }
+        return nil
     }
 
     /// Has LiveContainer fetch the newest release and put it in this app's place, as it does with an .ipa opened by hand: it asks
     /// which app to replace, and takes the data folders and settings of that one over. The app has to close before that.
     func handOver() async throws {
-        guard let feed, let address = Self.installer(beside: feed), await open(address) else { throw UpdateError.notOpened }
+        guard let feed, let address = Self.installer(beside: feed) else { throw UpdateError.notOpened }
+        noteHandOver()
+        guard await open(address) else {
+            clearHandOver()
+            throw UpdateError.notOpened
+        }
     }
 
     /// The .ipa is beside update.json in every release. Only the first LiveContainer installs apps, whichever this one runs in.
@@ -414,6 +497,27 @@ final class UpdateCenter {
         record.failed = nil
         try? slot.save(record)
         failedBuild = nil
+    }
+}
+
+/// What LiveContainer says of itself, through methods it adds to UserDefaults in every app it runs.
+struct LiveContainerHost {
+    /// The first LiveContainer on the iPad, which is the one that installs apps.
+    var isFirst = true
+    /// An app that closes in a window is opened again at once.
+    var restartsApps = false
+
+    @MainActor static var current: LiveContainerHost {
+        let scheme = ask("lcAppUrlScheme") as? String, shared = ask("lcSharedDefaults") as? UserDefaults
+        return LiveContainerHost(isFirst: !["livecontainer2", "livecontainer3"].contains(scheme),
+                                 restartsApps: ["LCSkipTerminatedScreen", "LCRestartTerminatedApp"].allSatisfy { shared?.bool(forKey: $0) == true })
+    }
+
+    private static func ask(_ name: String) -> AnyObject? {
+        typealias Getter = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>?
+        let selector = NSSelectorFromString(name)
+        guard let method = class_getClassMethod(UserDefaults.self, selector) else { return nil }
+        return unsafeBitCast(method_getImplementation(method), to: Getter.self)(UserDefaults.self, selector)?.takeUnretainedValue()
     }
 }
 

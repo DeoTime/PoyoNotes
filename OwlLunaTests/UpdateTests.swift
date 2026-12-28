@@ -261,9 +261,10 @@ final class UpdateTests: XCTestCase {
     // MARK: Looking
 
     private func makeCenter(_ slot: UpdateSlot, release: UpdateRelease?, archive: URL? = nil, asked: AskedURLs = AskedURLs(),
-                            isWindowed: Bool = false, defaults kept: UserDefaults? = nil, open: @escaping @MainActor (URL) async -> Bool = { _ in false }) throws -> UpdateCenter {
+                            isWindowed: Bool = false, defaults kept: UserDefaults? = nil, host: LiveContainerHost = LiveContainerHost(),
+                            home: URL? = nil, open: @escaping @MainActor (URL) async -> Bool = { _ in false }) throws -> UpdateCenter {
         let defaults = try kept ?? XCTUnwrap(UserDefaults(suiteName: "update-\(UUID().uuidString)"))
-        return UpdateCenter(slot: slot, feed: feed, isWindowed: isWindowed, defaults: defaults) { request in
+        return UpdateCenter(slot: slot, feed: feed, isWindowed: isWindowed, defaults: defaults, home: home ?? temporaryRoot(self).url) { request in
             asked.add(request)
             guard let release else { throw UpdateError.unreachable }
             return try JSONEncoder().encode(release)
@@ -273,7 +274,7 @@ final class UpdateTests: XCTestCase {
             let copy = archive.deletingLastPathComponent().appending(path: UUID().uuidString)
             try FileManager.default.copyItem(at: archive, to: copy)
             return copy
-        } open: { await open($0) }
+        } open: { await open($0) } host: { host }
     }
 
     func testANewBuildIsFetchedOnceAndMadeReady() async throws {
@@ -425,6 +426,61 @@ final class UpdateTests: XCTestCase {
         updated.look()
         await updated.finishLooking()
         XCTAssertEqual(updated.status, .current)
+    }
+
+    func testAWindowDoesNotAskALiveContainerThatWouldGetItWrong() async throws {
+        let slot = try makeSlot(build: 5), made = try makeArchive(build: 6), opener = Opener()
+        for host in [LiveContainerHost(isFirst: false), LiveContainerHost(restartsApps: true)] {
+            let center = try makeCenter(slot, release: made.release, isWindowed: true, host: host) { opener.open($0) }
+            center.look()
+            await center.finishLooking()
+            XCTAssertEqual(center.status, .ready(6), "Settings says what to do")
+            XCTAssertNil(center.toOffer())
+            let refusal = await center.installNow()
+            XCTAssertEqual(refusal, center.obstacle)
+            XCTAssertNotNil(refusal)
+        }
+        XCTAssertEqual(opener.opened, [])
+        XCTAssertNil(try makeCenter(slot, release: nil, host: LiveContainerHost(isFirst: false)).obstacle, "full screen it replaces itself")
+    }
+
+    /// In a window the versions beside the app can't be read, only what is in its own folder.
+    func testABuildGivenUpIsNotOfferedInAWindow() async throws {
+        let slot = try makeSlot(build: 5), made = try makeArchive(build: 6)
+        try prepare(slot, build: 6)
+        try slot.install()
+        try note(slot) { $0["LCPatchRevision"] = 7 }
+        try slot.goBack()
+        try FileManager.default.removeItem(at: slot.folder)
+        XCTAssertEqual(slot.skipped, 6)
+        let center = try makeCenter(slot, release: made.release, isWindowed: true)
+        center.look()
+        await center.finishLooking()
+        XCTAssertEqual(center.status, .current)
+    }
+
+    /// LiveContainer, stopped while it signs the new build, opens it with a new data folder.
+    func testAnUpdateCutShortSaysWhereTheNotebooksAre() async throws {
+        let slot = try makeSlot(build: 5), folders = temporaryRoot(self).url
+        let old = folders.appending(path: "OLD", directoryHint: .isDirectory), new = folders.appending(path: "NEW", directoryHint: .isDirectory)
+        for folder in [old, new] { try FileManager.default.createDirectory(at: folder.appending(path: "Library"), withIntermediateDirectories: true) }
+        try await makeCenter(slot, release: nil, isWindowed: true, home: old) { _ in true }.handOver()
+
+        let empty = try makeCenter(slot, release: nil, home: new)
+        empty.findLostFolder(now: .now.addingTimeInterval(60 * 24 * 3600))
+        XCTAssertNil(empty.lostFolder, "long ago")
+        let lost = try makeCenter(slot, release: nil, home: new)
+        lost.findLostFolder()
+        XCTAssertEqual(lost.lostFolder, "OLD")
+        XCTAssertTrue(try XCTUnwrap(lost.howToFindFolder).contains("OLD"))
+
+        // Opened with the right one again, or after an update that went well, there is nothing to say.
+        let found = try makeCenter(slot, release: nil, home: old)
+        found.findLostFolder()
+        XCTAssertNil(found.lostFolder)
+        let after = try makeCenter(slot, release: nil, home: new)
+        after.findLostFolder()
+        XCTAssertNil(after.lostFolder)
     }
 
     func testAnAnswerThatIsNotGitHubsIsNotCalledDamage() async throws {

@@ -99,6 +99,20 @@ struct UpdateSlot: Sendable {
     /// Whether LiveContainer has opened this version. One it hasn't is without its notes, and would open with none of the notebooks.
     private static func hasRun(_ bundle: URL) -> Bool { plist(bundle.appending(path: notes))?["LCPatchRevision"] != nil }
 
+    /// The newest build that was given up, as far as can be told: in a window only the app's own folder can be read, so it is in there too.
+    var skipped: Int {
+        let inside = (try? String(contentsOf: skippedFile, encoding: .utf8)).flatMap { Int($0) } ?? 0
+        return max(inside, record.skipped)
+    }
+
+    private var skippedFile: URL { live.appending(path: "SkippedUpdate") }
+
+    private func noteSkipped() {
+        let skipped = record.skipped
+        guard skipped > 0, skipped > Self.build(of: live) ?? 0, (try? String(contentsOf: skippedFile, encoding: .utf8)) != String(skipped) else { return }
+        try? Data(String(skipped).utf8).write(to: skippedFile, options: .atomic)
+    }
+
     var canGoBack: Bool { Self.build(of: previous) != nil && Self.hasRun(previous) }
 
     var record: Record {
@@ -247,6 +261,7 @@ struct UpdateSlot: Sendable {
         record.skipped = max(given, record.skipped)
         record.returning = nil
         try? save(record)
+        noteSkipped()
     }
 
     /// Called first thing at every launch. True when a new version has failed to get going too often and the one before
@@ -265,6 +280,7 @@ struct UpdateSlot: Sendable {
                 record = self.record
             }
         }
+        noteSkipped()
         if let build, let left = Self.build(of: incoming), left <= build {
             // Stopped between changing places and putting the old version away, or else fetched and never used.
             if left < build, Self.build(of: previous) == nil, Self.hasRun(incoming) {
