@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- A new app icon, Bookworm. The blue owl is still there, as Cobalt in Settings › App Icon.
 - Add › Science has a periodic table. Tap an element for its mass, group, electronegativity and electrons, and tap several to build a formula with its molar mass and how much of it each element is.
 - Check Reaction. Circle a reaction with the lasso, or type one under Add › Science, to see whether its atoms and charges balance. The right numbers show when you ask for them.
 - Add › Science › Triangle or Vectors finds the missing sides and angles of a triangle, both triangles when two fit, and adds vectors up. The drawing and the working can go on the page.

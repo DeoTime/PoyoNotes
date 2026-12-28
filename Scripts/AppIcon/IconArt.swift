@@ -2,7 +2,7 @@ import CoreGraphics
 
 extension OwlLunaTheme {
     var name: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
-    var setName: String { self == .cobalt ? "AppIcon" : "AppIcon-\(name)" }
+    var setName: String { "AppIcon-\(name)" }
 }
 
 /// The light icon is opaque with its ground; dark and tinted are the logo alone, over the system's own backdrop.
