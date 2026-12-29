@@ -40,7 +40,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          last=$(gh release list --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          last=$(gh release list --limit 1000 --exclude-drafts --json tagName,isLatest | python3 .github/scripts/last-release.py)
           if [ -n "$last" ]; then
             git fetch -q --depth=1 origin "refs/tags/$last:refs/tags/$last"
             git show "$last:CHANGELOG.md" > "$RUNNER_TEMP/changelog-before.md"
@@ -219,7 +219,7 @@ jobs:
         id: app
         run: |
           set -euo pipefail
-          last=$(gh release list --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          last=$(gh release list --limit 1000 --exclude-drafts --json tagName,isLatest | python3 .github/scripts/last-release.py)
           # An old run that is run again must not put its old code before everyone as the newest.
           if [ -n "$last" ]; then
             build=$(gh release download "$last" --pattern update.json --output - | jq -e .build)

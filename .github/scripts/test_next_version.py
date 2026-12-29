@@ -4,9 +4,16 @@ import importlib.util
 import pathlib
 import unittest
 
-spec = importlib.util.spec_from_file_location("next_version", pathlib.Path(__file__).with_name("next-version.py"))
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, pathlib.Path(__file__).with_name(f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+module = load("next-version")
+last_release = load("last-release").last_release
 
 
 def changelog(added=(), changed=(), fixed=()):
@@ -49,6 +56,17 @@ class NextVersionTests(unittest.TestCase):
     def test_the_notes(self):
         self.assertEqual(module.notes({"Added": ["A", "B"], "Fixed": ["C"]}), "### Added\n\n- A\n- B\n\n### Fixed\n\n- C")
         self.assertEqual(module.notes({}), "")
+
+
+class LastReleaseTests(unittest.TestCase):
+    def last(self, latest, *others):
+        return last_release([{"tagName": latest, "isLatest": True}, *({"tagName": tag, "isLatest": False} for tag in others)])
+
+    def test_the_last_release(self):
+        self.assertEqual(last_release([]), "")
+        self.assertEqual(self.last("build-36", "build-35"), "build-36")
+        self.assertEqual(self.last("build-36", "v1.1.0", "build-37"), "v1.1.0", "an old run took the mark")
+        self.assertEqual(self.last("v1.10.0", "v1.9.0", "v1.10.0-build.3", "v1.2.11"), "v1.10.0")
 
 
 if __name__ == "__main__":
