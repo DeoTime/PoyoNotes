@@ -57,7 +57,7 @@ export function makePDF(title, pages) {
   const first = 4, numberOf = index => first + index * 3
   object(1, '/Type /Catalog /Pages 2 0 R /ViewerPreferences << /DisplayDocTitle true >>')
   object(2, `/Type /Pages /Count ${pages.length} /Kids [${pages.map((_, index) => `${numberOf(index)} 0 R`).join(' ')}]`)
-  object(3, `/Title ${textOf(title)} /Producer (OwlLuna)`)
+  object(3, `/Title ${textOf(title)} /Producer (PoyoNotes)`)
   pages.forEach(({ width, height, picture }, index) => {
     const number = numberOf(index), scale = Math.min(1, LARGEST_SIDE / Math.max(width, height)), [w, h] = [width, height].map(side => Number((side * scale).toFixed(2)))
     object(number, `/Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << ${picture ? `/XObject << /P ${number + 2} 0 R >> ` : ''}>> /Contents ${number + 1} 0 R`)

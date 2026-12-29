@@ -127,7 +127,7 @@ final class ExportFolderTests: XCTestCase {
         }
         let leftovers = [
             try folder("export-\(UUID().uuidString)", files: ["Biology.pdf"]),
-            try folder("backup-\(UUID().uuidString)", files: ["OwlLuna Backup.owllunabackup", "info/backup.json"]),
+            try folder("backup-\(UUID().uuidString)", files: ["PoyoNotes Backup.owllunabackup", "info/backup.json"]),
             try folder(UUID().uuidString, files: ["Biology 1.png", "Biology 2.PNG"]),
             try folder(UUID().uuidString, files: ["Chemistry.mp4"]),
             try folder(UUID().uuidString),

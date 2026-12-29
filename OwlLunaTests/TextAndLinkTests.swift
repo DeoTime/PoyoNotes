@@ -240,7 +240,7 @@ final class TextAndLinkTests: XCTestCase {
         XCTAssertEqual(annotations.count, 2)
         XCTAssertEqual(annotations.first?.url, url)
         XCTAssertEqual(try XCTUnwrap(annotations.first).bounds.midY, 792 - 150, accuracy: 2, "the tappable area sits on the tab")
-        XCTAssertEqual(annotations.last?.url.flatMap(AppAction.init(url:)), .open(other, page: there), "a link to another notebook opens OwlLuna at its page")
+        XCTAssertEqual(annotations.last?.url.flatMap(AppAction.init(url:)), .open(other, page: there), "a link to another notebook opens PoyoNotes at its page")
     }
 
     private func darkPixels(in image: UIImage, rect: CGRect) -> Int {

@@ -93,7 +93,7 @@ final class BackupTests: XCTestCase {
         let notes = try await makeNotebook("Mechanics", in: store)
         let made = try await store.makeBackup()
         addTeardownBlock { try? FileManager.default.removeItem(at: made.deletingLastPathComponent()) }
-        let generic = made.deletingLastPathComponent().appending(path: "OwlLuna Backup.data")
+        let generic = made.deletingLastPathComponent().appending(path: "PoyoNotes Backup.data")
         try FileManager.default.copyItem(at: made, to: generic)
         let type = try XCTUnwrap(try generic.resourceValues(forKeys: [.contentTypeKey]).contentType)
         XCTAssertTrue(LibraryBackup.importContentTypes.contains { type.conforms(to: $0) })
@@ -651,7 +651,7 @@ final class BackupTests: XCTestCase {
         } catch {
             XCTAssertEqual(error.localizedDescription, "This backup couldn't be read. It may be damaged or not fully downloaded yet.")
         }
-        XCTAssertEqual(LibraryBackup.Failure.notABackup.localizedDescription, "This file isn't an OwlLuna backup.")
+        XCTAssertEqual(LibraryBackup.Failure.notABackup.localizedDescription, "This file isn't a PoyoNotes backup.")
     }
 
     func testTheBackupMessagesReadInEveryLanguage() throws {

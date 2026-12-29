@@ -284,7 +284,7 @@ struct OwlLunaSettingsView: View {
     }
 
     private var historySection: some View {
-        SettingsSection("Writing History", note: "OwlLuna keeps a list of the days you wrote and which pages, and the days you studied flashcards and how many. It is not synced, but it is part of every backup you make.") {
+        SettingsSection("Writing History", note: "PoyoNotes keeps a list of the days you wrote and which pages, and the days you studied flashcards and how many. It is not synced, but it is part of every backup you make.") {
             Toggle("Keep Writing History", isOn: Bindable(activity).isEnabled).settingsRow()
             SettingsActionRow(title: "Clear Writing History…", systemImage: "trash", role: .destructive) { confirmingHistoryClear = true }
                 .disabled(!activity.hasRecord)
@@ -313,8 +313,8 @@ struct OwlLunaSettingsView: View {
     private var syncSection: some View {
         if let sync = app?.sync {
             SettingsSection("iCloud", note: Device.isMac
-                ? "Each notebook is copied whole to your private iCloud storage and from there to your other devices, with your folders, smart shelves, stickers and pens. A notebook open here is sent a few seconds after you stop writing, and one open on another device then shows the newer version, unless it has changes of its own. If one was changed on two devices before they could sync, the newer version is kept and the older is saved beside it as a conflicted copy. Writing history is not synced. Turning sync off leaves the copy in iCloud. To remove it, turn sync off on every device, then delete OwlLuna's data in System Settings › your name › iCloud."
-                : "Each notebook is copied whole to your private iCloud storage and from there to your other devices, with your folders, smart shelves, stickers and pens. A notebook open here is sent a few seconds after you stop writing, and one open on another device then shows the newer version, unless it has changes of its own. If one was changed on two devices before they could sync, the newer version is kept and the older is saved beside it as a conflicted copy. Writing history is not synced. Turning sync off leaves the copy in iCloud. To remove it, turn sync off on every device, then delete OwlLuna's data in Settings › your name › iCloud.") {
+                ? "Each notebook is copied whole to your private iCloud storage and from there to your other devices, with your folders, smart shelves, stickers and pens. A notebook open here is sent a few seconds after you stop writing, and one open on another device then shows the newer version, unless it has changes of its own. If one was changed on two devices before they could sync, the newer version is kept and the older is saved beside it as a conflicted copy. Writing history is not synced. Turning sync off leaves the copy in iCloud. To remove it, turn sync off on every device, then delete PoyoNotes's data in System Settings › your name › iCloud."
+                : "Each notebook is copied whole to your private iCloud storage and from there to your other devices, with your folders, smart shelves, stickers and pens. A notebook open here is sent a few seconds after you stop writing, and one open on another device then shows the newer version, unless it has changes of its own. If one was changed on two devices before they could sync, the newer version is kept and the older is saved beside it as a conflicted copy. Writing history is not synced. Turning sync off leaves the copy in iCloud. To remove it, turn sync off on every device, then delete PoyoNotes's data in Settings › your name › iCloud.") {
                 Toggle("Sync with iCloud", isOn: Bindable(sync).isEnabled)
                     .accessibilityIdentifier("settings.sync.toggle")
                     .settingsRow()
@@ -508,16 +508,16 @@ private struct Colophon: View {
         VStack(spacing: Space.x3) {
             OwlLunaMark()
                 .frame(width: 72, height: 72)
-                .accessibilityLabel("OwlLuna")
+                .accessibilityLabel("PoyoNotes")
                 .accessibilityAddTraits(.isImage)
             VStack(spacing: Space.x1) {
-                Text(verbatim: "OwlLuna").displayFont(28, relativeTo: .title)
+                Text(verbatim: "PoyoNotes").displayFont(28, relativeTo: .title)
                 Text("Version \(version)").metaStyle()
             }
             .accessibilityElement(children: .combine)
             (Device.isMac
-                ? Text("OwlLuna is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your Mac, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, homework you have checked, and what you write while Math Pen is on, is sent to OpenAI.")
-                : Text("OwlLuna is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your iPad, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, homework you have checked, and what you write while Math Pen is on, is sent to OpenAI."))
+                ? Text("PoyoNotes is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your Mac, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, homework you have checked, and what you write while Math Pen is on, is sent to OpenAI.")
+                : Text("PoyoNotes is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your iPad, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, homework you have checked, and what you write while Math Pen is on, is sent to OpenAI."))
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)

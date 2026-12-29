@@ -18,7 +18,7 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>OwlLuna notebooks</string>
+			<string>PoyoNotes notebooks</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
@@ -61,7 +61,7 @@
 				<string>public.data</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>OwlLuna backup</string>
+			<string>PoyoNotes backup</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.owais.owlluna.backup</string>
 			<key>UTTypeTagSpecification</key>
@@ -79,7 +79,7 @@
 				<string>public.data</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>OwlLuna notebooks</string>
+			<string>PoyoNotes notebooks</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.owais.owlluna.notebooks</string>
 			<key>UTTypeTagSpecification</key>
@@ -97,7 +97,7 @@
 				<string>public.composite-content</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>OwlLuna notebook</string>
+			<string>PoyoNotes notebook</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.owais.owlluna.notebook</string>
 			<key>UTTypeTagSpecification</key>
@@ -114,7 +114,7 @@
 				<string>public.data</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>OwlLuna notebook</string>
+			<string>PoyoNotes notebook</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.owais.owlluna.notebook-reference</string>
 		</dict>
@@ -124,7 +124,7 @@
 				<string>public.data</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>OwlLuna page</string>
+			<string>PoyoNotes page</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.owais.owlluna.page-reference</string>
 		</dict>
@@ -134,7 +134,7 @@
 				<string>public.data</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>OwlLuna tab</string>
+			<string>PoyoNotes tab</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.owais.owlluna.tab-reference</string>
 		</dict>
@@ -144,7 +144,7 @@
 				<string>public.data</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>OwlLuna folder</string>
+			<string>PoyoNotes folder</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.owais.owlluna.folder-reference</string>
 		</dict>
@@ -157,7 +157,7 @@
 				<string>public.data</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>OwlLuna backup</string>
+			<string>PoyoNotes backup</string>
 			<key>UTTypeIdentifier</key>
 			<string>com.owais.swiftscribe.backup</string>
 			<key>UTTypeTagSpecification</key>

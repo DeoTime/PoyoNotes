@@ -1,4 +1,10 @@
-# <img src="docs/readme/icon.png" width="48" align="absmiddle" alt=""> OwlLuna
+# PoyoNotes
+
+A notes app for iPad made for maths, science and homework, built on [OwlLuna](https://github.com/owaisazmal/OwlLuna) by Owais Khan. Get it from the [latest release](https://github.com/DeoTime/notes/releases/latest). The code, the project and the app's ID keep OwlLuna's name.
+
+The rest of this page is OwlLuna's own, and its App Store and website links lead to OwlLuna.
+
+## <img src="docs/readme/icon.png" width="48" align="absmiddle" alt=""> OwlLuna
 
 **Handwritten notes for iPad. Free, for good.**
 

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to OwlLuna are listed here.
+All notable changes to PoyoNotes, and to OwlLuna before it, are listed here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each TestFlight build has its own section, such as 1.0.0-build.3 for build 3 of 1.0; the build that goes to the App Store also gets a section with the version alone.
 
@@ -43,6 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- The app is called PoyoNotes. It was OwlLuna, which it is built on. Notebooks, settings, backups and exported files carry over, and it updates in place.
 - Line Smoothness slides freely from Sharper to Rounder, with Standard in the middle, instead of settling on one of four stops. What was chosen before is kept.
 - The app opens straight to the library, or to the notebook that was left open. The opening animation is gone.
 - Scribble to Erase is on unless you turn it off in Settings › Apple Pencil.

@@ -63,9 +63,9 @@ function frame() {
   app.main = h('main', { id: 'main' })
   root.replaceChildren(
     h('button', { type: 'button', class: 'skip', onclick: () => (app.main.querySelector('.desk') ?? app.main.querySelector('h1'))?.focus() }, 'Skip to the notes'),
-    h('div', { class: 'top' }, iconButton('menu', 'Menu', () => openMenu(!root.classList.contains('open')), { id: 'menu', 'aria-expanded': 'false', 'aria-controls': 'side' }), h('span', { class: 'top-title' }, 'OwlLuna'),
+    h('div', { class: 'top' }, iconButton('menu', 'Menu', () => openMenu(!root.classList.contains('open')), { id: 'menu', 'aria-expanded': 'false', 'aria-controls': 'side' }), h('span', { class: 'top-title' }, 'PoyoNotes'),
       iconButton('search', 'Search', () => { openMenu(true); field.focus() })),
-    h('div', { class: 'side', id: 'side' }, h('a', { class: 'mark', href: '#/' }, h('img', { src: '/icon-192.png', alt: '', draggable: 'false', width: '36', height: '36' }), 'OwlLuna'),
+    h('div', { class: 'side', id: 'side' }, h('a', { class: 'mark', href: '#/' }, h('img', { src: '/icon-192.png', alt: '', draggable: 'false', width: '36', height: '36' }), 'PoyoNotes'),
       h('div', { class: 'field' }, icon('search'), field), sidebar,
       h('div', { class: 'side-foot' }, foot, syncButton, syncNote,
         h('div', { class: 'foot-buttons' }, h('button', { type: 'button', class: 'quiet-button', onclick: showKeys }, 'Keys'), h('button', { type: 'button', class: 'quiet-button', onclick: leave }, 'Disconnect…')))),
@@ -174,7 +174,7 @@ function show(isSame = false) {
   shown?.element.close?.()
   const element = where.draw()
   shown = { element, notebook: where.notebook }
-  document.title = where.title ? `${where.title} · OwlLuna` : 'OwlLuna'
+  document.title = where.title ? `${where.title} · PoyoNotes` : 'PoyoNotes'
   root.classList.toggle('reading', Boolean(element.isReader))
   app.main.replaceChildren(element)
   if (where.words === undefined && document.activeElement !== field) field.value = ''
@@ -243,7 +243,7 @@ const machine = () => /Windows/.test(navigator.userAgent) ? 'Windows PC' : /Mac/
 
 function pairing(note) {
   isPaired = false
-  document.title = 'Connect · OwlLuna'
+  document.title = 'Connect · PoyoNotes'
   root.classList.remove('reading', 'open')
   const problem = h('p', { class: 'problem', role: 'alert' }, note ?? '')
   const name = h('input', { id: 'name', type: 'text', value: machine(), maxlength: '80', autocomplete: 'off' })

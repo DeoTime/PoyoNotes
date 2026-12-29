@@ -226,4 +226,4 @@ jobs:
           tag="build-$GITHUB_RUN_NUMBER"
           gh release create "$tag" release/MathNotes.ipa release/MathNotes.aar release/update.json --target "$GITHUB_SHA" --latest \
             --title "Build $GITHUB_RUN_NUMBER" \
-            --notes "MathNotes.ipa is the app, unsigned, to install in LiveContainer. An app already installed there updates itself from the other two files."
+            --notes "MathNotes.ipa is PoyoNotes, unsigned, to install in LiveContainer. An app already installed there updates itself from the other two files."

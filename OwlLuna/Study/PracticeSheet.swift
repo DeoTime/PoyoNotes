@@ -23,7 +23,7 @@ enum PracticeSheet {
     /// clipping, which leaves out any working that was circled with it.
     static func write(_ questions: [Question], title: String, answers: Bool, typeset: Bool, to url: URL) throws {
         let format = UIGraphicsPDFRendererFormat()
-        format.documentInfo = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "OwlLuna"]
+        format.documentInfo = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "PoyoNotes"]
         try UIGraphicsPDFRenderer(bounds: page, format: format).writePDF(to: url) { context in
             var y = start(title, on: context)
             // What fits under the title, so that it never stands on a page alone.
