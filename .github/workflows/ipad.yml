@@ -9,7 +9,6 @@ on:
       - '**.md'
       - 'docs/**'
       - 'website/**'
-      - 'LICENSE'
   workflow_dispatch:
 
 concurrency:
