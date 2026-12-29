@@ -4,7 +4,7 @@ name: iPad app
 # the build if all of it passed. The app looks at the newest release to update itself. It needs no secrets.
 on:
   push:
-    branches: ['feature/**']
+    branches: [master, 'feature/**']
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -182,7 +182,7 @@ jobs:
   release:
     name: Release
     needs: [tests, ipa]
-    if: github.ref == 'refs/heads/feature/math-notes'
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
