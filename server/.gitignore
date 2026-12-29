@@ -2,3 +2,7 @@ data/
 .env
 .wrangler/
 .dev.vars
+# Certificates and what opens them
+*.p12
+*.mobileprovision
+password.txt
