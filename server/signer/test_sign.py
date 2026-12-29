@@ -33,9 +33,23 @@ class SignTests(unittest.TestCase):
     def test_the_app_gets_the_profiles_id_and_only_what_it_needs(self):
         self.assertEqual(sign.app_id(PROFILE), 'io.example.app')
         self.assertEqual(sign.app_id({'Entitlements': {'application-identifier': 'TEAM123456.*'}}), sign.OWN_ID)
-        self.assertEqual(sign.entitlements(PROFILE), {
+        self.assertEqual(sign.entitlements(PROFILE, 'io.example.app'), {
             'application-identifier': 'TEAM123456.io.example.app', 'com.apple.developer.team-identifier': 'TEAM123456',
             'get-task-allow': False, 'keychain-access-groups': ['TEAM123456.io.example.app']})
+
+    def test_an_id_of_its_own_keeps_the_profiles_name_and_its_keychain_apart(self):
+        self.assertEqual(sign.choose_bundle(PROFILE, ''), 'io.example.app')
+        self.assertEqual(sign.choose_bundle(PROFILE, 'dev.my-notes.app'), 'dev.my-notes.app')
+        for wrong in ('notes', 'dev.notes.*', 'dev..notes', 'dev.notes app', 'dev.notes\n'):
+            with self.assertRaises(sign.Refused, msg=wrong):
+                sign.choose_bundle(PROFILE, wrong)
+        own = sign.entitlements(PROFILE, 'dev.notes.app')
+        self.assertEqual(own['application-identifier'], 'TEAM123456.io.example.app')
+        self.assertEqual(own['keychain-access-groups'], ['TEAM123456.dev.notes.app'])
+        strict = {**PROFILE, 'Entitlements': {**PROFILE['Entitlements'], 'keychain-access-groups': ['TEAM123456.io.example.app']}}
+        self.assertEqual(sign.entitlements(strict, 'dev.notes.app')['keychain-access-groups'], ['TEAM123456.io.example.app'])
+        any_app = {**PROFILE, 'Entitlements': {**PROFILE['Entitlements'], 'application-identifier': 'TEAM123456.*'}}
+        self.assertEqual(sign.entitlements(any_app, 'dev.notes.app')['application-identifier'], 'TEAM123456.dev.notes.app')
 
     def test_a_profile_that_ended_signs_nothing(self):
         sign.check_profile(PROFILE, datetime.datetime(2027, 12, 26))
@@ -166,12 +180,12 @@ class WholeTests(unittest.TestCase):
         target = pathlib.Path(command[command.index('-o' if command[0] == 'zsign' else '-out') + 1])
         if command[0] == 'zsign':
             profile = (self.certs / 'Distribution.mobileprovision').read_bytes() if self.signs else b'another'
-            app(target, build=str(self.build), extra=[('embedded.mobileprovision', profile), ('_CodeSignature/CodeResources', b''), ('OwlLuna', b'')])
+            app(target, bundle=command[command.index('-b') + 1], build=str(self.build), extra=[('embedded.mobileprovision', profile), ('_CodeSignature/CodeResources', b''), ('OwlLuna', b'')])
         else:
             target.write_bytes(self.certificate)
 
-    def sign(self):
-        return sign.sign_newest(self.certs, self.out, 'you/repo', 'https://notes.example')
+    def sign(self, wanted=''):
+        return sign.sign_newest(self.certs, self.out, 'you/repo', 'https://notes.example', wanted)
 
     def test_a_release_is_signed_once_and_again_when_something_changed(self):
         self.assertEqual(self.sign()[:2], ('1.1.0', 39))
@@ -186,6 +200,15 @@ class WholeTests(unittest.TestCase):
         zsign = [command for command in self.commands if command[0] == 'zsign'][-1]
         self.assertTrue(zsign[zsign.index('-t') + 1])
         self.assertFalse([command for command in self.commands if 'hunter2' in ' '.join(command)])
+
+    def test_another_id_has_the_same_build_signed_again(self):
+        self.sign()
+        self.assertIsNotNone(self.sign('dev.notes.app'))
+        self.assertIsNone(self.sign('dev.notes.app'))
+        current = sign.read_current(self.out)
+        self.assertEqual(current['bundle'], 'dev.notes.app')
+        item = plistlib.loads((self.out / current['key'] / 'app.plist').read_bytes())['items'][0]
+        self.assertEqual(item['metadata']['bundle-identifier'], 'dev.notes.app')
 
     def test_nothing_is_offered_when_something_is_wrong(self):
         def digest(): self.digest = 'sha256:' + '0' * 64

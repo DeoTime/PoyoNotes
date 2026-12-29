@@ -132,7 +132,10 @@ docker compose exec notes node src/admin.ts renew
    ```
    REPO=you/your-repository
    ORIGIN=https://notes.your-account.workers.dev
+   BUNDLE_ID=com.example.notes
    ```
+
+   `BUNDLE_ID` is the ID the app gets on the iPad. Leave it out for the profile's own. Set it when you sign other apps with the same profile, since an app replaces another with the same ID. Don't change it later: iPadOS takes another ID for another app, with no notebooks.
 3. Run `sh signer/run.sh`, also after an update and before the next step, as it makes the folders. `docker logs ipa-signer` says what was signed, or why not.
 4. Set `INSTALL_FROM=./signer/out` and `ASKED_FROM=./signer/asked` in `.env` and start the notes server again. Without compose, give it `-e INSTALL_DIR=/install -v /path/to/signer/out:/install:ro -e ASKED_DIR=/asked -v /path/to/signer/asked:/asked`.
 5. To have each build signed as soon as it is out, add your Worker's address on GitHub as the secret `NOTES_SERVER`, in Settings › Secrets and variables › Actions. `signer.yml` then calls `/install/look` there after each build that passed. The call says nothing but "look now": the signer finds the release by itself, and never looks more often than every ten seconds.

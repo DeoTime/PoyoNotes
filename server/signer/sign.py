@@ -51,15 +51,28 @@ def app_id(profile):
     return own
 
 
-def entitlements(profile):
-    """Only what the app needs, however much more the profile allows."""
-    team, own = profile['TeamIdentifier'][0], app_id(profile)
-    prefix = profile['Entitlements']['application-identifier'].split('.', 1)[0]
+def choose_bundle(profile, wanted):
+    """The app's bundle ID: the one asked for, or the profile's own."""
+    if wanted and not re.fullmatch(r'[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+', wanted):
+        raise Refused('BUNDLE_ID isn’t a bundle ID, such as com.example.notes.')
+    return wanted or app_id(profile)
+
+
+def entitlements(profile, bundle):
+    """Only what the app needs, however much more the profile allows.
+
+    iPadOS holds application-identifier against the profile, so it stays the profile's whatever the app's own ID is. Apps signed with
+    the same profile would share a keychain by it, so the app gets a group of its own where the profile allows one.
+    """
+    team, allowed = profile['TeamIdentifier'][0], profile['Entitlements'].get('keychain-access-groups', [])
+    prefix, own = profile['Entitlements']['application-identifier'].split('.', 1)
+    whole = f'{prefix}.{bundle}' if '*' in own else f'{prefix}.{own}'
+    group = f'{prefix}.{bundle}'
     return {
-        'application-identifier': f'{prefix}.{own}',
+        'application-identifier': whole,
         'com.apple.developer.team-identifier': team,
         'get-task-allow': False,
-        'keychain-access-groups': [f'{prefix}.{own}'],
+        'keychain-access-groups': [group if {group, f'{prefix}.*'} & set(allowed) else whole],
     }
 
 
@@ -160,7 +173,7 @@ def publish(out, signed, bundle, version, build, seal, origin, until):
     tidy(out, {key, previous})
 
 
-def sign_newest(certs, out, repo, origin):
+def sign_newest(certs, out, repo, origin, wanted=''):
     release = json.loads(fetch(f'https://github.com/{repo}/releases/latest/download/update.json'))
     version, build = release['version'], release['build']
     if not isinstance(version, str) or not re.fullmatch(r'\d+\.\d+\.\d+', version) or type(build) is not int:
@@ -169,7 +182,7 @@ def sign_newest(certs, out, repo, origin):
     profile = read_profile(profile_data)
     # Each time, so that the log says when the profile has ended and not only when the next release comes.
     check_profile(profile, datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
-    bundle = app_id(profile)
+    bundle = choose_bundle(profile, wanted)
     seal = hashlib.sha256(p12 + profile_data + f'{bundle} {origin} {FORMAT}'.encode()).hexdigest()[:16]
     if not is_due(read_current(out), build, seal, out):
         return None
@@ -184,7 +197,7 @@ def sign_newest(certs, out, repo, origin):
         work = pathlib.Path(name)
         (work / 'in.ipa').write_bytes(data)
         check_app(work / 'in.ipa', OWN_ID, version, build)
-        (work / 'entitlements.plist').write_bytes(plistlib.dumps(entitlements(profile)))
+        (work / 'entitlements.plist').write_bytes(plistlib.dumps(entitlements(profile, bundle)))
         # zsign takes a password only on its command line, where others on the machine could read it. This is in memory only.
         run('openssl', 'pkcs12', '-in', str(certs / 'Distribution.p12'), '-passin', f"file:{certs / 'password.txt'}", '-legacy', '-nodes', '-nocerts', '-out', str(work / 'key.pem'))
         run('openssl', 'pkcs12', '-in', str(certs / 'Distribution.p12'), '-passin', f"file:{certs / 'password.txt'}", '-legacy', '-nokeys', '-clcerts', '-out', str(work / 'cert.pem'))
@@ -226,7 +239,7 @@ def main():
         # Read first, so that asking during a look brings another one.
         seen = read_asked(asked)
         try:
-            done = sign_newest(certs, out, repo, origin)
+            done = sign_newest(certs, out, repo, origin, os.environ.get('BUNDLE_ID', ''))
             line, trouble = f'signed {done[0]} ({done[1]}), good until {done[2]:%Y-%m-%d}' if done else None, 0
         except Refused as reason:
             line, trouble = f'not signed: {reason}', trouble + 1
