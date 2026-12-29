@@ -13,10 +13,12 @@ services:
       # 1 believes the caller's address that the Worker passes on. Leave it empty when anything else can reach the port.
       BEHIND_WORKER: ${BEHIND_WORKER:-}
       INSTALL_DIR: /install
+      ASKED_DIR: ${ASKED_FROM:+/asked}
     volumes:
       - notes:/data
       # What signer/ signed, when it is used.
       - ${INSTALL_FROM:-install}:/install:ro
+      - ${ASKED_FROM:-asked}:/asked
     read_only: true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid,nodev
@@ -35,3 +37,4 @@ services:
 volumes:
   notes:
   install:
+  asked:

@@ -1,6 +1,6 @@
 """Signs every new release of the app with one's own Apple certificate, and puts it where the notes server hands it out.
 
-It looks at the newest release every few minutes, so GitHub never gets the certificate. /certs has Distribution.p12, its password
+It looks at the newest release every few minutes, and at once when /asked says a build is out, so GitHub never gets the certificate. /certs has Distribution.p12, its password
 in password.txt, and Distribution.mobileprovision. /out gets a folder for the app, named by a new key each time, and current.json.
 """
 import datetime
@@ -21,6 +21,10 @@ import zipfile
 MOST = 500_000_000
 KEEP_FREE = 2_000_000_000
 HOUR = 3600
+# Anyone can ask for a look, so this many seconds pass between two at least.
+AT_LEAST = 10
+# GitHub can still name the release before for a moment, so a look that was asked for and found nothing is made again after these.
+AGAIN = (15, 30, 60)
 # Raise it when this file signs or writes something else than before, and the build that is there is signed again.
 FORMAT = 2
 OWN_ID = 'dev.mathnotes.OwlLuna'
@@ -193,27 +197,54 @@ def sign_newest(certs, out, repo, origin):
     return version, build, profile['ExpirationDate']
 
 
+def read_asked(asked):
+    """When someone last asked for a look, or None. Only that: what is in the file could be from anyone."""
+    try:
+        return os.stat(asked / 'look', follow_symlinks=False).st_mtime_ns
+    except OSError:
+        return None
+
+
+def wait(asked, seen, pause, at_least):
+    """Until the pause is over, or someone has asked since `seen` was read. Tells whether someone has."""
+    start = time.monotonic()
+    while (waited := time.monotonic() - start) < pause:
+        if waited >= at_least and read_asked(asked) != seen:
+            return True
+        time.sleep(min(2, pause - waited))
+    return False
+
+
 def main():
-    certs, out = pathlib.Path('/certs'), pathlib.Path('/out')
+    certs, out, asked = pathlib.Path('/certs'), pathlib.Path('/out'), pathlib.Path('/asked')
     repo, origin, every = os.environ['REPO'], os.environ['ORIGIN'].rstrip('/'), int(os.environ.get('EVERY', '300'))
     if not origin.startswith('https://'):
         raise SystemExit('ORIGIN has to be https, or no iPad installs from it.')
     os.umask(0o022)
-    said, pause = None, every
+    said, trouble, again = None, 0, []
     while True:
+        # Read first, so that asking during a look brings another one.
+        seen = read_asked(asked)
         try:
             done = sign_newest(certs, out, repo, origin)
-            line, pause = f'signed {done[0]} ({done[1]}), good until {done[2]:%Y-%m-%d}' if done else None, every
+            line, trouble = f'signed {done[0]} ({done[1]}), good until {done[2]:%Y-%m-%d}' if done else None, 0
         except Refused as reason:
-            line, pause = f'not signed: {reason}', min(pause * 2, HOUR)
+            line, trouble = f'not signed: {reason}', trouble + 1
         except Exception as error:
-            line, pause = f'not signed: {type(error).__name__} {getattr(error, "code", "")}'.rstrip(), min(pause * 2, HOUR)
+            line, trouble = f'not signed: {type(error).__name__} {getattr(error, "code", "")}'.rstrip(), trouble + 1
         # The same trouble is said once, not every few minutes.
         if line and line != said:
             print(f'{datetime.datetime.now(datetime.timezone.utc):%Y-%m-%dT%H:%M:%SZ} {line}')
         said = line
-        # Trouble that stays doesn't fetch the whole app every few minutes.
-        time.sleep(pause)
+        # Trouble that stays doesn't fetch the whole app every few minutes, nor each time someone asks.
+        if trouble:
+            was_asked = wait(asked, seen, max(every, min(every * 2 ** min(trouble, 10), HOUR)), every)
+        elif again and not line:
+            was_asked = wait(asked, seen, min(every, again.pop(0)), AT_LEAST)
+        else:
+            was_asked, again = wait(asked, seen, every, AT_LEAST), []
+        if was_asked:
+            again = list(AGAIN)
 
 
 if __name__ == '__main__':

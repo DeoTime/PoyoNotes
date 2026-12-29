@@ -13,6 +13,8 @@ export type Config = {
   behindWorker: boolean
   /** The folder the signer puts the signed app in, for iPads to install. Empty when there is none. */
   install: string
+  /** The folder that tells the signer to look for a new release right away. Empty when there is none. */
+  asked: string
 }
 
 export const CHUNK = 4 * 1024 * 1024
@@ -36,5 +38,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     reserve: number(env, 'KEEP_FREE_GB', 1) * 1e9,
     behindWorker: env.BEHIND_WORKER === '1',
     install: env.INSTALL_DIR ? resolve(env.INSTALL_DIR) : '',
+    asked: env.ASKED_DIR ? resolve(env.ASKED_DIR) : '',
   }
 }

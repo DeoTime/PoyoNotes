@@ -1,7 +1,7 @@
 // The signed app, to install on an iPad straight from the viewer. The signer (../signer) puts it in a folder that this only reads.
-import { timingSafeEqual } from 'node:crypto'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, rename, stat, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -29,6 +29,18 @@ async function readCurrent(folder: string): Promise<Current | null> {
 
 /** The newest signed app, or null when there is none. Read each time, as the signer puts a new one there by itself. */
 export const readOffer = async (folder: string): Promise<Offer | null> => (await readCurrent(folder))?.app ?? null
+
+/**
+ * Has the signer look for a new release now. Anyone may ask, so it takes nothing from the caller: the signer sees only that the file
+ * is newer, finds the release on GitHub by itself, and decides how soon to look again.
+ */
+export async function askSigner(folder: string) {
+  if (!folder) throw notFound()
+  // Put in place whole, so that whatever is called `look` already is never opened or followed.
+  const fresh = join(folder, randomUUID())
+  await writeFile(fresh, String(Date.now()), { flag: 'wx' })
+  await rename(fresh, join(folder, 'look'))
+}
 
 const isSame = (one: string, other: string) => timingSafeEqual(Buffer.from(one), Buffer.from(other))
 

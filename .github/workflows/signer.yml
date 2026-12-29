@@ -1,0 +1,34 @@
+name: Tell the signer
+
+# Has one's own notes server look for a new release as soon as a build has passed: see server/README.md. It sends nothing but that.
+# Apart from ipad.yml, because a change there counts as a change to the app and makes a release.
+on:
+  workflow_run:
+    workflows: [iPad app]
+    types: [completed]
+    branches: [master]
+
+permissions: {}
+
+jobs:
+  tell:
+    name: Ask for a look
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask
+        env:
+          NOTES_SERVER: ${{ secrets.NOTES_SERVER }}
+        run: |
+          if [ -z "$NOTES_SERVER" ]; then
+            echo "There is no secret NOTES_SERVER, so nobody is told. The signer finds a new release within five minutes." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Quiet, because curl's own messages would have the address in them.
+          status=$(curl -s --retry 4 --retry-connrefused --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' -X POST "${NOTES_SERVER%/}/install/look") || true
+          if [ "$status" != 202 ]; then
+            echo "::error::The notes server answered $status (000 is no answer, 404 is no ASKED_DIR). The signer looks every five minutes anyway."
+            exit 1
+          fi
+          echo "The signer is looking now." | tee -a "$GITHUB_STEP_SUMMARY"

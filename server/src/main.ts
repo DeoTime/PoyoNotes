@@ -8,7 +8,7 @@ const HOUR = 3_600_000
 export function start(config: Config, log: Log = () => {}): { server: Server; store: Store; stop: () => Promise<void> } {
   const store = new Store(config)
   // Longer than the slowest 4 MiB, shorter than a caller that sends a byte now and then.
-  const server = createServer({ requestTimeout: 5 * 60_000, headersTimeout: 30_000, keepAliveTimeout: 65_000 }, makeHandler(store, log, undefined, config.install))
+  const server = createServer({ requestTimeout: 5 * 60_000, headersTimeout: 30_000, keepAliveTimeout: 65_000 }, makeHandler(store, log, undefined, config.install, config.asked))
   server.maxConnections = 200
   const tidy = () => {
     try {

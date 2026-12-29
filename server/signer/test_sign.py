@@ -1,6 +1,7 @@
 import datetime
 import hashlib
 import json
+import os
 import pathlib
 import plistlib
 import tempfile
@@ -200,16 +201,64 @@ class WholeTests(unittest.TestCase):
                 self.assertEqual(list(self.out.iterdir()), [])
 
     def test_it_asks_less_often_while_something_is_wrong(self):
-        answers, pauses, lines = [sign.Refused('no')] * 5 + [None], [], []
-        def pause(seconds):
-            pauses.append(seconds)
-            if len(pauses) == 6:
-                raise KeyboardInterrupt
-        with mock.patch.object(sign, 'sign_newest', side_effect=answers), mock.patch.object(sign.time, 'sleep', pause), mock.patch.object(sign.os, 'umask'), \
-                mock.patch.dict(sign.os.environ, {'REPO': 'you/repo', 'ORIGIN': 'https://notes.example'}), mock.patch('builtins.print', lines.append), self.assertRaises(KeyboardInterrupt):
-            sign.main()
-        self.assertEqual(pauses, [600, 1200, 2400, 3600, 3600, 300])
+        pauses, lines = self.pauses([sign.Refused('no')] * 5 + [None])
+        self.assertEqual(pauses, [(600, 300), (1200, 300), (2400, 300), (3600, 300), (3600, 300), (300, 10)])
         self.assertEqual(len(lines), 1)
+        self.assertEqual(self.pauses([OSError('no network')] * 2 + [None])[0], [(600, 300), (1200, 300), (300, 10)])
+        # Asking doesn't make trouble come round faster, however long the usual pause is.
+        self.assertEqual(self.pauses([sign.Refused('no')] * 2 + [None], every=3600)[0], [(3600, 3600), (3600, 3600), (3600, 10)])
+
+    def test_a_look_that_was_asked_for_is_made_again_until_it_finds_something(self):
+        signed = '1.1.0', 39, datetime.datetime(2027, 12, 27)
+        self.assertEqual(self.pauses([None] * 6, asks={1})[0], [(300, 10), (15, 10), (30, 10), (60, 10), (300, 10), (300, 10)])
+        self.assertEqual(self.pauses([None, None, signed, None], asks={1})[0], [(300, 10), (15, 10), (300, 10), (300, 10)])
+
+    def pauses(self, answers, every=300, asks=()):
+        pauses, lines = [], []
+        def pause(asked, seen, seconds, at_least):
+            pauses.append((seconds, at_least))
+            if len(pauses) == len(answers):
+                raise KeyboardInterrupt
+            return len(pauses) in asks
+        with mock.patch.object(sign, 'sign_newest', side_effect=answers), mock.patch.object(sign, 'wait', pause), mock.patch.object(sign.os, 'umask'), \
+                mock.patch.dict(sign.os.environ, {'REPO': 'you/repo', 'ORIGIN': 'https://notes.example', 'EVERY': str(every)}), mock.patch('builtins.print', lines.append), self.assertRaises(KeyboardInterrupt):
+            sign.main()
+        return pauses, lines
+
+    def test_asking_ends_the_wait_but_not_at_once(self):
+        now, asks = [0], {}
+        def sleep(seconds):
+            now[0] += seconds
+            if now[0] in asks:
+                (self.out / 'look').write_text(asks[now[0]])
+                os.utime(self.out / 'look', ns=(now[0] * 10**9,) * 2)
+        def wait(pause, at_least):
+            start, seen = now[0], sign.read_asked(self.out)
+            sign.wait(self.out, seen, pause, at_least)
+            return now[0] - start
+        with mock.patch.object(sign.time, 'sleep', sleep), mock.patch.object(sign.time, 'monotonic', lambda: now[0]):
+            self.assertEqual(wait(300, 10), 300)
+            asks[340] = 'a'
+            self.assertEqual(wait(300, 10), 40)
+            asks[342] = 'b'
+            self.assertEqual(wait(300, 10), 10)
+            asks[352] = 'c'
+            self.assertEqual(wait(3600, 300), 300)
+            self.assertEqual(wait(301, 10), 301)
+
+    def test_asking_during_a_look_brings_another(self):
+        seens = []
+        def look(*_):
+            (self.out / 'look').write_text('now')
+        def wait(asked, seen, pause, at_least):
+            seens.append((seen, sign.read_asked(self.out)))
+            raise KeyboardInterrupt
+        read = sign.read_asked
+        with mock.patch.object(sign, 'sign_newest', look), mock.patch.object(sign, 'wait', wait), mock.patch.object(sign, 'read_asked', lambda _: read(self.out)), \
+                mock.patch.object(sign.os, 'umask'), mock.patch.dict(sign.os.environ, {'REPO': 'you/repo', 'ORIGIN': 'https://notes.example'}), self.assertRaises(KeyboardInterrupt):
+            sign.main()
+        self.assertIsNone(seens[0][0])
+        self.assertIsNotNone(seens[0][1])
 
 
 if __name__ == '__main__':

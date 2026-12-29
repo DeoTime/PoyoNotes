@@ -18,7 +18,7 @@ async function serve(t: TestContext, options: Partial<Config> = {}) {
   const data = options.data ?? mkdtempSync(join(tmpdir(), 'notes-'))
   folders.push(data)
   const lines: string[] = []
-  const running = start({ host: '127.0.0.1', port: 0, data, name: 'Test', limit: 1e9, reserve: 0, behindWorker: false, install: '', ...options }, line => lines.push(line))
+  const running = start({ host: '127.0.0.1', port: 0, data, name: 'Test', limit: 1e9, reserve: 0, behindWorker: false, install: '', asked: '', ...options }, line => lines.push(line))
   await new Promise(resolve => running.server.once('listening', resolve))
   let stopped: Promise<void> | undefined
   const stop = () => stopped ??= running.stop()
@@ -953,6 +953,24 @@ test('the signed app is offered to someone signed in, and fetched with the key a
   assert.deepEqual(is(await desk.ask('GET', '/viewer/install'), 200), { app: null })
   assert.equal((await fetch(`${base}/install/${third}/app.ipa`)).status, 404)
   assert.ok(!lines.join().includes(first) && !lines.join().includes(second))
+})
+
+test('a finished build has the signer look, whoever asks and whatever they send', async t => {
+  const asked = mkdtempSync(join(tmpdir(), 'asked-'))
+  folders.push(asked)
+  const { base } = await serve(t, { asked })
+  assert.equal((await fetch(`${base}/install/look`)).status, 405)
+  assert.deepEqual(readdirSync(asked), [])
+  const first = await fetch(`${base}/install/look`, { method: 'POST' })
+  assert.deepEqual([first.status, await first.json()], [202, { ok: true }])
+  const before = readFileSync(join(asked, 'look'), 'utf8')
+  assert.match(before, /^\d+$/)
+  await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal((await fetch(`${base}/install/look`, { method: 'POST', body: '{"repo":"someone/else"}' })).status, 202)
+  assert.deepEqual(readdirSync(asked), ['look'])
+  assert.ok(Number(readFileSync(join(asked, 'look'), 'utf8')) > Number(before))
+  const other = await serve(t)
+  assert.equal((await fetch(`${other.base}/install/look`, { method: 'POST' })).status, 404)
 })
 
 test('nothing is offered without a folder, or from one that makes no sense', async t => {

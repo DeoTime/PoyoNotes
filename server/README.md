@@ -124,7 +124,7 @@ docker compose exec notes node src/admin.ts renew
 
 ## Sign the app with your own certificate
 
-`signer/` signs each new release with an Apple certificate of your own, so an iPad can install the app without LiveContainer. It looks at GitHub every five minutes. GitHub never gets the certificate, and nothing outside has to reach the signer.
+`signer/` signs each new release with an Apple certificate of your own, so an iPad can install the app without LiveContainer. It looks at GitHub every five minutes, and right away when a finished build asks for it. GitHub never gets the certificate, and nothing outside has to reach the signer.
 
 1. On the server, put `Distribution.p12`, `Distribution.mobileprovision` and the certificate's password, as `password.txt`, in `signer/certs/`. The profile has to be an ad hoc one that lists the iPad.
 2. Write `signer/signer.env`, with the repository and the address of your Worker:
@@ -133,8 +133,9 @@ docker compose exec notes node src/admin.ts renew
    REPO=you/your-repository
    ORIGIN=https://notes.your-account.workers.dev
    ```
-3. Run `sh signer/run.sh`. `docker logs ipa-signer` says what was signed, or why not.
-4. Set `INSTALL_FROM=./signer/out` in `.env` and start the notes server again. Without compose, give it `-e INSTALL_DIR=/install -v /path/to/signer/out:/install:ro`.
+3. Run `sh signer/run.sh`, also after an update and before the next step, as it makes the folders. `docker logs ipa-signer` says what was signed, or why not.
+4. Set `INSTALL_FROM=./signer/out` and `ASKED_FROM=./signer/asked` in `.env` and start the notes server again. Without compose, give it `-e INSTALL_DIR=/install -v /path/to/signer/out:/install:ro -e ASKED_DIR=/asked -v /path/to/signer/asked:/asked`.
+5. To have each build signed as soon as it is out, add your Worker's address on GitHub as the secret `NOTES_SERVER`, in Settings › Secrets and variables › Actions. `signer.yml` then calls `/install/look` there after each build that passed. The call says nothing but "look now": the signer finds the release by itself, and never looks more often than every ten seconds.
 
 Open the notes page on the iPad, in Safari, and connect it. The menu has a button that installs the app. The button's address has a key in it that changes with every build, because iPadOS fetches the app without signing in. Anyone who has that address can download the app until two builds later, but only an iPad in the profile can open it.
 
