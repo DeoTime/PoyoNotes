@@ -26,7 +26,7 @@ AT_LEAST = 10
 # GitHub can still name the release before for a moment, so a look that was asked for and found nothing is made again after these.
 AGAIN = (15, 30, 60)
 # Raise it when this file signs or writes something else than before, and the build that is there is signed again.
-FORMAT = 2
+FORMAT = 3
 OWN_ID = 'dev.mathnotes.OwlLuna'
 APP = 'Payload/OwlLuna.app/'
 
@@ -149,7 +149,7 @@ def publish(out, signed, bundle, version, build, seal, origin, until):
         shutil.copyfile(signed, folder / 'app.ipa')
         (folder / 'app.plist').write_bytes(manifest(origin, key, bundle, version))
         # The one before stays for one more build, for an iPad that is just asking whether to install it.
-        offer = {'version': version, 'build': build, 'size': (folder / 'app.ipa').stat().st_size, 'key': key, 'previous': previous,
+        offer = {'version': version, 'build': build, 'size': (folder / 'app.ipa').stat().st_size, 'key': key, 'bundle': bundle, 'previous': previous,
                  'until': f'{until:%Y-%m-%dT%H:%M:%SZ}', 'seal': seal}
         (out / 'current.new').write_text(json.dumps(offer))
         # In one step, so that the server finds the old one or the new one and never half of either.

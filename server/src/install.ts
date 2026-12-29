@@ -8,7 +8,8 @@ import { pipeline } from 'node:stream/promises'
 import { notFound } from './errors.ts'
 import { isHash } from './shape.ts'
 
-export type Offer = { version: string; build: number; size: number; key: string }
+/** `bundle` is the ID it is signed with, which tells an app whether this is a newer one of itself. */
+export type Offer = { version: string; build: number; size: number; key: string; bundle: string | null }
 
 const TYPES: Record<string, string> = { 'app.plist': 'text/xml; charset=utf-8', 'app.ipa': 'application/octet-stream' }
 
@@ -17,11 +18,11 @@ type Current = { app: Offer; previous: string | null }
 async function readCurrent(folder: string): Promise<Current | null> {
   if (!folder) return null
   try {
-    const { version, build, size, key, previous, until } = JSON.parse(await readFile(join(folder, 'current.json'), 'utf8'))
+    const { version, build, size, key, bundle, previous, until } = JSON.parse(await readFile(join(folder, 'current.json'), 'utf8'))
     if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version) || !Number.isSafeInteger(build) || !Number.isSafeInteger(size) || !isHash(key)) return null
     // Past the profile's last day no iPad installs it or opens it.
     if (!(Date.parse(until) > Date.now())) return null
-    return { app: { version, build, size, key }, previous: isHash(previous) ? previous : null }
+    return { app: { version, build, size, key, bundle: typeof bundle === 'string' ? bundle : null }, previous: isHash(previous) ? previous : null }
   } catch {
     return null
   }

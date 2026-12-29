@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Installed by itself, signed by your notes server, the app says when there is a new version. Connect it in Settings › Server first. Install has iPadOS put the new version in its place, and the notebooks stay. Later asks again a day on.
 - A new app icon, Bookworm. The blue owl is still there, as Cobalt in Settings › App Icon.
 - Add › Science has a periodic table. Tap an element for its mass, group, electronegativity and electrons, and tap several to build a formula with its molar mass and how much of it each element is.
 - Check Reaction. Circle a reaction with the lasso, or type one under Add › Science, to see whether its atoms and charges balance. The right numbers show when you ask for them.

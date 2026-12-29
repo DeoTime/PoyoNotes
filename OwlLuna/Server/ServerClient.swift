@@ -236,6 +236,18 @@ struct ServerClient: Sendable {
         return hello
     }
 
+    private struct Installable: Decodable { var app: SignedApp? }
+
+    /// The app as the server has it signed, to install on this iPad. Nil when it has none, or is from before it could.
+    func signedApp() async throws -> SignedApp? {
+        do {
+            let reply: Installable = try await ask(request("GET", "install"))
+            return reply.app
+        } catch ServerError.notFound {
+            return nil
+        }
+    }
+
     // MARK: Files
 
     private struct Missing: Decodable {

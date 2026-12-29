@@ -139,7 +139,7 @@ docker compose exec notes node src/admin.ts renew
 
 Open the notes page on the iPad, in Safari, and connect it. The menu has a button that installs the app. The button's address has a key in it that changes with every build, because iPadOS fetches the app without signing in. Anyone who has that address can download the app until two builds later, but only an iPad in the profile can open it.
 
-An app installed this way is another app than the one in LiveContainer, with its own notebooks. It doesn't update itself: tap the button again.
+An app installed this way is another app than the one in LiveContainer, with its own notebooks. Connect it in its Settings › Server, and it says when there is a newer build here and has iPadOS install it. Without that, tap the button again. Never delete it first: that deletes its notebooks.
 
 ## Try it without Docker or an iPad
 

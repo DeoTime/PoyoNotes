@@ -353,6 +353,7 @@ function routes(limiter: Limiter, install: string, asked: string): Route[] {
 
     // The app itself, signed. Only someone signed in is told the key, and iPadOS then fetches the two files on its own.
     { method: 'GET', path: /^\/viewer\/install$/, name: '/viewer/install', who: 'viewer', run: async ({ res }) => send(res, 200, { app: await readOffer(install) }) },
+    { method: 'GET', path: /^\/v1\/install$/, name: '/v1/install', who: 'ipad', run: async ({ res }) => send(res, 200, { app: await readOffer(install) }) },
     // GitHub's own job calls this once a build is out.
     { method: 'POST', path: /^\/install\/look$/, name: '/install/look', who: 'anyone', run: async ({ res }) => {
       await askSigner(asked)

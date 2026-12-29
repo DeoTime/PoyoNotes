@@ -98,6 +98,7 @@ class SignTests(unittest.TestCase):
             item = plistlib.loads((out / keys[-1] / 'app.plist').read_bytes())['items'][0]
             self.assertEqual(item['assets'][0]['url'], f'https://notes.example/install/{keys[-1]}/app.ipa')
             self.assertEqual(item['metadata']['bundle-identifier'], 'io.example.app')
+            self.assertEqual(current['bundle'], 'io.example.app')
 
     def test_a_full_disk_leaves_the_old_build_and_nothing_else(self):
         with tempfile.TemporaryDirectory() as name:

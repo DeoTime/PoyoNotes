@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Keeps the app at the newest build its GitHub project has released, when it runs in LiveContainer. A new build is
 /// fetched while the app is open, and takes the app's place when the person says so; it runs from the next opening.
+/// Installed by itself, signed by the notes server, it asks that server instead and has iPadOS install the new build.
 @MainActor
 @Observable
 final class UpdateCenter {
@@ -18,6 +19,8 @@ final class UpdateCenter {
     static let proof = Duration.seconds(15)
     /// How long between looks for a new build that nobody asked for.
     static let pause: TimeInterval = 6 * 3600
+    /// The same for the notes server, which is the user's own and is only asked what it has.
+    static let signedPause: TimeInterval = 15 * 60
     /// How long Later puts off the question about a build.
     static let putOffFor: TimeInterval = 24 * 3600
     /// Larger than any build, so a wrong address can't fill the iPad.
@@ -39,6 +42,8 @@ final class UpdateCenter {
     /// The versions of the builds there is something to say about.
     private var versions: [Int: String] = [:]
     @ObservationIgnored private let slot: UpdateSlot?
+    /// Only outside LiveContainer.
+    @ObservationIgnored private let signed: SignedCopy?
     @ObservationIgnored private let feed: URL?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let fetch: @Sendable (URLRequest) async throws -> Data
@@ -53,9 +58,19 @@ final class UpdateCenter {
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var proving: Task<Void, Never>?
     @ObservationIgnored private var started = false
+    /// iPadOS is about to be asked to install a new version.
+    private(set) var isInstalling = false
 
-    /// Only a build made to be released knows where to look, and only LiveContainer lets the app replace itself.
-    var isAvailable: Bool { slot != nil && feed != nil }
+    /// Only a build made to be released knows where to look, and only LiveContainer lets the app replace itself. One that the
+    /// notes server signed is replaced by iPadOS.
+    var isAvailable: Bool { (slot != nil && feed != nil) || signed != nil }
+
+    /// iPadOS installs the new version over this one, from the notes server.
+    var isSigned: Bool { signed != nil }
+    /// The day it stops opening. A newer version, or the same one signed again, lasts longer.
+    var ends: Date? { signed?.ends }
+    /// There is no notes server to ask, or it no longer knows this device.
+    var needsServer: Bool { signed.map { $0.server() == nil } ?? false }
 
     /// In a window of its own the app runs beside LiveContainer, which lets it write to nothing beside its folder, and would write
     /// its notes on the old version over the new one's. So LiveContainer is asked to fetch and install the new version itself.
@@ -64,6 +79,7 @@ final class UpdateCenter {
     private(set) var isListedTwice = false
 
     init(slot: UpdateSlot? = .current,
+         signed: SignedCopy? = .current,
          feed: URL? = (Bundle.main.object(forInfoDictionaryKey: "UpdateFeed") as? String).flatMap(URL.init(string:)),
          isWindowed: Bool = NSClassFromString("LiveProcessHandler") != nil,
          defaults: UserDefaults = .standard,
@@ -72,7 +88,9 @@ final class UpdateCenter {
          download: @escaping @Sendable (URLRequest) async throws -> URL = UpdateCenter.downloaded,
          open: @escaping @MainActor (URL) async -> Bool = UpdateCenter.opened,
          host: @escaping @MainActor () -> LiveContainerHost = { .current }) {
+        let signed = slot == nil ? signed : nil
         self.slot = slot
+        self.signed = signed
         self.feed = feed?.scheme == "https" ? feed : nil
         self.isWindowed = isWindowed
         self.defaults = defaults
@@ -81,9 +99,9 @@ final class UpdateCenter {
         self.open = open
         self.host = host
         self.home = home
-        build = slot.flatMap { UpdateSlot.build(of: $0.live) } ?? 0
+        build = slot.flatMap { UpdateSlot.build(of: $0.live) } ?? signed?.build ?? 0
         isAutomatic = defaults.object(forKey: SettingsKey.updatesItself) as? Bool ?? true
-        versions[build] = slot.flatMap { UpdateSlot.version(of: $0.live) }
+        versions[build] = slot.flatMap { UpdateSlot.version(of: $0.live) } ?? signed?.version
     }
 
     /// What to call a build: its version, or its number if it is from before there were versions.
@@ -111,20 +129,10 @@ final class UpdateCenter {
 
     /// The library is up. Every window says so; the first is enough.
     func start() {
-        guard isAvailable, !started, let slot else { return }
+        guard isAvailable, !started else { return }
         started = true
-        failedBuild = slot.record.failed
-        if let failedBuild { versions[failedBuild] = slot.record.failedVersion }
-        previousBuild = slot.canGoBack ? UpdateSlot.build(of: slot.previous) : nil
-        if let previousBuild { versions[previousBuild] = UpdateSlot.version(of: slot.previous) }
-        isListedTwice = Self.isListedTwice(slot.live)
-        findLostFolders()
+        if let slot { start(in: slot) }
         settle()
-        proving = Task { [weak self] in
-            try? await Task.sleep(for: Self.proof)
-            if !Task.isCancelled { self?.proved() }
-        }
-        Task.detached(priority: .utility) { slot.sweep() }
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.proved() }
@@ -134,6 +142,20 @@ final class UpdateCenter {
         }
         if !lostFolders.isEmpty { sayLost() }
         askOrLook()
+    }
+
+    private func start(in slot: UpdateSlot) {
+        failedBuild = slot.record.failed
+        if let failedBuild { versions[failedBuild] = slot.record.failedVersion }
+        previousBuild = slot.canGoBack ? UpdateSlot.build(of: slot.previous) : nil
+        if let previousBuild { versions[previousBuild] = UpdateSlot.version(of: slot.previous) }
+        isListedTwice = Self.isListedTwice(slot.live)
+        findLostFolders()
+        proving = Task { [weak self] in
+            try? await Task.sleep(for: Self.proof)
+            if !Task.isCancelled { self?.proved() }
+        }
+        Task.detached(priority: .utility) { slot.sweep() }
     }
 
     // MARK: An update cut short
@@ -207,10 +229,17 @@ final class UpdateCenter {
 
     /// What was fetched before is still good, if it is newer than this.
     func settle() {
-        guard let slot else { return }
-        let found: Int? = isWindowed ? defaults.integer(forKey: SettingsKey.updatesFound) : UpdateSlot.build(of: slot.incoming)
-        guard let waiting = found, waiting > newest else { return }
-        versions[waiting] = isWindowed ? defaults.string(forKey: SettingsKey.updatesFoundVersion) : UpdateSlot.version(of: slot.incoming)
+        let waiting: Int, version: String?
+        if let slot, !isWindowed {
+            waiting = UpdateSlot.build(of: slot.incoming) ?? 0
+            version = UpdateSlot.version(of: slot.incoming)
+        } else {
+            // Whoever installs it fetches it too, so it was only kept in mind.
+            waiting = defaults.integer(forKey: SettingsKey.updatesFound)
+            version = defaults.string(forKey: SettingsKey.updatesFoundVersion)
+        }
+        guard waiting > newest else { return }
+        versions[waiting] = version
         status = .ready(waiting)
     }
 
@@ -223,11 +252,11 @@ final class UpdateCenter {
         guard isAvailable, isAutomatic else { return }
         let last = defaults.object(forKey: SettingsKey.updatesLastLook) as? Date ?? .distantPast
         // A clock set back doesn't put the next look off.
-        guard last > now || now.timeIntervalSince(last) >= Self.pause else { return }
+        guard last > now || now.timeIntervalSince(last) >= (isSigned ? Self.signedPause : Self.pause) else { return }
         look(asked: false)
     }
 
-    /// Unasked, only over Wi-Fi, and what goes wrong is left for the next look.
+    /// Unasked, GitHub is only reached over Wi-Fi, and what goes wrong is left for the next look.
     func look(asked: Bool = true) {
         guard isAvailable, looking == nil else { return }
         let before = status
@@ -239,15 +268,42 @@ final class UpdateCenter {
                 defaults.set(Date.now, forKey: SettingsKey.updatesLastLook)
                 if !asked { offerSoon() }
             } catch {
-                status = asked ? .failed((error as? UpdateError ?? .unreachable).localizedDescription) : .idle
-                settle()
+                status = asked ? .failed(Self.words(for: error)) : .idle
+                // What the server had before can't be installed without it, so then what went wrong is more use.
+                if !asked || !isSigned { settle() }
             }
         }
     }
 
     func finishLooking() async { await looking?.value }
 
+    private static func words(for error: any Error) -> String {
+        error is UpdateError || error is ServerError || error is SignedCopyError ? error.localizedDescription : UpdateError.unreachable.localizedDescription
+    }
+
+    /// Keeps in mind what the notes server has. iPadOS fetches it once the person says so.
+    @discardableResult
+    private func askServer(_ signed: SignedCopy) async throws -> SignedApp {
+        do {
+            let app = try await signed.offer()
+            versions[app.build] = app.version
+            defaults.set(app.build, forKey: SettingsKey.updatesFound)
+            defaults.set(app.version, forKey: SettingsKey.updatesFoundVersion)
+            status = app.build > build ? .ready(app.build) : .current
+            return app
+        } catch SignedCopyError.nothingSigned {
+            // Such as when the certificate has ended. What was found before is gone too.
+            defaults.removeObject(forKey: SettingsKey.updatesFound)
+            if case .ready = status { status = .idle }
+            throw SignedCopyError.nothingSigned
+        }
+    }
+
     private func bringIn(asked: Bool) async throws {
+        if let signed {
+            try await askServer(signed)
+            return
+        }
         guard let feed, let slot else { return }
         let release: UpdateRelease
         do {
@@ -344,7 +400,7 @@ final class UpdateCenter {
 
     /// The build to ask about now: one that is ready and wasn't put off within the last day.
     func toOffer(now: Date = .now) -> Int? {
-        guard isAvailable, isAutomatic, lostFolders.isEmpty, obstacle == nil, case .ready(let build) = status else { return nil }
+        guard isAvailable, isAutomatic, lostFolders.isEmpty, obstacle == nil, !needsServer, case .ready(let build) = status else { return nil }
         guard defaults.integer(forKey: SettingsKey.updatesPutOff) == build,
               let since = defaults.object(forKey: SettingsKey.updatesPutOffAt) as? Date, since <= now else { return build }
         return now.timeIntervalSince(since) >= Self.putOffFor ? build : nil
@@ -381,13 +437,14 @@ final class UpdateCenter {
         let name = self.name(of: build)
         var words = String(localized: "PoyoNotes \(name) is ready. The app closes to update. Then open it from LiveContainer's own list. Your notebooks stay as they are.")
         if isWindowed { words = String(localized: "PoyoNotes \(name) is ready.") + " " + howInWindow }
+        if isSigned { words = String(localized: "PoyoNotes \(name) is ready.") + " " + howSigned }
         if isListedTwice { words += "\n\n" + String(localized: "Another LiveContainer lists this app too. Close it in the app switcher before you update.") }
         let alert = UIAlertController(title: String(localized: "Update Available"), message: words, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { [weak self] _ in
             self?.putOff(build)
             self?.lookIfDue()
         })
-        let update = UIAlertAction(title: String(localized: "Close and Update"), style: .default) { [weak self] _ in
+        let update = UIAlertAction(title: isSigned ? String(localized: "Install") : String(localized: "Close and Update"), style: .default) { [weak self] _ in
             Task {
                 guard let problem = await self?.installNow() else { return }
                 let notice = UIAlertController(title: String(localized: "Updates"), message: problem, preferredStyle: .alert)
@@ -435,6 +492,7 @@ final class UpdateCenter {
 
     /// Asked for in Settings: everything is saved first, and then the app closes. Nil if it did.
     func installNow() async -> String? {
+        if let signed { return await installSigned(signed) }
         guard isWindowed else { return await closeAsked { try $0.install() } }
         // Another update would only note the folders there are now.
         if let refusal = obstacle ?? howToFindFolders { return refusal }
@@ -444,6 +502,45 @@ final class UpdateCenter {
             for _ in 0..<10 where isBusy { try? await Task.sleep(for: .milliseconds(300)) }
             await saveEverything()
         }
+    }
+
+    private func installSigned(_ signed: SignedCopy) async -> String? {
+        guard !isInstalling else { return nil }
+        isInstalling = true
+        defer { isInstalling = false }
+        do {
+            try await makeReadyToClose()
+            // The server can take a while to answer, and the pen or a recording could start meanwhile.
+            try await openInstaller(signed) { [self] in try await makeReadyToClose() }
+        } catch {
+            return Self.words(for: error)
+        }
+        return nil
+    }
+
+    private func makeReadyToClose() async throws {
+        if AudioSessionOwner.shared.use == .recording { throw SignedCopyError.inTheWay(String(localized: "Stop the recording first.")) }
+        await saveEverything()
+        guard looking == nil, !isBusy else {
+            throw SignedCopyError.inTheWay(String(localized: "Something is still being saved or sent. Try again in a moment."))
+        }
+    }
+
+    /// Has iPadOS ask whether to install what the server has now, whose address may have changed since it was found.
+    /// `prepare` runs last, when it is known that there is something to install.
+    func openInstaller(_ signed: SignedCopy, prepare: @MainActor () async throws -> Void = {}) async throws {
+        let app = try await askServer(signed)
+        guard app.build > build else { throw SignedCopyError.nothingNewer }
+        guard let server = signed.server(), let address = app.installer(on: server) else { throw SignedCopyError.notOpened }
+        try await prepare()
+        guard await open(address) else { throw SignedCopyError.notOpened }
+        // It isn't asked about again while iPadOS downloads it.
+        putOff(app.build)
+    }
+
+    /// What happens after Install, when iPadOS does it.
+    var howSigned: String {
+        String(localized: "iPadOS asks once more, downloads it and puts it in this one's place, which closes the app. Wait for that before you write on. Your notebooks stay as they are.")
     }
 
     func goBack() async -> String? {

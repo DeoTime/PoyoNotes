@@ -923,12 +923,12 @@ test('the signed app is offered to someone signed in, and fetched with the key a
     mkdirSync(join(install, key), { recursive: true })
     writeFileSync(join(install, key, 'app.plist'), '<plist/>')
     writeFileSync(join(install, key, 'app.ipa'), `app ${build}`)
-    writeFileSync(join(install, 'current.json'), JSON.stringify({ version, build, size: 6, key, previous, until, seal: 'private' }))
+    writeFileSync(join(install, 'current.json'), JSON.stringify({ version, build, size: 6, key, previous, until, seal: 'private', ...build > 39 && { bundle: 'io.example.app' } }))
   }
   assert.deepEqual(is(await desk.ask('GET', '/viewer/install'), 200), { app: null })
   const first = 'a1'.repeat(32), second = 'b2'.repeat(32), third = 'c3'.repeat(32)
   put(first, '1.1.0', 39)
-  assert.deepEqual(is(await desk.ask('GET', '/viewer/install'), 200), { app: { version: '1.1.0', build: 39, size: 6, key: first } })
+  assert.deepEqual(is(await desk.ask('GET', '/viewer/install'), 200), { app: { version: '1.1.0', build: 39, size: 6, key: first, bundle: null } })
   assert.equal((await fetch(`${base}/viewer/install`)).status, 401)
 
   const plist = await fetch(`${base}/install/${first}/app.plist`)
@@ -941,6 +941,10 @@ test('the signed app is offered to someone signed in, and fetched with the key a
   assert.deepEqual([head.status, head.headers.get('content-length'), await head.text()], [200, '6', ''])
 
   put(second, '1.1.1', 40, first)
+  // The app itself asks too, to say that there is a newer one.
+  assert.deepEqual(is(await ipad.ask('GET', '/v1/install'), 200), { app: { version: '1.1.1', build: 40, size: 6, key: second, bundle: 'io.example.app' } })
+  assert.equal((await fetch(`${base}/v1/install`)).status, 401)
+  is(await desk.ask('GET', '/v1/install'), 403)
   // An iPad may be asking right then whether to install the one before.
   assert.equal(await (await fetch(`${base}/install/${first}/app.ipa`)).text(), 'app 39')
   for (const path of [`${'0'.repeat(64)}/app.ipa`, `${second}/current.json`, `${second}/..%2fcurrent.json`, `${second.toUpperCase()}/app.ipa`, 'current.json']) {

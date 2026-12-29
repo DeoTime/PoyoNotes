@@ -138,6 +138,12 @@ final class ServerCenter {
     /// What asks the server for PDFs from a computer. Nil while there is none to ask, or notebooks are being brought back.
     var inboxClient: ServerClient? { canSend ? pairing.map(client) : nil }
 
+    /// The app as the server has it signed, for iPadOS to install. Nil when it has none.
+    func signedApp() async throws -> SignedApp? {
+        guard let pairing else { throw ServerError.notPaired }
+        return try await client(pairing).signedApp()
+    }
+
     // MARK: Pairing
 
     /// Trades the code the server shows for a token of this device's own.
