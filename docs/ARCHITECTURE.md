@@ -1,6 +1,6 @@
 # OwlLuna architecture
 
-How the app is built and why. The README says what each feature does, [DESIGN.md](DESIGN.md) covers the visual system and [DEVICE-CHECKS.md](DEVICE-CHECKS.md) lists what still needs a real iPad.
+How the app is built and why. [OwlLuna's README](https://github.com/owaisazmal/OwlLuna#readme) says what each feature does, [DESIGN.md](DESIGN.md) covers the visual system and [DEVICE-CHECKS.md](DEVICE-CHECKS.md) lists what still needs a real iPad.
 
 ## Editor: one canvas per page, in a UIKit page stack
 

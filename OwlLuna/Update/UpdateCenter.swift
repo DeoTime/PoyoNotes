@@ -36,6 +36,8 @@ final class UpdateCenter {
     }
 
     let build: Int
+    /// The versions of the builds there is something to say about.
+    private var versions: [Int: String] = [:]
     @ObservationIgnored private let slot: UpdateSlot?
     @ObservationIgnored private let feed: URL?
     @ObservationIgnored private let defaults: UserDefaults
@@ -81,6 +83,18 @@ final class UpdateCenter {
         self.home = home
         build = slot.flatMap { UpdateSlot.build(of: $0.live) } ?? 0
         isAutomatic = defaults.object(forKey: SettingsKey.updatesItself) as? Bool ?? true
+        versions[build] = slot.flatMap { UpdateSlot.version(of: $0.live) }
+    }
+
+    /// What to call a build: its version, or its number if it is from before there were versions.
+    func name(of build: Int) -> String {
+        versions[build] ?? String(localized: "build \(build.formatted(.number.grouping(.never)))")
+    }
+
+    /// This one in full, for Settings.
+    var fullName: String {
+        let number = build.formatted(.number.grouping(.never))
+        return versions[build].map { "\($0) (\(number))" } ?? number
     }
 
     // MARK: Launch
@@ -100,7 +114,9 @@ final class UpdateCenter {
         guard isAvailable, !started, let slot else { return }
         started = true
         failedBuild = slot.record.failed
+        if let failedBuild { versions[failedBuild] = slot.record.failedVersion }
         previousBuild = slot.canGoBack ? UpdateSlot.build(of: slot.previous) : nil
+        if let previousBuild { versions[previousBuild] = UpdateSlot.version(of: slot.previous) }
         isListedTwice = Self.isListedTwice(slot.live)
         findLostFolders()
         settle()
@@ -194,6 +210,7 @@ final class UpdateCenter {
         guard let slot else { return }
         let found: Int? = isWindowed ? defaults.integer(forKey: SettingsKey.updatesFound) : UpdateSlot.build(of: slot.incoming)
         guard let waiting = found, waiting > newest else { return }
+        versions[waiting] = isWindowed ? defaults.string(forKey: SettingsKey.updatesFoundVersion) : UpdateSlot.version(of: slot.incoming)
         status = .ready(waiting)
     }
 
@@ -238,9 +255,11 @@ final class UpdateCenter {
         } catch is DecodingError {
             throw UpdateError.notGitHub
         }
+        if release.build > build { versions[release.build] = release.version }
         if isWindowed {
             // LiveContainer fetches it once the person says so. Until then it is only kept in mind.
             defaults.set(release.build, forKey: SettingsKey.updatesFound)
+            defaults.set(release.version, forKey: SettingsKey.updatesFoundVersion)
             status = release.build > newest ? .ready(release.build) : .current
             return
         }
@@ -359,9 +378,9 @@ final class UpdateCenter {
     private func offer(overNotebook: Bool) -> Bool {
         guard let build = toOffer(), looking == nil, !isBusy, UIApplication.shared.applicationState == .active, !isTyping,
               let place = placeToAsk(overNotebook: overNotebook) else { return false }
-        let number = build.formatted(.number.grouping(.never))
-        var words = String(localized: "Build \(number) is ready. The app closes to update. Then open it from LiveContainer's own list. Your notebooks stay as they are.")
-        if isWindowed { words = String(localized: "Build \(number) is ready.") + " " + howInWindow }
+        let name = self.name(of: build)
+        var words = String(localized: "PoyoNotes \(name) is ready. The app closes to update. Then open it from LiveContainer's own list. Your notebooks stay as they are.")
+        if isWindowed { words = String(localized: "PoyoNotes \(name) is ready.") + " " + howInWindow }
         if isListedTwice { words += "\n\n" + String(localized: "Another LiveContainer lists this app too. Close it in the app switcher before you update.") }
         let alert = UIAlertController(title: String(localized: "Update Available"), message: words, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel) { [weak self] _ in

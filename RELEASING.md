@@ -1,4 +1,20 @@
-# Releasing OwlLuna
+# Releasing
+
+## PoyoNotes
+
+A push to `master` that passes every test in `ipad.yml` is released by itself, if the app changed. Nothing is tagged or numbered by hand.
+
+`.github/scripts/next-version.py` chooses the version from the lines CHANGELOG.md's Unreleased section has gained since the last release, and those lines are the release's notes:
+
+- A line under Added raises the middle number: 1.1.3 becomes 1.2.0.
+- A line that starts with `**Breaking:**`, for what an older version's notebooks or files can't be used with, raises the first: 2.0.0.
+- Anything else raises the last: 1.1.4.
+
+So write the changelog line in the same push as the change, and leave the lines under Unreleased. The first version was 1.1.0, after OwlLuna's 1.0.0. The build number is the run's, always goes up, and is what the app compares. The releases before it are tagged `build-<number>`.
+
+The rest of this page is how OwlLuna itself is released.
+
+## OwlLuna
 
 A checklist for each build. Run commands from the repository root. The examples cut build 3 of version 1.0; use your own numbers.
 

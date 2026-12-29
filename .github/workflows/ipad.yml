@@ -34,6 +34,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # From what the changelog has that it didn't have at the last release: see RELEASING.md. The app is built with it.
+      - name: Choose the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          last=$(gh release list --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          if [ -n "$last" ]; then
+            git fetch -q --depth=1 origin "refs/tags/$last:refs/tags/$last"
+            git show "$last:CHANGELOG.md" > "$RUNNER_TEMP/changelog-before.md"
+          fi
+          version=$(python3 .github/scripts/next-version.py "$last" "$RUNNER_TEMP/changelog-before.md" "$RUNNER_TEMP/notes.md")
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "Version $version (build $GITHUB_RUN_NUMBER), after ${last:-nothing}." | tee -a "$GITHUB_STEP_SUMMARY"
+
       # The answer checker has to work in Apple's own JavaScript engine, not only in the one it is tested with.
       - name: Check the answer checker
         run: |
@@ -94,6 +109,7 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             CODE_SIGNING_ALLOWED=NO \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            MARKETING_VERSION="$VERSION" \
             2>&1 | tee "$RUNNER_TEMP/build.log" \
             | xcbeautify --renderer github-actions
 
@@ -126,6 +142,11 @@ jobs:
             echo "::error::The app's build is $build, not $GITHUB_RUN_NUMBER."
             exit 1
           fi
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")
+          if [ "$version" != "$VERSION" ]; then
+            echo "::error::The app's version is $version, not $VERSION."
+            exit 1
+          fi
           mkdir "$RUNNER_TEMP/release" "$RUNNER_TEMP/unpacked"
           aa archive -a lzfse -d "$app" -o "$RUNNER_TEMP/release/MathNotes.aar" \
             -exclude-field all -include-field typ,pat,lnk,dat,mod,mtm
@@ -136,11 +157,13 @@ jobs:
             exit 1
           fi
           cp "$RUNNER_TEMP"/MathNotes-*.ipa "$RUNNER_TEMP/release/MathNotes.ipa"
-          jq -n --argjson build "$build" \
-            --arg archive "https://github.com/$GITHUB_REPOSITORY/releases/download/build-$build/MathNotes.aar" \
+          cp "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/release/notes.md"
+          # The app goes by the build, which always goes up, and shows the version.
+          jq -n --argjson build "$build" --arg version "$version" \
+            --arg archive "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/MathNotes.aar" \
             --arg sha256 "$(shasum -a 256 "$RUNNER_TEMP/release/MathNotes.aar" | cut -d' ' -f1)" \
             --argjson size "$(stat -f %z "$RUNNER_TEMP/release/MathNotes.aar")" \
-            '{build: $build, archive: $archive, sha256: $sha256, size: $size}' | tee "$RUNNER_TEMP/release/update.json"
+            '{build: $build, version: $version, archive: $archive, sha256: $sha256, size: $size}' | tee "$RUNNER_TEMP/release/update.json"
 
       # With the app's own code, over a copy one build older. The Mac's tool above can take what the app can't.
       - name: Try the update
@@ -196,11 +219,14 @@ jobs:
         id: app
         run: |
           set -euo pipefail
-          last=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          last=$(gh release list --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
           # An old run that is run again must not put its old code before everyone as the newest.
-          if [[ "$last" =~ ^build-([0-9]+)$ ]] && (( BASH_REMATCH[1] >= GITHUB_RUN_NUMBER )); then
-            echo "$last is no older than this run." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
+          if [ -n "$last" ]; then
+            build=$(gh release download "$last" --pattern update.json --output - | jq -e .build)
+            if (( build >= GITHUB_RUN_NUMBER )); then
+              echo "$last is build $build, no older than this run." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           fi
           # A run started by hand always makes a release. This file decides part of what is in the app, so it counts as the app.
           if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && [ -n "$last" ] \
@@ -223,7 +249,13 @@ jobs:
         if: steps.app.outputs.changed == 'true'
         run: |
           set -euo pipefail
-          tag="build-$GITHUB_RUN_NUMBER"
+          version=$(jq -er .version release/update.json)
+          tag="v$version"
+          # gh would take a tag that is there already as it is, on other code than this.
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            echo "::error::$tag is there already."
+            exit 1
+          fi
+          printf '\n%s\n' "MathNotes.ipa is PoyoNotes, unsigned, to install in LiveContainer. An app already installed there updates itself from the other two files. This is build $GITHUB_RUN_NUMBER." >> release/notes.md
           gh release create "$tag" release/MathNotes.ipa release/MathNotes.aar release/update.json --target "$GITHUB_SHA" --latest \
-            --title "Build $GITHUB_RUN_NUMBER" \
-            --notes "MathNotes.ipa is PoyoNotes, unsigned, to install in LiveContainer. An app already installed there updates itself from the other two files."
+            --title "PoyoNotes $version" --notes-file release/notes.md

@@ -27,6 +27,9 @@ jobs:
             if [ -d "$folder" ]; then (cd "$folder" && npx --yes node@24 --test); fi
           done
 
+      - name: Test the version rules
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
   build:
     name: Build the tests
     runs-on: xcode-27

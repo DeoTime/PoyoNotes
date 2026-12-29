@@ -21,5 +21,6 @@ do {
     exit(1)
 }
 guard UpdateSlot.build(of: live) == release.build, UpdateSlot.build(of: slot.previous) == installed else { fatalError("The builds didn't change places") }
+guard let version = release.version, UpdateSlot.version(of: live) == version else { fatalError("update.json and the app differ on the version") }
 guard try Data(contentsOf: archive).count == release.size else { fatalError("update.json has the wrong size") }
-print("Build \(installed) became build \(release.build).")
+print("Build \(installed) became build \(release.build), version \(version).")

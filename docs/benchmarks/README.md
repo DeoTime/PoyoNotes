@@ -24,7 +24,7 @@ Each procedure gives the fixtures, the steps, what every result id means and the
 
 ## Run the automated benchmarks
 
-You need a Mac with Xcode 27.2 and Python 3, and a clone of this repository. If Xcode asks for signing, set it up as in the main README's [Build from source](../../README.md#build-from-source).
+You need a Mac with Xcode 27.2 and Python 3, and a clone of this repository. If Xcode asks for signing, set it up as in [Build from source](https://github.com/owaisazmal/OwlLuna#build-from-source) in OwlLuna's README.
 
 ```bash
 python3 Scripts/benchmarks/run.py "<destination>"

@@ -10,6 +10,8 @@ struct UpdateRelease: Codable, Equatable, Sendable {
     let archive: URL
     let sha256: String
     let size: Int64
+    /// What people call it, such as 1.2.0. Only the build says which of two is newer.
+    var version: String?
 }
 
 enum UpdateError: LocalizedError, Equatable {
@@ -61,6 +63,8 @@ struct UpdateSlot: Sendable {
         var skipped = 0
         /// The build given up without being asked, until that has been said.
         var failed: Int?
+        /// That build's version, as nothing is left of it to read it from.
+        var failedVersion: String?
         /// The build being given up, from before the one before it is put back until everything about that is done.
         var returning: Int?
     }
@@ -94,6 +98,13 @@ struct UpdateSlot: Sendable {
 
     static func build(of bundle: URL) -> Int? {
         (plist(bundle.appending(path: "Info.plist"))?["CFBundleVersion"] as? String).flatMap(Int.init)
+    }
+
+    /// Such as 1.2.0. Nil for a build from before releases had versions: they all said 1.0.
+    static func version(of bundle: URL) -> String? {
+        guard let version = plist(bundle.appending(path: "Info.plist"))?["CFBundleShortVersionString"] as? String else { return nil }
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 3 && parts.allSatisfy { Int($0) != nil } ? version : nil
     }
 
     /// Whether LiveContainer has opened this version. One it hasn't is without its notes, and would open with none of the notebooks.
@@ -249,6 +260,7 @@ struct UpdateSlot: Sendable {
             var record = before
             record.returning = given
             record.failed = unasked ? given : nil
+            record.failedVersion = unasked ? Self.version(of: live) : nil
             try save(record)
             try Self.swap(live, previous)
         } catch {

@@ -9,10 +9,11 @@ final class UpdateTests: XCTestCase {
     private let feed = URL(string: "https://example.com/latest/update.json")!
 
     /// An app folder as a build leaves it, with a file of its own to tell it by.
-    private func fill(_ bundle: URL, build: Int, id: String = "dev.test.App", least: String = "18.0", sdk: String = "27.1") throws {
+    private func fill(_ bundle: URL, build: Int, id: String = "dev.test.App", least: String = "18.0", sdk: String = "27.1",
+                      version: String = "1.0") throws {
         try FileManager.default.createDirectory(at: bundle.appending(path: "Assets"), withIntermediateDirectories: true)
         let info: [String: Any] = ["CFBundleIdentifier": id, "CFBundleVersion": String(build), "CFBundleExecutable": "App", "MinimumOSVersion": least,
-                                   "DTPlatformVersion": sdk]
+                                   "DTPlatformVersion": sdk, "CFBundleShortVersionString": version]
         try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0).write(to: bundle.appending(path: "Info.plist"))
         try Data("program \(build)".utf8).write(to: bundle.appending(path: "App"))
         try Data("picture \(build)".utf8).write(to: bundle.appending(path: "Assets/one"))
@@ -31,9 +32,9 @@ final class UpdateTests: XCTestCase {
         return try XCTUnwrap(UpdateSlot(live: live, folder: root.appending(path: "Updates", directoryHint: .isDirectory)))
     }
 
-    private func makeArchive(build: Int, id: String = "dev.test.App", least: String = "18.0") throws -> (file: URL, release: UpdateRelease) {
+    private func makeArchive(build: Int, id: String = "dev.test.App", least: String = "18.0", version: String = "1.0") throws -> (file: URL, release: UpdateRelease) {
         let root = temporaryRoot(self).url, bundle = root.appending(path: "bundle"), file = root.appending(path: "app.aar")
-        try fill(bundle, build: build, id: id, least: least)
+        try fill(bundle, build: build, id: id, least: least, version: version)
         let out = try XCTUnwrap(ArchiveByteStream.fileStream(path: FilePath(file.path(percentEncoded: false)), mode: .writeOnly,
                                                              options: [.create, .truncate], permissions: FilePermissions(rawValue: 0o644)))
         let compress = try XCTUnwrap(ArchiveByteStream.compressionStream(using: .lzfse, writingTo: out))
@@ -42,7 +43,8 @@ final class UpdateTests: XCTestCase {
         try encode.close()
         try compress.close()
         try out.close()
-        return (file, UpdateRelease(build: build, archive: URL(string: "https://example.com/\(build)/app.aar")!, sha256: try UpdateSlot.digest(of: file), size: try size(of: file)))
+        return (file, UpdateRelease(build: build, archive: URL(string: "https://example.com/\(build)/app.aar")!, sha256: try UpdateSlot.digest(of: file), size: try size(of: file),
+                                    version: UpdateSlot.version(of: bundle)))
     }
 
     private func size(of file: URL) throws -> Int64 { Int64(try Data(contentsOf: file).count) }
@@ -292,6 +294,42 @@ final class UpdateTests: XCTestCase {
         await center.finishLooking()
         XCTAssertEqual(center.status, .ready(6))
         XCTAssertEqual(asked.all.count, 3, "what is ready isn't fetched again")
+    }
+
+    /// The build says which is newer, and the version is what is shown.
+    func testABuildIsCalledByItsVersion() async throws {
+        let slot = try makeSlot(build: 5), made = try makeArchive(build: 6, version: "1.2.0")
+        let center = try makeCenter(slot, release: made.release, archive: made.file)
+        XCTAssertEqual(center.fullName, "5", "every build from before versions said 1.0")
+        center.look()
+        await center.finishLooking()
+        XCTAssertEqual(center.status, .ready(6))
+        XCTAssertEqual([center.name(of: 5), center.name(of: 6)], ["build 5", "1.2.0"])
+        let again = try makeCenter(slot, release: nil)
+        again.settle()
+        XCTAssertEqual(again.name(of: 6), "1.2.0", "read from what was fetched")
+
+        try slot.install()
+        XCTAssertEqual(try makeCenter(slot, release: nil).fullName, "1.2.0 (6)")
+        for _ in 0..<UpdateSlot.triesAllowed { XCTAssertFalse(slot.beginLaunch()) }
+        XCTAssertTrue(slot.beginLaunch())
+        XCTAssertEqual(slot.record.failed, 6)
+        XCTAssertEqual(slot.record.failedVersion, "1.2.0", "nothing else is left of it")
+
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "update-\(UUID().uuidString)"))
+        let next = try makeArchive(build: 7, version: "1.2.1"), window = try makeCenter(slot, release: next.release, isWindowed: true, defaults: defaults)
+        window.look()
+        await window.finishLooking()
+        let reopened = try makeCenter(slot, release: nil, isWindowed: true, defaults: defaults)
+        reopened.settle()
+        XCTAssertEqual([window.name(of: 7), reopened.name(of: 7)], ["1.2.1", "1.2.1"])
+    }
+
+    func testAReleaseFromBeforeVersionsIsStillRead() throws {
+        let old = #"{"build": 35, "archive": "https://example.com/app.aar", "sha256": "ab", "size": 1}"#
+        let release = try JSONDecoder().decode(UpdateRelease.self, from: Data(old.utf8))
+        XCTAssertEqual(release.build, 35)
+        XCTAssertNil(release.version)
     }
 
     func testAReadyBuildIsAskedAboutAndLaterPutsItOffForADay() async throws {
