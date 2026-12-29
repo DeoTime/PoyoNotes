@@ -18,6 +18,8 @@ import { homework } from '../web/views.js'
 import { Sender } from '../web/send.js'
 // @ts-ignore
 import { SyncNow } from '../web/sync.js'
+// @ts-ignore
+import { installAddress, isIPad } from '../web/install.js'
 
 type Tree = [string, Record<string, string>, ...(Tree | string)[]]
 
@@ -521,4 +523,13 @@ test('nothing is heard of the other pages once one has failed', async t => {
 test('a title makes a file name that Windows takes', () => {
   for (const [title, name] of [['Unit 3', 'Unit 3.pdf'], ['p. 84 #1-9: a/b?', 'p. 84 #1-9 a b.pdf'], ['  ...  ', 'Notebook.pdf'], ['', 'Notebook.pdf'], ['a\nb', 'a b.pdf'], ['Été 数学 📐', 'Été 数学 📐.pdf']]) assert.equal(fileName(title), name)
   assert.equal(fileName('📐'.repeat(200)), `${'📐'.repeat(120)}.pdf`)
+})
+
+test('the app is offered on an iPad and nowhere else', () => {
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/27.0 Safari/605.1.15'
+  assert.ok(isIPad({ userAgent: mac, maxTouchPoints: 5 }))
+  assert.ok(isIPad({ userAgent: 'Mozilla/5.0 (iPad; CPU OS 27_0 like Mac OS X)', maxTouchPoints: 5 }))
+  for (const [userAgent, maxTouchPoints] of [[mac, 0], ['Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 10], ['Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X)', 5]] as const) assert.ok(!isIPad({ userAgent, maxTouchPoints }), userAgent)
+  const address = new URL(installAddress('https://notes.example', 'ab'))
+  assert.equal(address.searchParams.get('url'), 'https://notes.example/install/ab/app.plist')
 })

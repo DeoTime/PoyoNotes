@@ -9,3 +9,7 @@ build/
 .swiftpm/
 .build/
 Config/Signing.local.xcconfig
+# Certificates and what opens them
+*.p12
+*.mobileprovision
+password.txt

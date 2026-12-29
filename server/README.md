@@ -122,6 +122,24 @@ docker compose exec notes node src/admin.ts renew
 
 **Logs.** `docker compose logs notes` shows a line for each request: the time, the kind of request, the status. Never an address, a name, a search, a token or a code.
 
+## Sign the app with your own certificate
+
+`signer/` signs each new release with an Apple certificate of your own, so an iPad can install the app without LiveContainer. It looks at GitHub every five minutes. GitHub never gets the certificate, and nothing outside has to reach the signer.
+
+1. On the server, put `Distribution.p12`, `Distribution.mobileprovision` and the certificate's password, as `password.txt`, in `signer/certs/`. The profile has to be an ad hoc one that lists the iPad.
+2. Write `signer/signer.env`, with the repository and the address of your Worker:
+
+   ```
+   REPO=you/your-repository
+   ORIGIN=https://notes.your-account.workers.dev
+   ```
+3. Run `sh signer/run.sh`. `docker logs ipa-signer` says what was signed, or why not.
+4. Set `INSTALL_FROM=./signer/out` in `.env` and start the notes server again. Without compose, give it `-e INSTALL_DIR=/install -v /path/to/signer/out:/install:ro`.
+
+Open the notes page on the iPad, in Safari, and connect it. The menu has a button that installs the app. The button's address has a key in it that changes with every build, because iPadOS fetches the app without signing in. Anyone who has that address can download the app until two builds later, but only an iPad in the profile can open it.
+
+An app installed this way is another app than the one in LiveContainer, with its own notebooks. It doesn't update itself: tap the button again.
+
 ## Try it without Docker or an iPad
 
 ```sh

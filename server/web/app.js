@@ -1,4 +1,5 @@
 import { ask, Copy, SignedOut } from './copy.js'
+import { offerInstall } from './install.js'
 import { h, icon, iconButton, question } from './parts.js'
 import { reader } from './reader.js'
 import { Sender, sending } from './send.js'
@@ -44,6 +45,10 @@ function frame() {
   // Never drawn again, so that it keeps the focus. Not disabled while it runs, for the same reason.
   syncButton = h('button', { type: 'button', class: 'button small sync-now', title: 'Have the iPad save and send right now', onclick: () => app.sync.run() }, icon('sync'), 'Sync Now')
   syncNote = h('p', { class: 'quiet' })
+  const install = h('div')
+  offerInstall(install)
+  // The address changes with every build, so a page that was left open asks again.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && install.isConnected) offerInstall(install) })
   let timer
   const find = () => {
     clearTimeout(timer)
@@ -67,7 +72,7 @@ function frame() {
       iconButton('search', 'Search', () => { openMenu(true); field.focus() })),
     h('div', { class: 'side', id: 'side' }, h('a', { class: 'mark', href: '#/' }, h('img', { src: '/icon-192.png', alt: '', draggable: 'false', width: '36', height: '36' }), 'PoyoNotes'),
       h('div', { class: 'field' }, icon('search'), field), sidebar,
-      h('div', { class: 'side-foot' }, foot, syncButton, syncNote,
+      h('div', { class: 'side-foot' }, foot, syncButton, syncNote, install,
         h('div', { class: 'foot-buttons' }, h('button', { type: 'button', class: 'quiet-button', onclick: showKeys }, 'Keys'), h('button', { type: 'button', class: 'quiet-button', onclick: leave }, 'Disconnect…')))),
     h('div', { class: 'shade', onclick: () => openMenu(false) }), app.main)
 }

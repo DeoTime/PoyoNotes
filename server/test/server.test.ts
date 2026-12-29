@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,7 +18,7 @@ async function serve(t: TestContext, options: Partial<Config> = {}) {
   const data = options.data ?? mkdtempSync(join(tmpdir(), 'notes-'))
   folders.push(data)
   const lines: string[] = []
-  const running = start({ host: '127.0.0.1', port: 0, data, name: 'Test', limit: 1e9, reserve: 0, behindWorker: false, ...options }, line => lines.push(line))
+  const running = start({ host: '127.0.0.1', port: 0, data, name: 'Test', limit: 1e9, reserve: 0, behindWorker: false, install: '', ...options }, line => lines.push(line))
   await new Promise(resolve => running.server.once('listening', resolve))
   let stopped: Promise<void> | undefined
   const stop = () => stopped ??= running.stop()
@@ -909,4 +909,60 @@ test('a restart loses nothing, not even half a file', async t => {
   again.token = ipad.token
   assert.equal(is(await again.ask('GET', '/v1/hello'), 200).rev, 1)
   assert.deepEqual(is(await again.piece(big, 4 * MB), 200), { offset: big.size, done: true })
+})
+
+// MARK: Installing the app
+
+test('the signed app is offered to someone signed in, and fetched with the key alone', async t => {
+  const install = mkdtempSync(join(tmpdir(), 'install-'))
+  folders.push(install)
+  const { base, store, lines } = await serve(t, { install })
+  const desk = await desktop(base, store.makeCode()), ipad = new IPad(base, randomUUID())
+  is(await ipad.pair(store.makeCode()), 200)
+  const put = (key: string, version: string, build: number, previous: string | null = null, until = '2099-01-01T00:00:00Z') => {
+    mkdirSync(join(install, key), { recursive: true })
+    writeFileSync(join(install, key, 'app.plist'), '<plist/>')
+    writeFileSync(join(install, key, 'app.ipa'), `app ${build}`)
+    writeFileSync(join(install, 'current.json'), JSON.stringify({ version, build, size: 6, key, previous, until, seal: 'private' }))
+  }
+  assert.deepEqual(is(await desk.ask('GET', '/viewer/install'), 200), { app: null })
+  const first = 'a1'.repeat(32), second = 'b2'.repeat(32), third = 'c3'.repeat(32)
+  put(first, '1.1.0', 39)
+  assert.deepEqual(is(await desk.ask('GET', '/viewer/install'), 200), { app: { version: '1.1.0', build: 39, size: 6, key: first } })
+  assert.equal((await fetch(`${base}/viewer/install`)).status, 401)
+
+  const plist = await fetch(`${base}/install/${first}/app.plist`)
+  assert.deepEqual([plist.status, plist.headers.get('content-type'), await plist.text()], [200, 'text/xml; charset=utf-8', '<plist/>'])
+  const app = await fetch(`${base}/install/${first}/app.ipa`)
+  assert.deepEqual([app.status, app.headers.get('content-length'), await app.text()], [200, '6', 'app 39'])
+  const part = await fetch(`${base}/install/${first}/app.ipa`, { headers: { Range: 'bytes=4-' } })
+  assert.deepEqual([part.status, part.headers.get('content-range'), await part.text()], [206, 'bytes 4-5/6', '39'])
+  const head = await fetch(`${base}/install/${first}/app.ipa`, { method: 'HEAD' })
+  assert.deepEqual([head.status, head.headers.get('content-length'), await head.text()], [200, '6', ''])
+
+  put(second, '1.1.1', 40, first)
+  // An iPad may be asking right then whether to install the one before.
+  assert.equal(await (await fetch(`${base}/install/${first}/app.ipa`)).text(), 'app 39')
+  for (const path of [`${'0'.repeat(64)}/app.ipa`, `${second}/current.json`, `${second}/..%2fcurrent.json`, `${second.toUpperCase()}/app.ipa`, 'current.json']) {
+    assert.equal((await fetch(`${base}/install/${path}`)).status, 404, path)
+  }
+  assert.equal((await fetch(`${base}/install/${second}/app.ipa`)).status, 200)
+  put(third, '1.1.2', 41, second)
+  assert.deepEqual([(await fetch(`${base}/install/${first}/app.ipa`)).status, (await fetch(`${base}/install/${second}/app.ipa`)).status], [404, 200])
+  put(third, '1.1.2', 41, second, '2026-01-01T00:00:00Z')
+  assert.deepEqual(is(await desk.ask('GET', '/viewer/install'), 200), { app: null })
+  assert.equal((await fetch(`${base}/install/${third}/app.ipa`)).status, 404)
+  assert.ok(!lines.join().includes(first) && !lines.join().includes(second))
+})
+
+test('nothing is offered without a folder, or from one that makes no sense', async t => {
+  const install = mkdtempSync(join(tmpdir(), 'install-'))
+  folders.push(install)
+  const { base, store } = await serve(t, { install }), desk = await desktop(base, store.makeCode())
+  for (const text of ['', '{', '[]', 'null', '{"version":"1.1.0","build":39,"size":6,"key":"../../data"}', `{"version":"<b>","build":39,"size":6,"key":"${'a'.repeat(64)}"}`]) {
+    writeFileSync(join(install, 'current.json'), text)
+    assert.deepEqual(is(await desk.ask('GET', '/viewer/install'), 200), { app: null }, text)
+  }
+  const other = await serve(t)
+  assert.equal((await fetch(`${other.base}/install/${'a'.repeat(64)}/app.ipa`)).status, 404)
 })

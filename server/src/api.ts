@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { pipeline } from 'node:stream/promises'
 import { CHUNK, PROTOCOL } from './config.ts'
 import { HttpError, invalid, notFound } from './errors.ts'
+import { readOffer, sendInstall } from './install.ts'
 import { callerName, Limiter } from './limits.ts'
 import { POLICY, readPages } from './pages.ts'
 import { checkBackup, checkLibrary, checkView, checkWanted, isHash, isSize, plain, uuid, type Checked } from './shape.ts'
@@ -227,7 +228,7 @@ function put(kind: 'view' | 'backup' | 'library', most: number) {
   }
 }
 
-function routes(limiter: Limiter): Route[] {
+function routes(limiter: Limiter, install: string): Route[] {
   const pair = pairing(limiter)
   return [
     { method: 'POST', path: /^\/v1\/pair$/, name: '/v1/pair', who: 'anyone', run: async call => {
@@ -350,14 +351,19 @@ function routes(limiter: Limiter): Route[] {
       send(res, 200, {})
     } },
 
+    // The app itself, signed. Only someone signed in is told the key, and iPadOS then fetches the two files on its own.
+    { method: 'GET', path: /^\/viewer\/install$/, name: '/viewer/install', who: 'viewer', run: async ({ res }) => send(res, 200, { app: await readOffer(install) }) },
+    { method: 'GET', path: /^\/install\/([0-9a-f]{64})\/(app\.plist|app\.ipa)$/, name: '/install/:key', who: 'anyone', run: ({ req, res, parts }) =>
+      sendInstall(install, parts[0], parts[1], req, res, readRange) },
+
     { method: 'GET', path: /^\/healthz$/, name: '/healthz', who: 'anyone', run: ({ res, store }) => send(res, 200, { ok: store.rev >= 0 }) },
   ]
 }
 
 export type Log = (line: string) => void
 
-export function makeHandler(store: Store, log: Log = () => {}, now?: () => number) {
-  const table = routes(new Limiter(10, 60, 10 * 60_000, now))
+export function makeHandler(store: Store, log: Log = () => {}, now?: () => number, install = '') {
+  const table = routes(new Limiter(10, 60, 10 * 60_000, now), install)
   const pages = readPages()
 
   function find(req: IncomingMessage, url: URL): { route?: Route; parts: string[] } {

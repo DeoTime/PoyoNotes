@@ -125,7 +125,7 @@ button.tag[aria-pressed=true] .count { color: #1b2230; }
 .status { display: flex; align-items: baseline; gap: 8px; font-weight: 600; }
 .light { flex: none; width: 9px; height: 9px; background: light-dark(#2f7d6b, #62b39f); }
 .light.off { background: none; border: 2px solid var(--tomato); }
-.sync-now { width: 100%; margin: 8px 0 4px; }
+:is(.sync-now, .install) { width: 100%; margin: 8px 0 4px; }
 .sync-now[aria-disabled=true] { opacity: .6; }
 .side-foot .late { color: var(--tomato); }
 .foot-buttons { display: flex; justify-content: space-between; margin: 6px -8px 0; }
