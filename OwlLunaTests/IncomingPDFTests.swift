@@ -8,12 +8,13 @@ import UniformTypeIdentifiers
 /// copies made for the app go once they are in.
 @MainActor
 final class IncomingPDFTests: XCTestCase {
-    private var container: ModelContainer?
+    /// Every one of them, as a store goes on reading what came in after a test has made the next.
+    private var containers: [ModelContainer] = []
 
     private func makeStore() throws -> LibraryStore {
         let schema = LibraryIndex.schema
         let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
-        self.container = container
+        containers.append(container)
         return LibraryStore(root: temporaryRoot(self), context: container.mainContext)
     }
 
