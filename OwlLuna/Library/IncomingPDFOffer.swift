@@ -1,6 +1,6 @@
 import Foundation
 
-/// The notebooks a PDF from another app is offered to: those that take its pages, opened last first, the first few on the Card.
+/// The notebooks a PDF is offered to: those that take its pages, opened last first.
 struct IncomingPDFOffer: Equatable {
     struct Notebook: Equatable {
         let id: UUID
@@ -12,9 +12,6 @@ struct IncomingPDFOffer: Equatable {
         var takesPages = true
     }
 
-    static let cardLimit = 4
-
-    /// Every notebook that can take the pages, for Another Notebook….
     let all: [UUID]
 
     init(_ notebooks: [Notebook]) {
@@ -27,14 +24,6 @@ struct IncomingPDFOffer: Equatable {
             }
             .map(\.0.id)
     }
-
-    var onCard: [UUID] { Array(all.prefix(Self.cardLimit)) }
-
-    /// Whether there are notebooks the Card has no room for, which Another Notebook… lists.
-    var hasMore: Bool { all.count > Self.cardLimit }
-
-    /// With nothing to offer, the PDFs become notebooks without asking.
-    var isEmpty: Bool { all.isEmpty }
 }
 
 extension IncomingPDFOffer.Notebook {

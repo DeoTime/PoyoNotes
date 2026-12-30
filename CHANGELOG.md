@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- An Import PDF button on every course’s page, with that course already chosen.
 - Installed by itself, signed by your notes server, the app says when there is a new version. Connect it in Settings › Server first. Install has iPadOS put the new version in its place, and the notebooks stay. Later asks again a day on.
 - A new app icon, Bookworm. The blue owl is still there, as Cobalt in Settings › App Icon.
 - Add › Science has a periodic table. Tap an element for its mass, group, electronegativity and electrons, and tap several to build a formula with its molar mass and how much of it each element is.
@@ -44,6 +45,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- Import PDF asks where the PDF goes, the same way for one you choose and one from another app: a new notebook, with its name and its course, or a notebook you already have. It starts with the course on show, and a course can be made on the spot. Afterwards a slip opens the notebook.
 - The app is called PoyoNotes. It was OwlLuna, which it is built on. Notebooks, settings, backups and exported files carry over, and it updates in place.
 - Versions have numbers such as 1.1.0: the middle one goes up for something new, the last for a fix. The update popup and Settings › Updates show them in place of build numbers.
 - Line Smoothness slides freely from Sharper to Rounder, with Standard in the middle, instead of settling on one of four stops. What was chosen before is kept.

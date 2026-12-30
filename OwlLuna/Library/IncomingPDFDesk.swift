@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 
-/// PDFs from another app waiting to be told where they go, and the pages going into a notebook once one is chosen.
+/// PDFs waiting to be told where they go, chosen in the library or from another app, and those coming in once they are.
 @MainActor
 @Observable
 final class IncomingPDFDesk {
@@ -17,85 +17,123 @@ final class IncomingPDFDesk {
         var stays = false
     }
 
-    /// The PDFs the Card asks about, in the order they came.
+    /// The PDFs the sheet asks about, in the order they came.
     private(set) var asking: [URL] = []
-    /// The file names the Card is named after, kept while it closes.
+    /// Their file names, kept while the sheet closes.
     private(set) var names: [String] = []
-    var showsCard = false
-    private(set) var showsList = false
+    /// The folder that was on show when they came, which the sheet starts with.
+    private(set) var shelf: UUID?
+    private(set) var showsSheet = false
+    /// From when the sheet is asked for until it is out of the way, so nothing else tries to show itself meanwhile.
+    private(set) var isSheetUp = false
+    /// What was chosen in the sheet, carried out once that has gone: a locked PDF asks for its password at once.
+    @ObservationIgnored private var answer: (() -> Void)?
+    /// Stands in for the sheet saying that it has gone.
+    @ObservationIgnored private var patience: Task<Void, Never>?
     private(set) var run: PDFImportRun?
     /// Files of notebooks coming in, apart from any PDF going into a notebook.
     private(set) var notebookRun: PDFImportRun?
     @ObservationIgnored private var notebookTally = Tally()
     var added: Added?
-    /// Another Notebook… was chosen: the PDFs wait for the list.
-    private var listing = false
 
-    /// Hands PDFs to the shelf, which makes a notebook of each in the folder on show.
-    @ObservationIgnored var toShelf: ([URL]) -> Void = { _ in }
     /// Opens a notebook at a page, or goes to the page if the notebook is on show.
     @ObservationIgnored var open: (UUID, UUID?) -> Void = { _, _ in }
     @ObservationIgnored var isOnShow: (UUID) -> Bool = { _ in false }
 
-    /// Whether the Card waits for the screen in front to be free. Not while pages from the last are still going in.
-    var waits: Bool { !asking.isEmpty && !showsCard && !showsList && !listing && run?.isFinished != false }
+    /// Whether the sheet waits for the screen in front to be free. Not while the last PDFs are still coming in, or have news to tell.
+    var waits: Bool { !asking.isEmpty && !isSheetUp && run == nil }
 
-    /// PDFs shared in, opened from Files or dropped on the icon. With no notebook to take them they become notebooks without asking.
-    func receive(_ urls: [URL], store: LibraryStore) {
+    /// PDFs chosen, shared in, opened from Files or dropped on the icon. More that come while the sheet is up join those in it.
+    func receive(_ urls: [URL], on shelf: UUID?) {
         guard !urls.isEmpty else { return }
-        if asking.isEmpty, Self.offer(in: store).isEmpty { return toShelf(urls) }
         if asking.isEmpty { names = [] }
+        if asking.isEmpty || !isSheetUp { self.shelf = shelf }
         asking += urls
         names += urls.map(\.lastPathComponent)
     }
 
-    /// A file that was sent but isn't there: said the way one is that couldn't be read.
-    func miss(_ url: URL, _ error: any Error) {
-        // News that is still on screen takes this in too.
-        let run = run.flatMap { $0.isFinished && !$0.hasNews ? nil : $0 } ?? PDFImportRun()
-        self.run = run
-        run.add([url]) { _, _, _ in throw error }
+    func ask() {
+        guard !asking.isEmpty, !isSheetUp else { return }
+        showsSheet = true
+        isSheetUp = true
     }
 
-    /// New Notebook: what a shared PDF always did.
-    func makeNotebooks() {
-        toShelf(take())
+    /// The sheet has gone from the screen, and what was chosen in it is done.
+    func sheetGone() {
+        guard isSheetUp, !showsSheet else { return }
+        patience?.cancel()
+        isSheetUp = false
+        defer { answer = nil }
+        answer?()
+    }
+
+    /// Lowers the sheet if it is up, then does `work`. A screen that goes with the sheet never says that the sheet has gone, so that isn't waited for long.
+    private func lower(then work: (() -> Void)? = nil) {
+        guard isSheetUp else {
+            work?()
+            return
+        }
+        answer = work
+        showsSheet = false
+        patience?.cancel()
+        patience = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { sheetGone() }
+        }
+    }
+
+    /// A file that was sent but isn't there: said the way one is that couldn't be read.
+    func miss(_ url: URL, _ error: any Error) {
+        openRun().add([url]) { _, _, _ in throw error }
+    }
+
+    /// The run under way, or one whose news hasn't been read yet, which then tells of both; otherwise a new one.
+    private func openRun() -> PDFImportRun {
+        let run = run.flatMap { $0.isFinished && !$0.hasNews ? nil : $0 } ?? PDFImportRun()
+        self.run = run
+        return run
+    }
+
+    /// Makes a notebook of each waiting PDF in a folder, named after its file, or `title` when there is only one.
+    func makeNotebooks(on shelf: UUID?, title: String, store: LibraryStore) {
+        let urls = take()
+        guard !urls.isEmpty else { return }
+        let given = title.trimmingCharacters(in: .whitespacesAndNewlines), own = urls.count > 1 || given.isEmpty ? nil : given
+        lower { [self] in
+            let run = openRun(), tally = Tally()
+            run.add(urls) { url, password, progress in
+                defer { IncomingPDFs.discard(url) }
+                tally.notebooks.append(try await store.importPDF(from: url, folder: store.folder(shelf), title: own, password: password, progress: progress))
+            }
+            Task {
+                await run.finish()
+                made(tally.notebooks, store: store)
+            }
+        }
     }
 
     /// Adds every waiting PDF's pages after the notebook's last page, in the order they came.
     func add(to id: UUID, title: String, store: LibraryStore) {
         let urls = take()
         guard !urls.isEmpty else { return }
-        let run = PDFImportRun(), tally = Tally()
-        self.run = run
-        run.add(urls) { url, password, progress in
-            defer { IncomingPDFs.discard(url) }
-            tally.pages += try await store.addPDF(from: url, to: id, password: password, progress: progress)
+        lower { [self] in
+            let run = openRun(), tally = Tally()
+            run.add(urls) { url, password, progress in
+                defer { IncomingPDFs.discard(url) }
+                tally.pages += try await store.addPDF(from: url, to: id, password: password, progress: progress)
+            }
+            Task {
+                await run.finish()
+                added(tally.pages, to: id, title: store.record(id)?.title ?? title)
+            }
         }
-        Task {
-            await run.finish()
-            added(tally.pages, to: id, title: store.record(id)?.title ?? title)
-        }
     }
 
-    func chooseAnother() {
-        listing = true
-    }
-
-    func openList() {
-        listing = false
-        showsList = !asking.isEmpty
-    }
-
-    /// The Card has closed. Tapped away or Escape, nothing comes in and the copies made for the app go.
-    func cardClosed() {
-        showsCard = false
-        if !listing { discard() }
-    }
-
-    func listClosed() {
-        showsList = false
-        discard()
+    /// The sheet was closed without an answer: nothing comes in and the copies made for the app go.
+    func sheetClosed() {
+        guard showsSheet else { return }
+        for url in take() { IncomingPDFs.discard(url) }
+        lower()
     }
 
     func endRun(_ ended: PDFImportRun) {
@@ -109,7 +147,8 @@ final class IncomingPDFDesk {
         guard !files.isEmpty else { return }
         // Files that come while others are still coming in join them, and one slip tells of them all.
         let going = notebookRun.flatMap { $0.isFinished ? nil : $0 }
-        let run = going ?? PDFImportRun(noun: .files)
+        // One whose news hasn't been read yet tells of these too.
+        let run = notebookRun.flatMap { $0.isFinished && !$0.hasNews ? nil : $0 } ?? PDFImportRun(noun: .files)
         if going == nil { notebookTally = Tally() }
         let tally = notebookTally
         notebookRun = run
@@ -146,8 +185,17 @@ final class IncomingPDFDesk {
         return asking
     }
 
-    private func discard() {
-        for url in take() { IncomingPDFs.discard(url) }
+    private func made(_ notebooks: [UUID], store: LibraryStore) {
+        guard let first = notebooks.first, let record = store.record(first) else { return }
+        let title = record.title.orUntitled, only = notebooks.count == 1
+        let message = switch (only, record.folder?.name) {
+        case (true, let course?): String(localized: "“\(title)” is in \(course)")
+        case (true, nil): String(localized: "“\(title)” is in the library")
+        case (false, let course?): String(localized: "Imported \(notebooks.count) PDFs into \(course)")
+        case (false, nil): String(localized: "Imported \(notebooks.count) PDFs")
+        }
+        AccessibilityNotification.Announcement(message).post()
+        added = Added(notebook: only ? first : nil, message: message, firstPage: nil)
     }
 
     private func added(_ pages: [UUID], to id: UUID, title: String) {
@@ -164,6 +212,7 @@ final class IncomingPDFDesk {
     @MainActor
     private final class Tally {
         var pages: [UUID] = []
+        var notebooks: [UUID] = []
         var summary = LibraryBackup.Summary()
         var files = 0
     }
@@ -173,46 +222,27 @@ final class IncomingPDFDesk {
     static func offer(_ records: [NotebookRecord], store: LibraryStore) -> IncomingPDFOffer {
         IncomingPDFOffer(records.map { IncomingPDFOffer.Notebook($0, takesPages: store.takesPages($0)) })
     }
-
-    static func offer(in store: LibraryStore) -> IncomingPDFOffer {
-        let records = (try? store.context.fetch(FetchDescriptor<NotebookRecord>(predicate: #Predicate { $0.deletedAt == nil }))) ?? []
-        return offer(records, store: store)
-    }
 }
 
 extension View {
-    /// The Card for PDFs from another app, its list and the pages going in, over this screen while it is in front, centred beside `leading`.
-    func incomingPDFs(_ desk: IncomingPDFDesk, active: Bool, leading: CGFloat = 0, clearsSearch: Bool = false,
-                      edge: VerticalEdge = .bottom) -> some View {
-        modifier(IncomingPDFStage(desk: desk, active: active, leading: leading, clearsSearch: clearsSearch, edge: edge))
+    /// The sheet that asks where PDFs go, and those coming in, over this screen while it is in front; what is said of them stands beside `leading`.
+    func incomingPDFs(_ desk: IncomingPDFDesk, active: Bool, leading: CGFloat = 0, edge: VerticalEdge = .bottom) -> some View {
+        modifier(IncomingPDFStage(desk: desk, active: active, leading: leading, edge: edge))
     }
 }
 
-/// With no button to hang from, the Card hangs from the foot of the bar, or of the shelf's search, in the middle of what is on show.
 private struct IncomingPDFStage: ViewModifier {
     let desk: IncomingPDFDesk
     let active: Bool
     let leading: CGFloat
-    let clearsSearch: Bool
     let edge: VerticalEdge
     @State private var front = FrontSpot()
-    @State private var size = CGSize.zero
 
-    static let cardWidth: CGFloat = 380
     private static let barFoot: CGFloat = 56
-    private static let searchFoot: CGFloat = 104
 
     func body(content: Content) -> some View {
         content
-            .background {
-                Color.clear
-                    .background(FrontProbe(spot: front))
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-                    .cardMenu(title, isPresented: Binding(get: { active && desk.showsCard }, set: { if !$0 { desk.cardClosed() } }),
-                              under: place) {
-                        IncomingPDFRows(desk: desk)
-                    }
-            }
+            .background(FrontProbe(spot: front))
             .overlay(alignment: edge == .top ? .top : .bottom) {
                 if active {
                     IncomingPDFNews(desk: desk, edge: edge)
@@ -220,42 +250,22 @@ private struct IncomingPDFStage: ViewModifier {
                         .padding(.top, edge == .top ? Self.barFoot : 0)
                 }
             }
-            .sheet(isPresented: Binding(get: { active && desk.showsList }, set: { if !$0 { desk.listClosed() } })) {
-                IncomingPDFList(desk: desk)
-                    .presentationCornerRadius(Radius.sheet)
-                    .appModels()
+            .background {
+                // On a view of its own: two sheets on one view don't both open.
+                Color.clear.sheet(isPresented: Binding(get: { active && desk.showsSheet }, set: { if !$0 { desk.sheetClosed() } }),
+                                  onDismiss: desk.sheetGone) {
+                    ImportPDFSheet(desk: desk)
+                        .presentationCornerRadius(Radius.sheet)
+                        .appModels()
+                }
             }
             .task(id: active && desk.waits) { await askOnceInFront() }
     }
 
-    /// A name too long for the band is cut in the middle, keeping its end, so it doesn't widen the Card off the middle.
-    private var title: Text {
-        let names = desk.names
-        guard names.count == 1 else { return Text("Import \(names.count) PDFs") }
-        let name = names[0], room = Self.cardWidth - Space.x3 * 2
-        let plain = UIFont.preferredFont(forTextStyle: .subheadline)
-        let font = UIFont(descriptor: plain.fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]]),
-                          size: 0)
-        var shown = name, kept = name.count
-        while (String(localized: "Import “\(shown)”") as NSString).size(withAttributes: [.font: font]).width > room, kept > 8 {
-            kept -= 2
-            shown = "\(name.prefix(kept / 2))…\(name.suffix(kept - kept / 2))"
-        }
-        return Text("Import “\(shown)”").accessibilityLabel(Text("Import “\(name)”"))
-    }
-
-    private var place: CGRect {
-        let room = max(size.width - leading, 0), width = min(Self.cardWidth, max(room - 16, 0))
-        return CGRect(x: leading + (room - width) / 2, y: min(clearsSearch ? Self.searchFoot : Self.barFoot, size.height / 4), width: width, height: 0)
-    }
-
-    /// Nothing else is put away for the Card: a sheet or a card already up is finished with first.
+    /// Nothing else is put away for the sheet: a sheet or a card already up is finished with first.
     private func askOnceInFront() async {
         while active, desk.waits, !Task.isCancelled {
-            if front.isFront {
-                desk.showsCard = true
-                return
-            }
+            if front.isFront { return desk.ask() }
             try? await Task.sleep(for: .milliseconds(250))
         }
     }
@@ -289,82 +299,6 @@ private struct FrontProbe: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) { spot.view = view }
 }
 
-/// New Notebook, then the notebooks opened last; a row hands the PDFs on before the Card closes, so that isn't taken for a tap away.
-private struct IncomingPDFRows: View {
-    let desk: IncomingPDFDesk
-    @Environment(\.panelClose) private var close
-    @Environment(LibraryStore.self) private var store
-    @Query(filter: #Predicate<NotebookRecord> { $0.deletedAt == nil }) private var records: [NotebookRecord]
-    /// Grows with the rows' words, so a symbol stays inside it and every row's words start in one line.
-    @ScaledMetric(relativeTo: .callout) private var iconColumn: CGFloat = 28
-
-    var body: some View {
-        let offer = IncomingPDFDesk.offer(records, store: store)
-        let byID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let notebooks = offer.onCard.compactMap { byID[$0] }
-        VStack(alignment: .leading, spacing: 0) {
-            Button { choose(desk.makeNotebooks) } label: {
-                row { Image(systemName: "book.closed") } text: { Text("New Notebook") }
-            }
-            .menuChosen(true)
-            .environment(\.panelClose, nil)
-            .accessibilityIdentifier("incomingPDF.new")
-            if !notebooks.isEmpty {
-                Text("Add to a Notebook")
-                    .sectionBand()
-                    .overlay(alignment: .top) { HairlineRule() }
-                    .overlay(alignment: .bottom) { HairlineRule() }
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(Array(notebooks.enumerated()), id: \.element.id) { index, record in
-                    Button { choose { desk.add(to: record.id, title: record.title, store: store) } } label: {
-                        row {
-                            RecordCover(record: record, width: max(CoverWidth.row, iconColumn), showsShadow: false).accessibilityHidden(true)
-                        } text: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(record.title.orUntitled).lineLimit(2)
-                                Text(record.pageCountText)
-                                    .font(.footnote.monospacedDigit())
-                                    .foregroundStyle(Color.textSecondary)
-                            }
-                        }
-                    }
-                    .environment(\.panelClose, nil)
-                    .overlay(alignment: .top) { if index > 0 { HairlineRule() } }
-                    .accessibilityHint(Text("Adds the pages after its last page."))
-                    .accessibilityIdentifier("incomingPDF.notebook.\(record.title)")
-                }
-                if offer.hasMore {
-                    Button {
-                        desk.chooseAnother()
-                        close?(then: desk.openList)
-                    } label: {
-                        row { Image(systemName: "books.vertical") } text: { Text("Another Notebook…") }
-                    }
-                    .environment(\.panelClose, nil)
-                    .overlay(alignment: .top) { HairlineRule() }
-                    .accessibilityIdentifier("incomingPDF.another")
-                }
-            }
-        }
-        .frame(minWidth: 0, idealWidth: IncomingPDFStage.cardWidth + Space.x5, maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("incomingPDF.card")
-    }
-
-    private func choose(_ action: () -> Void) {
-        action()
-        close?()
-    }
-
-    /// A small cover or a symbol in one column, the words beside it.
-    private func row<Icon: View, Words: View>(@ViewBuilder icon: () -> Icon, @ViewBuilder text: () -> Words) -> some View {
-        HStack(spacing: Space.x3) {
-            icon().frame(width: iconColumn)
-            text()
-        }
-    }
-}
-
 /// Over the screen in front: the pages going in, then the slip saying where they went.
 private struct IncomingPDFNews: View {
     let desk: IncomingPDFDesk
@@ -374,8 +308,11 @@ private struct IncomingPDFNews: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let run = desk.run { PDFImportStatus(run: run, edge: edge) { desk.endRun(run) }.id(ObjectIdentifier(run)) }
-            if let run = desk.notebookRun { PDFImportStatus(run: run, edge: edge) { desk.endRun(run) }.id(ObjectIdentifier(run)) }
+            // A notice can't show itself while the sheet is up, so what these have to say waits for it.
+            if !desk.isSheetUp {
+                if let run = desk.run { PDFImportStatus(run: run, edge: edge) { desk.endRun(run) }.id(ObjectIdentifier(run)) }
+                if let run = desk.notebookRun { PDFImportStatus(run: run, edge: edge) { desk.endRun(run) }.id(ObjectIdentifier(run)) }
+            }
             ZStack {
                 if let added = desk.added {
                     IncomingPDFSlip(added: added) {

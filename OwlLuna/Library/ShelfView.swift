@@ -208,7 +208,11 @@ struct ShelfView: View {
         .overlay { if let dropping { dropHint(dropping) } }
         .onDrop(of: [.notebookReference, .pdf], delegate: ShelfDrop(takesPDFs: scope != .trash, dropping: $dropping,
                                                                      takesNotebook: takesNotebook, moveHere: moveHere) { providers in
-            Task { importPDFs(.success(await IncomingPDFs.receive(providers))) }
+            Task {
+                let urls = await IncomingPDFs.receive(providers)
+                // Dropped on a course, it is plain where they go.
+                if folder == nil { ask(urls) } else { importPDFs(urls) }
+            }
         })
         .safeAreaInset(edge: .top, spacing: 0) {
             if inStrip {
@@ -250,7 +254,10 @@ struct ShelfView: View {
         .toolbar { if isSelecting, !footInStrip { selectionBar(visible) } }
         .modifier(HiddenBar(hidden: inStrip))
         .fileChooser(isPresented: $importingPDF, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
-            importPDFs(result)
+            switch result {
+            case .success(let urls): ask(urls)
+            case .failure(let error): errorMessage = error.localizedDescription
+            }
         }
         .fullScreenCover(isPresented: $scanning) {
             DocumentScanner { images in
@@ -347,11 +354,6 @@ struct ShelfView: View {
             requests?.newFolder = false
             folderDesk.create(inside: folder?.id)
         }
-        .onChange(of: requests?.incomingPDFs ?? [], initial: true) { _, urls in
-            guard !urls.isEmpty else { return }
-            requests?.incomingPDFs = []
-            importPDFs(.success(urls))
-        }
         .task { importLaunchPDFs() }
     }
 
@@ -395,7 +397,7 @@ struct ShelfView: View {
     private func importLaunchPDFs() {
         #if DEBUG
         guard LaunchOptions.usesTestStorage, let paths = LaunchOptions.value("-importPDFs") else { return }
-        importPDFs(.success(paths.split(separator: ",").map { URL(filePath: String($0)) }))
+        importPDFs(paths.split(separator: ",").map { URL(filePath: String($0)) })
         #endif
     }
 
@@ -515,7 +517,7 @@ struct ShelfView: View {
     /// A course's homework and wrong questions, under its name. Not while searching or selecting, which are about notebooks.
     private var courseSection: AnyView? {
         guard let folder, searchText.isEmpty, !isSelecting else { return nil }
-        return AnyView(CourseSection(folder: folder, folders: folders, tree: tree, onOpen: onOpenZoomed).id(folder.id))
+        return AnyView(CourseSection(folder: folder, folders: folders, tree: tree, onImportPDF: { importingPDF = true }, onOpen: onOpenZoomed).id(folder.id))
     }
 
     private func isEmpty(_ visible: [NotebookRecord]) -> Bool {
@@ -1321,20 +1323,21 @@ struct ShelfView: View {
         }
     }
 
-    /// Each PDF comes in on its own, after any still coming in, and into the folder on show when it was chosen.
-    /// A copy made for the app, by a share, a drop or the icon, goes once its import has ended.
-    private func importPDFs(_ result: Result<[URL], Error>) {
-        do {
-            let urls = try result.get(), folder = folder, store = store
-            guard !urls.isEmpty else { return }
-            let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun()
-            pdfImport = run
-            run.add(urls) { url, password, progress in
-                defer { IncomingPDFs.discard(url) }
-                try await store.importPDF(from: url, folder: folder, password: password, progress: progress)
-            }
-        } catch {
-            errorMessage = error.localizedDescription
+    /// The window asks where they go: a new notebook, in which course, or one there is.
+    private func ask(_ urls: [URL]) {
+        if let requests { requests.incomingPDFs += urls } else { importPDFs(urls) }
+    }
+
+    /// Each PDF comes in on its own, after any still coming in, and into the folder on show when it was dropped.
+    /// The copy made of it for the app goes once its import has ended.
+    private func importPDFs(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let folder = folder, store = store
+        let run = pdfImport.flatMap { $0.isFinished ? nil : $0 } ?? PDFImportRun()
+        pdfImport = run
+        run.add(urls) { url, password, progress in
+            defer { IncomingPDFs.discard(url) }
+            try await store.importPDF(from: url, folder: folder, password: password, progress: progress)
         }
     }
 }

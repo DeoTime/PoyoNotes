@@ -10,7 +10,7 @@ final class ShelfRequests {
     var newFolder = false
     /// Files of notebooks are chosen and brought in by the window, whichever shelf is on show.
     var importNotebooks = false
-    /// PDFs shared from Files or dropped on the app's icon, for the shelf to import into the folder on show.
+    /// PDFs chosen on the shelf, for the window to ask where they go.
     var incomingPDFs: [URL] = []
 }
 

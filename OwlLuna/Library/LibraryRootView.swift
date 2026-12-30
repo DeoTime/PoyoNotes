@@ -201,7 +201,7 @@ struct LibraryRootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.18), value: open)
-        .incomingPDFs(incoming, active: !usesZoom || open == nil, leading: sidebarWidth, clearsSearch: open == nil,
+        .incomingPDFs(incoming, active: !usesZoom || open == nil, leading: sidebarWidth,
                       edge: open == nil ? .bottom : .top)
         .editorCover($open, enabled: usesZoom, window: window) { item in
             EditorPanes(primary: item, sceneID: sceneID) { open = nil }
@@ -283,7 +283,11 @@ struct LibraryRootView: View {
             rememberWindow()
         }
         .onChange(of: window.isLeaving) { if $1 { libraryWaits = false } }
-        .onChange(of: shelfRequests.incomingPDFs.isEmpty) { if !$1 { libraryWaits = false } }
+        .onChange(of: shelfRequests.incomingPDFs) { _, urls in
+            guard !urls.isEmpty else { return }
+            shelfRequests.incomingPDFs = []
+            incoming.receive(urls, on: folder?.id)
+        }
         .onChange(of: window.selected) { rememberWindow() }
         .onChange(of: window.tabs.map(\.id)) { rememberWindow() }
         .onChange(of: window.beside?.id) {
@@ -296,7 +300,6 @@ struct LibraryRootView: View {
         }
         .onAppear {
             window.openNotebook = { id, page in Task { await perform(.open(id, page: page)) } }
-            incoming.toShelf = { shelfRequests.incomingPDFs += $0 }
             incoming.open = { id, page in window.openNotebook?(id, page) }
             incoming.isOnShow = { id in shownID == id || window.beside?.id == id }
         }
@@ -377,10 +380,10 @@ struct LibraryRootView: View {
         await perform(action)
     }
 
-    /// Asks where the PDFs waiting go, a new notebook or one there is; not before the app is ready, so the question shows.
+    /// Asks where the PDFs waiting go; not before the app is ready, so the question shows.
     private func deliverPDFs() {
         guard app.phase == .ready, !heldPDFs.isEmpty || !heldNotebooks.isEmpty else { return }
-        incoming.receive(heldPDFs, store: store)
+        incoming.receive(heldPDFs, on: folder?.id)
         incoming.bringIn(heldNotebooks, shelf: folder?.id, store: store)
         heldPDFs = []
         heldNotebooks = []

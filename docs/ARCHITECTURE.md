@@ -220,9 +220,9 @@ A sheet that large can't stand in a stack fitted to the widest page, so `PageSta
 
 `DocumentScanner` wraps `VNDocumentCameraViewController`, and each scan becomes a page background, a JPEG of at most 2,400 px, read for search with Vision (stamp suffix `+img`). A PDF page with fewer than 40 letters and digits (`PDFText.isPicture`) is read the same way (`+pdf`). `-fakeScan` stands in for the camera.
 
-## PDFs from other apps
+## Importing PDFs
 
-A PDF shared to the app, opened from Files or dropped on its icon arrives through `onOpenURL` as a copy in an inbox (`IncomingPDFs`). `LibraryRootView` holds it until the app is ready, then `IncomingPDFDesk` asks where it goes on a card. `IncomingPDFOffer` picks the notebooks offered, those `LibraryStore.takesPages` allows, opened last first. New Notebook hands the PDFs to the shelf's import as before; a notebook takes them through `LibraryStore.addPDF`. The card has no button to hang from, so it hangs from the foot of the bar, centred on what is on show, and waits for anything already presented over the screen to go. The editor's full-screen cover carries the same stage as the library. `-sharePDF <name>` (with `-sharePDFAfter <seconds>`) stands in for a share.
+A PDF shared to the app, opened from Files or dropped on its icon arrives through `onOpenURL` as a copy in an inbox (`IncomingPDFs`), which `LibraryRootView` takes at once and holds until the app is ready. One chosen with Import PDF comes from the shelf through `ShelfRequests.incomingPDFs`. Either way `IncomingPDFDesk` asks where it goes on `ImportPDFSheet`: a new notebook in a course, starting with the one on show, or after the last page of a notebook there is. `IncomingPDFOffer` picks the notebooks offered, those `LibraryStore.takesPages` allows, opened last first. A PDF dropped on a course goes straight into it. The sheet waits for anything already presented over the screen to go. The editor's full-screen cover carries the same stage as the library. `-sharePDF <name>` (with `-sharePDFAfter <seconds>`) stands in for a share.
 
 ## Locked notebooks
 

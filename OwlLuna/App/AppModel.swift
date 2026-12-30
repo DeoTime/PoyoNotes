@@ -190,6 +190,8 @@ final class AppModel {
         Task.detached(priority: .background) {
             CoverCache.shared.sweepDisk()
             ExportFolder.sweep(madeBefore: launched)
+            // Dropped PDFs that were never told where to go.
+            ExportFolder.sweep(IncomingPDFs.holding, madeBefore: launched)
         }
         signposter.endInterval("Launch", interval)
     }

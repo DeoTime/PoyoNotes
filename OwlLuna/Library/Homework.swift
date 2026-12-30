@@ -111,12 +111,13 @@ struct HomeworkRow: View {
     }
 }
 
-/// What a course's page has between its name and its notebooks: its homework, with that of the units inside it, and
+/// What a course's page has between its name and its notebooks: ways to bring something in, its homework, with that of the units inside it, and
 /// then the questions got wrong.
 struct CourseSection: View {
     let folder: FolderRecord
     let folders: [FolderRecord]
     let tree: FolderTree
+    let onImportPDF: () -> Void
     let onOpen: (NotebookRecord, UUID?, String) -> Void
     @Environment(LibraryStore.self) private var store
     @Environment(LibraryChangeCenter.self) private var changes
@@ -171,6 +172,8 @@ struct CourseSection: View {
 
     private var buttons: some View {
         FlowLayout(spacing: Space.x2) {
+            Button(action: onImportPDF) { Label("Import PDF", systemImage: "doc.richtext") }
+                .accessibilityIdentifier("course.importPDF")
             Button { editing = HomeworkDraft(item: Homework(title: "", courseID: folder.id)) } label: { Label("Add Homework", systemImage: "plus") }
                 .accessibilityIdentifier("homework.add")
             if !store.homework.isEmpty {
