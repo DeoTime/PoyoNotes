@@ -49,6 +49,14 @@ final class IncomingPDFDesk {
         names += urls.map(\.lastPathComponent)
     }
 
+    /// A file that was sent but isn't there: said the way one is that couldn't be read.
+    func miss(_ url: URL, _ error: any Error) {
+        // News that is still on screen takes this in too.
+        let run = run.flatMap { $0.isFinished && !$0.hasNews ? nil : $0 } ?? PDFImportRun()
+        self.run = run
+        run.add([url]) { _, _, _ in throw error }
+    }
+
     /// New Notebook: what a shared PDF always did.
     func makeNotebooks() {
         toShelf(take())

@@ -113,7 +113,7 @@ final class FileChoice: NSObject, UIDocumentPickerDelegate {
         if !files.isEmpty { deliver(files) }
     }
 
-    /// Moves a copy to a folder of its own, which goes with `ExportFolder.discardChosen` once the file is in, or else at the next launch.
+    /// Moves a copy to a folder of its own, which goes with `ExportFolder.discardChosen` once the file is in, or else at a launch a day later.
     static func keep(_ file: URL) -> URL {
         guard let folder = try? ExportFolder.make(.chosen) else { return file }
         let kept = folder.appending(path: file.lastPathComponent)

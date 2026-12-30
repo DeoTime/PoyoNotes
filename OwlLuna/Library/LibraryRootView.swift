@@ -39,6 +39,8 @@ struct LibraryRootView: View {
     @State private var heldPDFs: [URL] = []
     /// Files of notebooks the app was opened with, waiting the same way to come in.
     @State private var heldNotebooks: [URL] = []
+    /// The file that another app sent last, and when.
+    @State private var lastTaken: (url: URL, at: Date)?
     @State private var incoming = IncomingPDFDesk()
     /// What sync is waiting to be told, shown once the library is in front.
     @State private var syncQuestion: SyncCenter.Question?
@@ -337,8 +339,19 @@ struct LibraryRootView: View {
     /// Files or dropped on the app's icon, waits the same way to be asked where it goes.
     private func follow(_ url: URL) {
         if NotebookFile.isOne(url) || IncomingPDFs.isPDF(url) {
-            if NotebookFile.isOne(url) { heldNotebooks.append(url) } else { heldPDFs.append(url) }
-            deliverPDFs()
+            let isNotebook = NotebookFile.isOne(url)
+            // At once, before anything is asked or loaded: the system's copy may not wait.
+            if let file = IncomingPDFs.take(url) {
+                lastTaken = (url, .now)
+                hold(file, isNotebook: isNotebook)
+            } else if let lastTaken, lastTaken.url == url, lastTaken.at.timeIntervalSinceNow > -10 {
+                // The same file handed over twice, and in already.
+                return
+            } else {
+                Task {
+                    do { hold(try await IncomingPDFs.waitFor(url), isNotebook: isNotebook) } catch { incoming.miss(url, error) }
+                }
+            }
             return
         }
         guard let action = AppAction(url: url) else { return }
@@ -347,6 +360,11 @@ struct LibraryRootView: View {
         } else {
             heldAction = action
         }
+    }
+
+    private func hold(_ file: URL, isNotebook: Bool) {
+        if isNotebook { heldNotebooks.append(file) } else { heldPDFs.append(file) }
+        deliverPDFs()
     }
 
     /// Once the app is ready: what a link or a shortcut asked for, or else the notebook the window had open.

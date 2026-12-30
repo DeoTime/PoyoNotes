@@ -17,6 +17,7 @@ final class PDFImportRun {
         var reason: String {
             if error is AddPagesError || error as? PackageError == .readOnly { return String(localized: "The notebook can't take it") }
             if let failure = error as? NotebookFile.Failure { return failure.reason }
+            if let missing = error as? IncomingPDFs.Missing { return String(localized: "Didn't arrive (\(missing.place))") }
             return switch error as? ImportError {
             case .locked: String(localized: "Skipped, it's locked")
             case .unreadable, .invalidPDF: String(localized: "Can't be read")

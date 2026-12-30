@@ -70,6 +70,91 @@ final class IncomingPDFTests: XCTestCase {
         XCTAssertTrue(exists(chosen), "a file the user chose is never touched")
     }
 
+    /// A folder like the app's own, with the inbox the system leaves files in.
+    private func makeHome() -> (home: URL, inbox: URL) {
+        let home = temporaryRoot(self).url
+        return (home, home.appending(path: "tmp/dev.test-Inbox", directoryHint: .isDirectory))
+    }
+
+    func testASharedFileIsTakenAtOnceAndSurvivesTheInboxBeingEmptied() async throws {
+        let (home, inbox) = makeHome()
+        let shared = try pdf("Worksheet", pages: 2, in: inbox)
+        let taken = try XCTUnwrap(IncomingPDFs.take(shared, home: home))
+        XCTAssertEqual(taken.lastPathComponent, "Worksheet.pdf")
+        XCTAssertFalse(exists(shared), "the system's copy is moved")
+        XCTAssertNil(IncomingPDFs.take(shared, home: home), "and can't be taken twice")
+        try FileManager.default.removeItem(at: inbox)
+        let store = try makeStore()
+        try await store.importPDF(from: taken, folder: nil)
+        XCTAssertEqual(try store.context.fetchCount(FetchDescriptor<NotebookRecord>()), 1)
+        IncomingPDFs.discard(taken)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.appending(path: "tmp").path(percentEncoded: false)), [], "nothing is left behind")
+
+        let own = try pdf("Mine", pages: 1, in: home.appending(path: "Documents", directoryHint: .isDirectory))
+        XCTAssertTrue(exists(try XCTUnwrap(IncomingPDFs.take(own, home: home))))
+        XCTAssertTrue(exists(own), "only the system's copies are moved")
+    }
+
+    func testAFileOpenedWhereItIsIsCopiedOffTheMainThread() async throws {
+        let (home, _) = makeHome(), own = try pdf("Mine", pages: 1)
+        XCTAssertNil(IncomingPDFs.take(own, home: home), "it may have to be downloaded first")
+        let copy = try await IncomingPDFs.waitFor(own, tries: 1, home: home)
+        XCTAssertEqual(try Data(contentsOf: copy), try Data(contentsOf: own))
+        XCTAssertTrue(exists(own))
+    }
+
+    func testAFileThatComesLateOrToAnotherInboxIsFound() async throws {
+        let (home, inbox) = makeHome()
+        let late = inbox.appending(path: "Late.pdf"), source = try pdf("Late", pages: 1)
+        let arrival = Task {
+            try await Task.sleep(for: .milliseconds(500))
+            try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: source, to: late)
+        }
+        let found = try await IncomingPDFs.waitFor(late, tries: 50, home: home)
+        try await arrival.value
+        XCTAssertTrue(exists(found))
+
+        let elsewhere = try pdf("Signed", pages: 1, in: home.appending(path: "tmp/io.example.signed-Inbox", directoryHint: .isDirectory))
+        let other = try await IncomingPDFs.waitFor(inbox.appending(path: "Signed.pdf"), tries: 1, home: home)
+        XCTAssertTrue(exists(other))
+        XCTAssertFalse(exists(elsewhere))
+
+        _ = try pdf("Old", pages: 1, in: home.appending(path: "Documents/Inbox", directoryHint: .isDirectory))
+        XCTAssertNotNil(IncomingPDFs.justArrived("Old.pdf", in: home))
+        XCTAssertNil(IncomingPDFs.justArrived("Old.pdf", in: home, now: .now.addingTimeInterval(120)), "one from before is another file")
+    }
+
+    func testAFileThatNeverComesSaysWhereItWasLookedFor() async throws {
+        let (home, inbox) = makeHome()
+        let places: [(url: URL, folder: String?)] = [
+            (inbox.appending(path: "Gone.pdf"), "tmp/dev.test-Inbox"),
+            (URL(filePath: "/private/var/mobile/Containers/Data/Application/Other/tmp/Gone.pdf"), nil),
+        ]
+        for (url, folder) in places {
+            do {
+                _ = try await IncomingPDFs.waitFor(url, tries: 1, home: home)
+                XCTFail("there is no such file")
+            } catch let missing as IncomingPDFs.Missing {
+                XCTAssertEqual(missing.folder, folder)
+                XCTAssertNotEqual(missing.code, 0)
+            }
+        }
+        XCTAssertTrue(IncomingPDFs.Missing.isOne(CocoaError(.fileReadNoSuchFile)))
+        XCTAssertFalse(IncomingPDFs.Missing.isOne(CocoaError(.fileWriteOutOfSpace)), "which says so itself")
+
+        let desk = IncomingPDFDesk()
+        for name in ["Gone", "Away"] {
+            let url = inbox.appending(path: "\(name).pdf")
+            desk.miss(url, IncomingPDFs.Missing(url, home: home, reason: CocoaError(.fileReadNoSuchFile)))
+            await desk.run?.finish()
+        }
+        let run = try XCTUnwrap(desk.run)
+        XCTAssertTrue(run.hasNews, "which is said")
+        XCTAssertEqual(run.missed.map(\.name), ["Gone", "Away"], "the second doesn't take the first off the screen")
+        XCTAssertTrue(run.missed.allSatisfy { $0.reason.contains("tmp/dev.test-Inbox, 260") && $0.error.localizedDescription.contains("tmp/dev.test-Inbox, 260") })
+    }
+
     func testACopyThatCouldntBeReadGoesTooWithItsDropFolder() throws {
         let root = temporaryRoot(self).url
         let inboxes = [root.appending(path: "Inbox", directoryHint: .isDirectory)], holding = root.appending(path: "Incoming", directoryHint: .isDirectory)

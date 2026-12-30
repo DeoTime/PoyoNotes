@@ -113,8 +113,8 @@ final class ExportFolderTests: XCTestCase {
 
     func testTheLaunchSweepRemovesOnlyTheAppsOwnFolders() throws {
         let tmp = try scratch(), outside = try scratch()
-        let old = Date.now.addingTimeInterval(-3600)
-        func folder(_ name: String, files: [String] = []) throws -> URL {
+        let old = Date.now.addingTimeInterval(-3 * 86_400)
+        func folder(_ name: String, files: [String] = [], made: Date? = nil) throws -> URL {
             let url = tmp.appending(path: name, directoryHint: .isDirectory)
             try fileManager.createDirectory(at: url, withIntermediateDirectories: true)
             for file in files {
@@ -122,13 +122,14 @@ final class ExportFolderTests: XCTestCase {
                 try fileManager.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data([1]).write(to: path)
             }
-            try fileManager.setAttributes([.creationDate: old], ofItemAtPath: url.path(percentEncoded: false))
+            try fileManager.setAttributes([.creationDate: made ?? old], ofItemAtPath: url.path(percentEncoded: false))
             return url
         }
         let leftovers = [
             try folder("export-\(UUID().uuidString)", files: ["Biology.pdf"]),
             try folder("backup-\(UUID().uuidString)", files: ["PoyoNotes Backup.owllunabackup", "info/backup.json"]),
             try folder(UUID().uuidString, files: ["Biology 1.png", "Biology 2.PNG"]),
+            try folder("chosen-\(UUID().uuidString)", files: ["Physics.pdf"]),
             try folder(UUID().uuidString, files: ["Chemistry.mp4"]),
             try folder(UUID().uuidString),
         ]
@@ -140,6 +141,9 @@ final class ExportFolderTests: XCTestCase {
             try folder(UUID().uuidString, files: ["Biology.pdf", "manifest.json"]),
             try folder(UUID().uuidString, files: ["notes/Biology.pdf"]),
             try folder("com.owais.OwlLuna-Inbox", files: ["Lecture.pdf"]),
+            // Another app's file, just before the app was opened with it.
+            try folder(UUID().uuidString, files: ["Worksheet.pdf"], made: Date.now.addingTimeInterval(-3600)),
+            try folder("chosen-\(UUID().uuidString)", files: ["Worksheet.pdf"], made: Date.now.addingTimeInterval(-3600)),
         ]
         let loose = tmp.appending(path: "export-\(UUID().uuidString)")
         try Data([1]).write(to: loose)

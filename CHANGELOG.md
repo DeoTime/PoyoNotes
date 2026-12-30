@@ -54,6 +54,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A PDF opened in the app from another app, such as Google Classroom, could be gone by the time a notebook had been chosen for it: “there is no such file”. The app now takes its own copy as it arrives, waits a moment for one that is late, and says where it looked if there is none.
 - Installed by itself, signed by your notes server under an ID of its own, the app can open files again: a backup, a file of notebooks, a PDF or your own paper. The file chooser opened, but nothing chosen in it arrived.
 - In LiveContainer, an update that couldn't be unpacked always said it “didn't arrive whole”. What stopped it is now named, and found out before the download where it can be.
 - A button in the tool tray no longer stays highlighted when a card or a sheet opens while an Apple Pencil or a pointer is over it. A grey square could stay on Study Tape, Handwriting to Text or Sticker, or land beside the button after a shortcut was added, until something else was clicked. The same goes for every other button that opens a card or a sheet. A shortcut that is on also keeps a clean blue frame under the Pencil or the pointer, where the frame was drawn twice. (Issue 87)

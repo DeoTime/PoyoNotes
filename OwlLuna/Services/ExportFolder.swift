@@ -65,7 +65,8 @@ enum ExportFolder {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    /// Removes these folders in `parent` made before `date`, and nothing else.
+    /// Removes these folders in `parent` made before `date`, and nothing else. A `chosen` one, or one only
+    /// named by a UUID, has to be a day older: it may hold the file from another app that the app is being opened with.
     @discardableResult
     static func sweep(_ parent: URL = FileManager.default.temporaryDirectory, madeBefore date: Date) -> Int {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .creationDateKey]
@@ -73,7 +74,9 @@ enum ExportFolder {
         var removed = 0
         for entry in entries {
             guard let values = try? entry.resourceValues(forKeys: keys), values.isDirectory == true, values.isSymbolicLink != true,
-                  let made = values.creationDate, made < date, isOurs(entry.lastPathComponent) || isLegacy(entry) else { continue }
+                  let made = values.creationDate, made < date,
+                  isWritten(entry.lastPathComponent) || (made < date.addingTimeInterval(-86_400) && (isOurs(entry.lastPathComponent) || isLegacy(entry)))
+            else { continue }
             if (try? FileManager.default.removeItem(at: entry)) != nil { removed += 1 }
         }
         return removed
@@ -82,6 +85,9 @@ enum ExportFolder {
     private static func isOurs(_ name: String) -> Bool {
         Kind.allCases.contains { name.hasPrefix("\($0.rawValue)-") && UUID(uuidString: String(name.dropFirst($0.rawValue.count + 1))) != nil }
     }
+
+    /// Whether the app wrote what is in it, rather than was given it.
+    private static func isWritten(_ name: String) -> Bool { isOurs(name) && !name.hasPrefix("\(Kind.chosen.rawValue)-") }
 
     private static func isLegacy(_ folder: URL) -> Bool {
         guard UUID(uuidString: folder.lastPathComponent) != nil,

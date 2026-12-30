@@ -147,7 +147,7 @@ final class FileChooserTests: XCTestCase {
             XCTAssertEqual(kept.lastPathComponent, "Notes.pdf")
             XCTAssertEqual(try Data(contentsOf: kept), Data([1, 2, 3]))
             XCTAssertFalse(FileManager.default.fileExists(atPath: file.path(percentEncoded: false)), "a copy is moved, not copied again")
-            XCTAssertTrue(kept.deletingLastPathComponent().lastPathComponent.hasPrefix("chosen-"), "where the next launch removes it")
+            XCTAssertTrue(kept.deletingLastPathComponent().lastPathComponent.hasPrefix("chosen-"), "where a later launch removes it")
             ExportFolder.discardChosen(kept)
             XCTAssertFalse(FileManager.default.fileExists(atPath: kept.deletingLastPathComponent().path(percentEncoded: false)))
         }
