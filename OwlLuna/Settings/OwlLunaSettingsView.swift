@@ -100,7 +100,7 @@ struct OwlLunaSettingsView: View {
             backingUp?.cancel()
             if let lastBackup { ExportFolder.discard([lastBackup]) }
         }
-        .fileImporter(isPresented: $choosingBackup, allowedContentTypes: LibraryBackup.importContentTypes) { result in
+        .fileChooser(isPresented: $choosingBackup, allowedContentTypes: LibraryBackup.importContentTypes) { result in
             if case .success(let url) = result { restore(url) }
         }
         .notice("Backup", message: $backupMessage)
@@ -485,7 +485,10 @@ struct OwlLunaSettingsView: View {
         Task {
             defer { backupWork = nil }
             let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                ExportFolder.discardChosen(url)
+            }
             do {
                 let summary = try await store.restoreBackup(from: url, progress: progress)
                 await activity.load()

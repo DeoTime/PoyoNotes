@@ -27,6 +27,7 @@ enum IncomingPDFs {
 
     /// Removes the copy once it is in or has been missed, with the folder it was dropped in; a file anywhere else is left alone.
     static func discard(_ url: URL, inboxes: [URL] = inboxes, holding: URL = holding) {
+        ExportFolder.discardChosen(url)
         guard isCopy(url, inboxes: inboxes, holding: holding) else { return }
         try? FileManager.default.removeItem(at: url)
         let parent = url.deletingLastPathComponent()

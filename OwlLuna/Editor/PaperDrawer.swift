@@ -393,10 +393,13 @@ private struct OwnPaperSection: View {
     var body: some View {
         content
             .task { await reload() }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .image]) { result in
+            .fileChooser(isPresented: $importing, allowedContentTypes: [.pdf, .image]) { result in
                 guard case .success(let url) = result else { return }
                 let root = own.root, unlocking = unlocking, name = url.deletingPathExtension().lastPathComponent
-                Task { await add { try await PaperShelf.add(file: url, to: root) { wrong in await unlocking.ask(name, wrong: wrong) } } }
+                Task {
+                    await add { try await PaperShelf.add(file: url, to: root) { wrong in await unlocking.ask(name, wrong: wrong) } }
+                    ExportFolder.discardChosen(url)
+                }
             }
             .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images)
             .onChange(of: photo) { _, item in

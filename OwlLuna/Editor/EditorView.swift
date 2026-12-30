@@ -492,7 +492,7 @@ fileprivate struct EditorContent: View {
                 .presentationDetents([.large])
                 .presentationSizing(.page)
         }
-        .fileImporter(isPresented: $importingPDF, allowedContentTypes: [.pdf]) { result in
+        .fileChooser(isPresented: $importingPDF, allowedContentTypes: [.pdf]) { result in
             insertPDF(result, at: session.currentPage + 1)
         }
         .overlay(alignment: .top) {
@@ -2009,6 +2009,7 @@ fileprivate struct EditorContent: View {
             pdfImport = run
             document.perform {
                 run.add([url]) { url, password, progress in
+                    defer { ExportFolder.discardChosen(url) }
                     let file = try await package.importAsset(from: url, ext: "pdf")
                     do {
                         let pages = try await PDFImport.pages(in: package, file: file, password: password, progress: progress)

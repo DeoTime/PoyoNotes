@@ -229,8 +229,8 @@ struct LibraryRootView: View {
         }
         .background {
             // On a view of its own: two file choosers on one view don't both open.
-            Color.clear.fileImporter(isPresented: $shelfRequests.importNotebooks, allowedContentTypes: NotebookFile.importContentTypes,
-                                     allowsMultipleSelection: true) { result in
+            Color.clear.fileChooser(isPresented: $shelfRequests.importNotebooks, allowedContentTypes: NotebookFile.importContentTypes,
+                                    allowsMultipleSelection: true) { result in
                 if case .success(let files) = result { incoming.bringIn(files, shelf: folder?.id, store: store) }
             }
         }

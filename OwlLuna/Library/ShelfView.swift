@@ -249,7 +249,7 @@ struct ShelfView: View {
         .toolbar { toolbar(visible) }
         .toolbar { if isSelecting, !footInStrip { selectionBar(visible) } }
         .modifier(HiddenBar(hidden: inStrip))
-        .fileImporter(isPresented: $importingPDF, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
+        .fileChooser(isPresented: $importingPDF, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
             importPDFs(result)
         }
         .fullScreenCover(isPresented: $scanning) {

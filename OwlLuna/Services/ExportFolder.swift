@@ -3,7 +3,8 @@ import Foundation
 /// The folders in tmp that exports and backups are written into, one each. A folder goes once the sheet offering it
 /// has closed and every share or print of it has finished; what a quit left behind goes at the next launch.
 enum ExportFolder {
-    enum Kind: String, CaseIterable { case export, backup }
+    /// `chosen` is for the copies a file chooser hands over, see `FileChooser`.
+    enum Kind: String, CaseIterable { case export, backup, chosen }
 
     /// What earlier versions wrote into a folder named only by a UUID, which a cancelled export left empty.
     private static let legacyExtensions: Set<String> = ["pdf", "png", "mp4"]
@@ -57,7 +58,14 @@ enum ExportFolder {
         }
     }
 
-    /// Removes the export and backup folders in `parent` made before `date`, and nothing else.
+    /// Removes the copy a file chooser handed over, once it is in or has been missed. Any other file is left alone.
+    static func discardChosen(_ file: URL) {
+        let folder = file.deletingLastPathComponent(), name = folder.lastPathComponent
+        guard name.hasPrefix("\(Kind.chosen.rawValue)-"), isOurs(name) else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Removes these folders in `parent` made before `date`, and nothing else.
     @discardableResult
     static func sweep(_ parent: URL = FileManager.default.temporaryDirectory, madeBefore date: Date) -> Int {
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .creationDateKey]

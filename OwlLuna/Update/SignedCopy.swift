@@ -79,7 +79,7 @@ struct SignedCopy {
     }
 
     /// A profile is a property list inside a signature.
-    private static func profile(_ data: Data?) -> [String: Any]? {
+    static func profile(_ data: Data?) -> [String: Any]? {
         guard let data, let start = data.range(of: Data("<?xml".utf8)),
               let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex) else { return nil }
         return plist(data.subdata(in: start.lowerBound..<end.upperBound))
