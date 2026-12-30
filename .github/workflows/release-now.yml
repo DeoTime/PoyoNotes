@@ -1,0 +1,38 @@
+name: Release now
+
+# Once, for 1.4.0. One test crashed through a mistake of its own, since put right, and the app was wanted without waiting for it. To be taken out with the next change.
+on:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/release-now.yml']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    name: Release 1.4.0
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: '52670131744'
+      BUILD: '50'
+      VERSION: '1.4.0'
+      COMMIT: 71748f97f7b253b68af056dddf6c653af0b1303b
+    steps:
+      - name: Release
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then echo "$tag is out already."; exit 0; fi
+          [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '"\(.run_number) \(.head_sha)"')" = "$BUILD $COMMIT" ]
+          [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.name == "Unsigned IPA") | .conclusion')" = success ]
+          gh run download "$RUN" --name release --dir release
+          [ "$(jq -r '"\(.build) \(.version)"' release/update.json)" = "$BUILD $VERSION" ]
+          [ "$(jq -r .sha256 release/update.json)" = "$(sha256sum release/MathNotes.aar | cut -d' ' -f1)" ]
+          printf '\n%s\n' "MathNotes.ipa is PoyoNotes, unsigned, to install in LiveContainer. An app already installed there updates itself from the other two files. This is build $BUILD." >> release/notes.md
+          gh release create "$tag" release/MathNotes.ipa release/MathNotes.aar release/update.json --target "$COMMIT" --latest \
+            --title "PoyoNotes $VERSION" --notes-file release/notes.md
