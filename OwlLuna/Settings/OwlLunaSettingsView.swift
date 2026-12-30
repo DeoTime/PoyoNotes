@@ -519,8 +519,8 @@ private struct Colophon: View {
             }
             .accessibilityElement(children: .combine)
             (Device.isMac
-                ? Text("PoyoNotes is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your Mac, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, homework you have checked, and what you write while Math Pen is on, is sent to OpenAI.")
-                : Text("PoyoNotes is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your iPad, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, homework you have checked, and what you write while Math Pen is on, is sent to OpenAI."))
+                ? Text("PoyoNotes is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your Mac, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, homework you have checked, PDF pages you have Space to Answer make room on, with some of the text next to them, and what you write while Math Pen is on, is sent to OpenAI.")
+                : Text("PoyoNotes is free and open source. No ads, no subscriptions, no tracking. Your notes stay on your iPad, in your own iCloud if you turn sync on, and on your own server if you connect one. Only what you circle for Solve, Check My Work or a Maths tool, homework you have checked, PDF pages you have Space to Answer make room on, with some of the text next to them, and what you write while Math Pen is on, is sent to OpenAI."))
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)

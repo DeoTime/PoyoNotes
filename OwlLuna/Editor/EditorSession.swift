@@ -796,6 +796,14 @@ final class EditorSession {
         go(to: position)
     }
 
+    /// Puts pages with room for answers in the place of those they were made from, and shows the first of them.
+    @discardableResult
+    func makeSpace(_ pieces: [UUID: [NotebookPage]]) -> Bool {
+        guard document.replacePages(pieces, actionName: String(localized: "Space to Answer")) else { return false }
+        if let first = document.pages.firstIndex(where: { pieces[$0.id] != nil }) { go(to: first) }
+        return true
+    }
+
     func duplicatePage(at index: Int) async {
         if let position = await document.duplicatePage(at: index) { go(to: position) }
     }

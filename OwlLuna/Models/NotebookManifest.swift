@@ -74,7 +74,7 @@ struct NotebookPage: Sendable, Hashable, Identifiable {
     var appearanceKey: String {
         let backgroundKey = switch background {
         case .template(let raw): "t:\(raw)"
-        case .pdf(let file, let index): "p:\(file)#\(index)|marks"
+        case .pdf(let file, let index): "p:\(file)#\(index)|marks\(pdfSlices.key)"
         case .image(let file): "i:\(file)"
         case .unknown(let raw): "u:" + ((try? raw.serialized(pretty: false)).map { String(decoding: $0, as: UTF8.self) } ?? "")
         }

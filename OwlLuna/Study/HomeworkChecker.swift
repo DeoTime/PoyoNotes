@@ -227,10 +227,12 @@ extension NotebookDocument {
 
     /// What is printed on the PDF pages of a range, page by page. Of a long one only what is nearest to the pages with these numbers is read.
     func printedText(_ range: Range<Int>, near numbers: [Int], limit: Int = 200_000) async -> [HomeworkChecker.Print] {
-        var places: [(page: UUID, number: Int, file: URL, index: Int)] = []
+        var places: [(page: UUID, number: Int, file: URL, index: Int, size: CGSize, slices: [PDFSlice])] = []
         let within = range.clamped(to: 0..<pages.count)
         for (number, page) in zip(within, pages[within]) {
-            if case .pdf(let file, let index) = page.background { places.append((page.id, number, package.assetsDirectory.appending(path: file), index)) }
+            if case .pdf(let file, let index) = page.background {
+                places.append((page.id, number, package.assetsDirectory.appending(path: file), index, page.size, page.pdfSlices))
+            }
         }
         guard !places.isEmpty else { return [] }
         func distance(_ number: Int) -> Int { numbers.map { abs($0 - number) }.min() ?? 0 }
@@ -239,7 +241,7 @@ extension NotebookDocument {
             var result: [HomeworkChecker.Print] = [], length = 0, open: (file: URL, document: PDFDocument?)?
             for place in printed where length < limit {
                 if open?.file != place.file { open = (place.file, PDFDocument(url: place.file)) }
-                let text = (open?.document?.page(at: place.index)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = (open?.document?.page(at: place.index).flatMap { PDFText.string(on: $0, pageSize: place.size, slices: place.slices) } ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { continue }
                 result.append(HomeworkChecker.Print(pageID: place.page, number: place.number, text: text))
                 length += text.count

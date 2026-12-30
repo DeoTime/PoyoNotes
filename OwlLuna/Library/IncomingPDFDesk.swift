@@ -15,7 +15,12 @@ final class IncomingPDFDesk {
         var symbol = "doc.richtext"
         /// Stays until it is closed, for news that mustn't be missed.
         var stays = false
+        /// What didn't go as asked, under the message.
+        var detail: String?
     }
+
+    /// Nil while there is no key for OpenAI.
+    @ObservationIgnored var client: @MainActor () -> SolveClient? = { SolveKey.shared.value.map { SolveClient(key: $0) } }
 
     /// The PDFs the sheet asks about, in the order they came.
     private(set) var asking: [URL] = []
@@ -94,8 +99,9 @@ final class IncomingPDFDesk {
         return run
     }
 
-    /// Makes a notebook of each waiting PDF in a folder, named after its file, or `title` when there is only one.
-    func makeNotebooks(on shelf: UUID?, title: String, store: LibraryStore) {
+    /// Makes a notebook of each waiting PDF in a folder, named after its file, or `title` when there is only one. With `spaced` their questions are
+    /// moved apart for the answers.
+    func makeNotebooks(on shelf: UUID?, title: String, spaced: Bool = false, store: LibraryStore) {
         let urls = take()
         guard !urls.isEmpty else { return }
         let given = title.trimmingCharacters(in: .whitespacesAndNewlines), own = urls.count > 1 || given.isEmpty ? nil : given
@@ -103,29 +109,50 @@ final class IncomingPDFDesk {
             let run = openRun(), tally = Tally()
             run.add(urls) { url, password, progress in
                 defer { IncomingPDFs.discard(url) }
-                tally.notebooks.append(try await store.importPDF(from: url, folder: store.folder(shelf), title: own, password: password, progress: progress))
+                tally.notebooks.append(try await store.importPDF(from: url, folder: store.folder(shelf), title: own, password: password, progress: progress,
+                                                                 spread: spaced ? self.spread(tally) : nil))
             }
             Task {
                 await run.finish()
-                made(tally.notebooks, store: store)
+                made(tally.notebooks, trouble: tally.news, store: store)
             }
         }
     }
 
     /// Adds every waiting PDF's pages after the notebook's last page, in the order they came.
-    func add(to id: UUID, title: String, store: LibraryStore) {
+    func add(to id: UUID, title: String, spaced: Bool = false, store: LibraryStore) {
         let urls = take()
         guard !urls.isEmpty else { return }
         lower { [self] in
             let run = openRun(), tally = Tally()
             run.add(urls) { url, password, progress in
                 defer { IncomingPDFs.discard(url) }
-                tally.pages += try await store.addPDF(from: url, to: id, password: password, progress: progress)
+                tally.pages += try await store.addPDF(from: url, to: id, password: password, progress: progress, spread: spaced ? self.spread(tally) : nil)
             }
             Task {
                 await run.finish()
-                added(tally.pages, to: id, title: store.record(id)?.title ?? title)
+                added(tally.pages, to: id, title: store.record(id)?.title ?? title, trouble: tally.news)
             }
+        }
+    }
+
+    /// Room for answers. Whatever goes wrong is told on the slip, and the pages come in as they are.
+    private func spread(_ tally: Tally) -> PDFImport.Spread {
+        { [client] pages, assets, progress in
+            guard let client = client() else {
+                tally.trouble = String(localized: "There is no room for answers in it yet, as there is no OpenAI key. Add one in Settings › Solve, then choose Space to Answer in the notebook's title menu.")
+                return pages
+            }
+            let found = await PageSpacer().run(pages, assets: assets, client: client, progress: progress)
+            tally.wentThrough = true
+            if !found.pieces.isEmpty { tally.madeRoom = true }
+            if !found.uncut.isEmpty { tally.hasUncut = true }
+            if let error = found.error {
+                tally.trouble = String(localized: "Some pages have no room for answers yet. \(error.message)")
+            } else if !found.missed.isEmpty {
+                tally.trouble = String(localized: "Some pages have no room for answers, as OpenAI made nothing of them. Space to Answer in the notebook's title menu can try them again.")
+            }
+            return found.pages(for: pages)
         }
     }
 
@@ -185,7 +212,7 @@ final class IncomingPDFDesk {
         return asking
     }
 
-    private func made(_ notebooks: [UUID], store: LibraryStore) {
+    private func made(_ notebooks: [UUID], trouble: String?, store: LibraryStore) {
         guard let first = notebooks.first, let record = store.record(first) else { return }
         let title = record.title.orUntitled, only = notebooks.count == 1
         let message = switch (only, record.folder?.name) {
@@ -194,19 +221,23 @@ final class IncomingPDFDesk {
         case (false, let course?): String(localized: "Imported \(notebooks.count) PDFs into \(course)")
         case (false, nil): String(localized: "Imported \(notebooks.count) PDFs")
         }
-        AccessibilityNotification.Announcement(message).post()
-        added = Added(notebook: only ? first : nil, message: message, firstPage: nil)
+        announce(message, trouble)
+        added = Added(notebook: only ? first : nil, message: message, firstPage: nil, stays: trouble != nil, detail: trouble)
     }
 
-    private func added(_ pages: [UUID], to id: UUID, title: String) {
+    private func added(_ pages: [UUID], to id: UUID, title: String, trouble: String?) {
         guard !pages.isEmpty else { return }
         let message = String(localized: "Added \(pages.count) pages to “\(title.orUntitled)”")
-        AccessibilityNotification.Announcement(message).post()
-        if isOnShow(id) {
-            open(id, pages.first)
-        } else {
-            added = Added(notebook: id, message: message, firstPage: pages.first)
+        announce(message, trouble)
+        let isShown = isOnShow(id)
+        if isShown { open(id, pages.first) }
+        if !isShown || trouble != nil {
+            added = Added(notebook: isShown ? nil : id, message: message, firstPage: pages.first, stays: trouble != nil, detail: trouble)
         }
+    }
+
+    private func announce(_ message: String, _ trouble: String?) {
+        AccessibilityNotification.Announcement([message, trouble].compactMap { $0 }.joined(separator: "\n")).post()
     }
 
     @MainActor
@@ -215,6 +246,18 @@ final class IncomingPDFDesk {
         var notebooks: [UUID] = []
         var summary = LibraryBackup.Summary()
         var files = 0
+        /// What went wrong with making room for answers.
+        var trouble: String?
+        /// Whether a PDF was gone through, whether any page was given room, and whether any had nowhere to be cut.
+        var wentThrough = false, madeRoom = false, hasUncut = false
+
+        /// What the slip says of the room for answers, once all the PDFs are in.
+        var news: String? {
+            if let trouble { return trouble }
+            guard wentThrough, !madeRoom else { return nil }
+            return hasUncut ? String(localized: "There is no room for answers, as some pages have no blank line across them to move them apart at. The pages are as they were.")
+                : String(localized: "No question needs more room than it has, so the pages are as they were.")
+        }
     }
 
     // MARK: What is offered
@@ -350,11 +393,18 @@ private struct IncomingPDFSlip: View {
                 Image(systemName: added.symbol)
                     .foregroundStyle(Color.textSecondary)
                     .accessibilityHidden(true)
-                Text(added.message)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(added.message)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.ink)
+                    if let detail = added.detail {
+                        Text(detail)
+                            .font(.footnote)
+                            .foregroundStyle(Color.textSecondary)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(minHeight: 44)
             .accessibilityElement(children: .combine)

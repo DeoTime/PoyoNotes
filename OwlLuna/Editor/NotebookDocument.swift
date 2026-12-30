@@ -373,6 +373,50 @@ final class NotebookDocument {
         applyRemoval(removed, placeholder: placeholder, actionName: actionName)
     }
 
+    private struct PageSwap {
+        var out: [NotebookPage]
+        var into: [NotebookPage]
+    }
+
+    /// Puts pages in the place of others, by the ID of the one they replace, as one undo step. A page that stays on under its ID keeps its ink.
+    @discardableResult
+    func replacePages(_ pieces: [UUID: [NotebookPage]], actionName: String) -> Bool {
+        guard !isReadOnly, !isSetAside else { return false }
+        let swaps = manifest.pages.compactMap { page in
+            pieces[page.id].flatMap { $0.isEmpty ? nil : PageSwap(out: [page], into: $0) }
+        }
+        guard !swaps.isEmpty else { return false }
+        apply(swaps, actionName: actionName)
+        return true
+    }
+
+    private func apply(_ swaps: [PageSwap], actionName: String) {
+        var pages = manifest.pages, back: [PageSwap] = []
+        for swap in swaps {
+            let ids = Set(swap.out.map(\.id)), standing = pages.filter { ids.contains($0.id) }
+            guard let start = pages.firstIndex(where: { ids.contains($0.id) }) else {
+                back.append(PageSwap(out: swap.into, into: swap.out))
+                continue
+            }
+            // The ink's hash, and what the ink says as maths, are as they are now: the ink has undo steps of its own.
+            let now = Dictionary(standing.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let fresh = swap.into.map { page in
+                guard let current = now[page.id] else { return page }
+                var page = page
+                page.inkHash = current.inkHash
+                page.extra["math"] = current.extra["math"]
+                return page
+            }
+            pages.removeAll { ids.contains($0.id) }
+            pages.insert(contentsOf: fresh, at: start)
+            back.append(PageSwap(out: fresh, into: standing))
+        }
+        manifest.pages = pages
+        structureChanged()
+        undoManager.registerUndo(withTarget: self) { $0.apply(back, actionName: actionName) }
+        undoManager.setActionName(actionName)
+    }
+
     /// Removing every page leaves one blank page. Redo re-applies exactly the same change, same placeholder
     /// included, so later redo steps still find the pages they refer to.
     private func applyRemoval(_ removed: [(offset: Int, page: NotebookPage)], placeholder: NotebookPage?, actionName: String) {

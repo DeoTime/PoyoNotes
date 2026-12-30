@@ -140,17 +140,19 @@ enum NotebookFind {
         return FindRects(texts: [flat.text], rects: rects)
     }
 
-    static func pdfRects(for search: SearchQuery, on page: PDFPage, pageSize: CGSize) -> FindRects {
+    static func pdfRects(for search: SearchQuery, on page: PDFPage, pageSize: CGSize, slices: [PDFSlice] = []) -> FindRects {
         guard let string = page.string else { return FindRects() }
         let toPage = transform(of: page, to: pageSize), flat = FlatText([string])
         var rects: [CGRect] = []
         for span in ranges(of: search, in: flat.text).flatMap(flat.spans) {
             for line in page.selection(for: NSRange(span.range, in: string))?.selectionsByLine() ?? [] {
                 let rect = line.bounds(for: page).applying(toPage).standardized
-                if rect.width > 0, rect.height > 0 { rects.append(rect) }
+                if rect.width > 0, rect.height > 0, let shown = slices.onPage(rect) { rects.append(shown) }
             }
         }
-        return FindRects(texts: [flat.text], rects: rects)
+        // What the page doesn't show isn't on it.
+        let text = slices.isEmpty ? flat.text : FlatText([PDFText.string(on: page, pageSize: pageSize, slices: slices) ?? ""]).text
+        return FindRects(texts: [text], rects: rects)
     }
 
     /// From a PDF page's own space to the page as it is shown: the same turn and flip the page is drawn with.
@@ -228,12 +230,12 @@ actor FindReader {
         return NotebookFind.rects(for: search, in: lines[key] ?? [], pageSize: pageSize)
     }
 
-    func pdfRects(for search: SearchQuery, file: URL, index: Int, pageSize: CGSize) async -> FindRects {
+    func pdfRects(for search: SearchQuery, file: URL, index: Int, pageSize: CGSize, slices: [PDFSlice] = []) async -> FindRects {
         let key = file.path(percentEncoded: false)
         if pdfs[key] == nil { pdfs[key] = PDFDocument(url: file) }
         guard let page = pdfs[key]?.page(at: index) else { return FindRects() }
-        guard PDFText.isPicture(withText: page.string) else { return NotebookFind.pdfRects(for: search, on: page, pageSize: pageSize) }
-        return await rects(for: search, key: "pdf-\(file.lastPathComponent)#\(index)", pageSize: pageSize) { PDFText.picture(of: page) }
+        guard PDFText.isPicture(withText: page.string) else { return NotebookFind.pdfRects(for: search, on: page, pageSize: pageSize, slices: slices) }
+        return await rects(for: search, key: "pdf-\(file.lastPathComponent)#\(index)\(slices.key)", pageSize: pageSize) { PDFText.picture(of: page, slices: slices) }
     }
 }
 
@@ -346,7 +348,7 @@ final class NotebookFinder {
         var found = NotebookFind.typed(search, on: page)
         switch page.background {
         case .pdf(let file, let index) where page.hasPDFText:
-            found += await reader.pdfRects(for: search, file: package.assetURL(file), index: index, pageSize: page.size)
+            found += await reader.pdfRects(for: search, file: package.assetURL(file), index: index, pageSize: page.size, slices: page.pdfSlices)
         case .image(let file) where page.hasPicture:
             found += await reader.pictureRects(for: search, file: package.assetURL(file), pageSize: page.size)
         default:

@@ -180,6 +180,7 @@ fileprivate struct EditorContent: View {
     @State private var tagging: TagTarget?
     @State private var homeworkDraft: HomeworkDraft?
     @State private var checkingHomework: Homework?
+    @State private var makingSpace = false
     @AppStorage(SettingsKey.whiteboardTipSeen) private var boardTipSeen = false
     @AppStorage(SettingsKey.leftHanded) private var leftHanded = false
     @AppStorage(SettingsKey.secondScreen) private var secondScreen = SecondScreen.mirror
@@ -653,6 +654,13 @@ fileprivate struct EditorContent: View {
                 .presentationDetents([.large])
                 .presentationBackground(Color.surface)
         }
+        .sheet(isPresented: $makingSpace) {
+            SpaceToAnswerSheet(session: session)
+                .presentationCornerRadius(Radius.sheet)
+                .appModels()
+                .presentationDetents([.large])
+                .presentationBackground(Color.surface)
+        }
         .sheet(item: $session.graphDraft) { draft in
             AnyView(GraphSheet(draft.graph, ratio: draft.ratio) { session.saveGraph($0, from: draft) })
                 .presentationCornerRadius(Radius.sheet)
@@ -901,7 +909,7 @@ fileprivate struct EditorContent: View {
         showingPages || showingBoardGuide || showingRecordings || showingRecordingsSheet || pickingBeside || export != nil || importingPDF || showingPhotoPicker || renaming || goToPage || paperMode != nil
             || editingCover != nil || namingBookmark != nil || showingStickers || pickingLink || renamingLink || noteBusy || editingNotes != nil
             || readingInk != nil || circled != nil || isCovered || scanning || takingPhotos || showingDeck || cardDraft != nil || studyGuide != nil
-            || (pane != .secondary && window?.pickingTab == true) || tagging != nil || homeworkDraft != nil || checkingHomework != nil || session.showsToolSheet
+            || (pane != .secondary && window?.pickingTab == true) || tagging != nil || homeworkDraft != nil || checkingHomework != nil || makingSpace || session.showsToolSheet
             || wrongDraft != nil || showingWrongBook || showingFormulas || editingFormula != nil || needsMathKey
     }
 
@@ -1120,6 +1128,10 @@ fileprivate struct EditorContent: View {
                         Label { homework.count == 1 ? Text("Check Homework…") : Text("Check “\(item.title)”…") } icon: { Image(systemName: "text.magnifyingglass") }
                     }
                     .accessibilityIdentifier("editor.checkHomework")
+                }
+                if document.pages.contains(where: \.hasPDFText) {
+                    Button { makingSpace = true } label: { Label("Space to Answer…", systemImage: "arrow.up.and.down.text.horizontal") }
+                        .accessibilityIdentifier("editor.spaceToAnswer")
                 }
             }
             if let window, pane != .secondary {

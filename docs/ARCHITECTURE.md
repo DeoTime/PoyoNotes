@@ -278,6 +278,14 @@ Notebook tags are `library.tags` in the manifest and page tags are `tags` on the
 
 Smart shelves are saved filters (`TagRule`) in `Library/smart-shelves.json` (`SmartShelfFile`). Each shelf stamps `changedAt`, and a save applies only changed shelves to the file as it stands (`SmartShelfFile.apply`), so one a sync brought in meanwhile survives.
 
+## Space to Answer
+
+`PageSpacer` moves the questions on a PDF page apart to leave room for the answers. `PageGaps` finds the blank bands in a drawing of the page, and `PageSpread` offers them as numbered places. OpenAI gets a picture with those numbers beside the page, and says after which of them an answer goes and how many rows of handwriting it takes. It never makes anything that ends up on a page. `PageSpread.pages` then lays the pieces out, over more pages of the same size where it takes them, and the blank that was there counts.
+
+The PDF isn't changed. A page made this way stands on the same PDF page and has `PDFSlice`s in its `extra` (`pdfSlices`): which part of the PDF page goes where. `PageRenderer.drawSlices` draws them, and text selection, find, the search index, links, contents and Check Homework map through them. Everything kept by PDF page has to tell pages with slices apart, by `[PDFSlice].key`. A strip of the blank may be drawn out over the room to carry a border or a tint through it; nothing printed is looked for in one. A build from before this shows the whole PDF page on each of them. In an exported PDF each slice is the whole PDF page under a clip, which hides the rest but doesn't take its words out, so a reader that ignores clips finds the text of the page once for every slice. Core Graphics can't draw part of a PDF page without the rest, and a picture instead would lose the shapes and the words.
+
+There are two ways in: `PDFImport.pages(spread:)`, for the switch in the import sheet, where a failure leaves the pages as they are and the slip says so; and `NotebookDocument.replacePages`, one undo step, for the title menu. The first page made keeps the ID of the one it was made from, so homework, links and bookmarks still find it. Pages with anything on them are left alone.
+
 ## Homework
 
 Check Homework (`HomeworkChecker`) sends the pages of a piece of homework that have writing on them to OpenAI, two pictures to a request and two requests at once, with the printed text of its other pages. What comes back is a `HomeworkCheck` in the homework's `check`: the notebook, how many questions each page has, and the mistakes, each with its kind, topic, page and region. Each answer takes the place of what was known of its own pages (`LibraryStore.addChecked`), so stopping, a lost connection or checking one page again leaves the others as they were. `MistakeAnalysis` adds up a course's homework for its page, without that of locked notebooks.

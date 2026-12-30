@@ -15,8 +15,9 @@ enum PDFText {
     static var snapsHighlighter: Bool { UserDefaults.standard.bool(forKey: SettingsKey.snapsHighlighter, default: true) }
 
     /// The lines of text on a page, each as a rectangle.
-    static func lines(on page: PDFPage, pageSize: CGSize) -> [CGRect] {
-        page.selection(for: page.bounds(for: .cropBox)).map { rects(of: $0, on: page, pageSize: pageSize) } ?? []
+    static func lines(on page: PDFPage, pageSize: CGSize, slices: [PDFSlice] = []) -> [CGRect] {
+        let lines = page.selection(for: page.bounds(for: .cropBox)).map { rects(of: $0, on: page, pageSize: pageSize) } ?? []
+        return slices.isEmpty ? lines : lines.compactMap { slices.onPage($0) }
     }
 
     /// A picture of a page, such as a scan or slides saved as images, has next to no text of its own. A page of text
@@ -31,7 +32,7 @@ enum PDFText {
     }
 
     /// The page drawn on white with what was written on it, its long side 2,400 px like a scan's, for the recogniser to read.
-    static func picture(of page: PDFPage) -> UIImage? {
+    static func picture(of page: PDFPage, slices: [PDFSlice] = []) -> UIImage? {
         guard let sheet = page.pageRef else { return nil }
         let shown = PageRenderer.displaySize(of: sheet)
         guard shown.width > 0, shown.height > 0 else { return nil }
@@ -41,7 +42,13 @@ enum PDFText {
         return UIGraphicsImageRenderer(size: size, format: format).image { context in
             UIColor.white.setFill()
             context.fill(CGRect(origin: .zero, size: size))
-            PageRenderer.drawPDFPage(sheet, in: context.cgContext, size: size, marks: PDFMarks.has(sheet) ? .page(page) : nil)
+            let ctx = context.cgContext, marks: PDFMarks.Source? = PDFMarks.has(sheet) ? .page(page) : nil
+            if slices.isEmpty {
+                PageRenderer.drawPDFPage(sheet, in: ctx, size: size, marks: marks)
+            } else {
+                ctx.scaleBy(x: size.width / shown.width, y: size.height / shown.height)
+                PageRenderer.drawSlices(slices, of: sheet, in: ctx, marks: marks)
+            }
         }
     }
 
@@ -64,23 +71,25 @@ enum PDFText {
     }
 
     /// The text from the letter under one point to the letter under the other, the way text is selected anywhere.
-    static func selection(on page: PDFPage, from start: CGPoint, to end: CGPoint, pageSize: CGSize, lines: [CGRect]? = nil) -> TextSelection? {
-        let lines = lines ?? Self.lines(on: page, pageSize: pageSize)
+    static func selection(on page: PDFPage, from start: CGPoint, to end: CGPoint, pageSize: CGSize, lines: [CGRect]? = nil,
+                          slices: [PDFSlice] = []) -> TextSelection? {
+        let lines = lines ?? Self.lines(on: page, pageSize: pageSize, slices: slices)
         guard let start = settled(start, among: lines)?.point, let end = settled(end, among: lines)?.point else { return nil }
         let toPDF = NotebookFind.transform(of: page, to: pageSize).inverted()
-        return page.selection(from: start.applying(toPDF), to: end.applying(toPDF)).flatMap { made(of: $0, on: page, pageSize: pageSize) }
+        return page.selection(from: slices.inSource(start).applying(toPDF), to: slices.inSource(end).applying(toPDF))
+            .flatMap { made(of: $0, on: page, pageSize: pageSize, slices: slices) }
     }
 
     /// The word under a point, or nil when the point isn't on the text. PDFKit's own `selectionForWord(at:)` needs
     /// a PDFView behind the page and ends the app without one. Here the line is read from its start to the point and
     /// from the point to its end: the letter under the point is where the two meet.
-    static func word(on page: PDFPage, at point: CGPoint, pageSize: CGSize, lines: [CGRect]? = nil) -> TextSelection? {
-        let lines = lines ?? Self.lines(on: page, pageSize: pageSize)
+    static func word(on page: PDFPage, at point: CGPoint, pageSize: CGSize, lines: [CGRect]? = nil, slices: [PDFSlice] = []) -> TextSelection? {
+        let lines = lines ?? Self.lines(on: page, pageSize: pageSize, slices: slices)
         guard lines.contains(where: { $0.insetBy(dx: -4, dy: -4).contains(point) }), let (held, line) = settled(point, among: lines),
               let text = page.string as NSString? else { return nil }
         let toPDF = NotebookFind.transform(of: page, to: pageSize).inverted(), inside = inner(line), sideways = line.width >= line.height
         func range(from start: CGPoint, to end: CGPoint) -> NSRange? {
-            guard let run = page.selection(from: start.applying(toPDF), to: end.applying(toPDF)), run.numberOfTextRanges(on: page) > 0 else { return nil }
+            guard let run = page.selection(from: slices.inSource(start).applying(toPDF), to: slices.inSource(end).applying(toPDF)), run.numberOfTextRanges(on: page) > 0 else { return nil }
             let range = run.range(at: 0, on: page)
             return range.length > 0 ? range : nil
         }
@@ -101,14 +110,29 @@ enum PDFText {
             word = found
             stop.pointee = true
         }
-        return word.flatMap { page.selection(for: $0) }.flatMap { made(of: $0, on: page, pageSize: pageSize) }
+        return word.flatMap { page.selection(for: $0) }.flatMap { made(of: $0, on: page, pageSize: pageSize, slices: slices) }
     }
 
-    static func everything(on page: PDFPage, pageSize: CGSize) -> TextSelection? {
-        page.selection(for: page.bounds(for: .cropBox)).flatMap { made(of: $0, on: page, pageSize: pageSize) }
+    static func everything(on page: PDFPage, pageSize: CGSize, slices: [PDFSlice] = []) -> TextSelection? {
+        page.selection(for: page.bounds(for: .cropBox)).flatMap { made(of: $0, on: page, pageSize: pageSize, slices: slices) }
     }
 
-    private static func made(of selection: PDFSelection, on page: PDFPage, pageSize: CGSize) -> TextSelection? {
+    /// The page's own words, less those that `slices` don't show.
+    static func string(on page: PDFPage, pageSize: CGSize, slices: [PDFSlice]) -> String? {
+        slices.isEmpty ? page.string : everything(on: page, pageSize: pageSize, slices: slices)?.text
+    }
+
+    private static func made(of selection: PDFSelection, on page: PDFPage, pageSize: CGSize, slices: [PDFSlice]) -> TextSelection? {
+        guard slices.isEmpty else {
+            let toPage = NotebookFind.transform(of: page, to: pageSize)
+            let shown = selection.selectionsByLine().compactMap { line -> (words: String, rect: CGRect)? in
+                let rect = line.bounds(for: page).applying(toPage).standardized
+                let words = line.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard rect.width > 0.5, rect.height > 0.5, !words.isEmpty else { return nil }
+                return slices.onPage(rect).map { (words, $0) }
+            }
+            return shown.isEmpty ? nil : TextSelection(text: shown.map(\.words).joined(separator: "\n"), lines: shown.map(\.rect))
+        }
         let lines = rects(of: selection, on: page, pageSize: pageSize)
         let text = selection.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return lines.isEmpty || text.isEmpty ? nil : TextSelection(text: text, lines: lines)
@@ -129,8 +153,15 @@ enum PDFText {
 
     /// The characters of one line of text that a stroke drawn along it passes over, as one rectangle the height of
     /// the line. Nil when the stroke isn't drawn along a line, or there is no text under it.
-    static func line(on page: PDFPage, under points: [CGPoint], pageSize: CGSize) -> CGRect? {
+    static func line(on page: PDFPage, under points: [CGPoint], pageSize: CGSize, slices: [PDFSlice] = []) -> CGRect? {
         guard runsAlongALine(points) else { return nil }
+        guard slices.isEmpty else {
+            let middle = CGPoint(x: ShapeRecognizer.bounds(of: points).midX, y: points.map(\.y).reduce(0, +) / CGFloat(points.count))
+            // In the room between the parts there is nothing to lie along.
+            guard let slice = slices.holding(middle), case let toSource = slice.toPage.inverted(),
+                  let found = line(on: page, under: points.map { $0.applying(toSource) }, pageSize: pageSize) else { return nil }
+            return [slice].onPage(found)
+        }
         let box = ShapeRecognizer.bounds(of: points)
         let middle = points.map(\.y).reduce(0, +) / CGFloat(points.count)
         let reach = max(box.height / 4, 2)
@@ -281,9 +312,9 @@ actor PDFTextReader {
     private var pictures: [String: PictureText] = [:]
     private var printed: Set<String> = []
 
-    private func lines(of page: PDFPage, file: URL, index: Int, pageSize: CGSize) -> [CGRect] {
-        let key = "\(file.lastPathComponent)#\(index)|\(pageSize)"
-        if lines?.key != key { lines = (key, PDFText.lines(on: page, pageSize: pageSize)) }
+    private func lines(of page: PDFPage, file: URL, index: Int, pageSize: CGSize, slices: [PDFSlice]) -> [CGRect] {
+        let key = "\(file.lastPathComponent)#\(index)|\(pageSize)\(slices.key)"
+        if lines?.key != key { lines = (key, PDFText.lines(on: page, pageSize: pageSize, slices: slices)) }
         return lines?.rects ?? []
     }
 
@@ -298,15 +329,16 @@ actor PDFTextReader {
     }
 
     /// What the recogniser reads off a page that is a picture of a page, read once. Nil for a page with text of its own.
-    private func picture(_ page: PDFPage, file: URL, index: Int) async -> PictureText? {
-        let key = "\(file.path(percentEncoded: false))#\(index)"
+    private func picture(_ page: PDFPage, file: URL, index: Int, slices: [PDFSlice]) async -> PictureText? {
+        let source = "\(file.path(percentEncoded: false))#\(index)", key = source + slices.key
         if let read = pictures[key] { return read }
-        guard !printed.contains(key) else { return nil }
+        guard !printed.contains(source) else { return nil }
+        // The whole of it is asked about: one short question alone would pass for a picture.
         guard PDFText.isPicture(withText: page.string) else {
-            printed.insert(key)
+            printed.insert(source)
             return nil
         }
-        guard let image = PDFText.picture(of: page), let read = await NotebookFind.readInBackground(image) else { return nil }
+        guard let image = PDFText.picture(of: page, slices: slices), let read = await NotebookFind.readInBackground(image) else { return nil }
         if pictures.count > 12 { pictures.removeAll() }
         let text = PictureText(read)
         pictures[key] = text
@@ -314,13 +346,13 @@ actor PDFTextReader {
     }
 
     /// Reads a page that is a picture of a page ahead of the first touch on it.
-    func prepare(file: URL, index: Int) async {
-        if let page = page(file, index) { _ = await picture(page, file: file, index: index) }
+    func prepare(file: URL, index: Int, slices: [PDFSlice] = []) async {
+        if let page = page(file, index) { _ = await picture(page, file: file, index: index, slices: slices) }
     }
 
-    func select(_ request: Request, file: URL, index: Int, pageSize: CGSize) async -> TextSelection? {
+    func select(_ request: Request, file: URL, index: Int, pageSize: CGSize, slices: [PDFSlice] = []) async -> TextSelection? {
         guard let page = page(file, index) else { return nil }
-        if let picture = await picture(page, file: file, index: index)?.on(pageSize) {
+        if let picture = await picture(page, file: file, index: index, slices: slices)?.on(pageSize) {
             switch request {
             case .range(let start, let end): return picture.selection(from: start, to: end)
             case .word(let point): return picture.word(at: point)
@@ -329,17 +361,19 @@ actor PDFTextReader {
         }
         switch request {
         case .range(let start, let end):
-            return PDFText.selection(on: page, from: start, to: end, pageSize: pageSize, lines: lines(of: page, file: file, index: index, pageSize: pageSize))
+            return PDFText.selection(on: page, from: start, to: end, pageSize: pageSize,
+                                     lines: lines(of: page, file: file, index: index, pageSize: pageSize, slices: slices), slices: slices)
         case .word(let point):
-            return PDFText.word(on: page, at: point, pageSize: pageSize, lines: lines(of: page, file: file, index: index, pageSize: pageSize))
-        case .everything: return PDFText.everything(on: page, pageSize: pageSize)
+            return PDFText.word(on: page, at: point, pageSize: pageSize,
+                                     lines: lines(of: page, file: file, index: index, pageSize: pageSize, slices: slices), slices: slices)
+        case .everything: return PDFText.everything(on: page, pageSize: pageSize, slices: slices)
         }
     }
 
-    func line(under points: [CGPoint], file: URL, index: Int, pageSize: CGSize) async -> CGRect? {
+    func line(under points: [CGPoint], file: URL, index: Int, pageSize: CGSize, slices: [PDFSlice] = []) async -> CGRect? {
         guard let page = page(file, index) else { return nil }
-        if let picture = await picture(page, file: file, index: index) { return picture.on(pageSize).line(under: points) }
-        return PDFText.line(on: page, under: points, pageSize: pageSize)
+        if let picture = await picture(page, file: file, index: index, slices: slices) { return picture.on(pageSize).line(under: points) }
+        return PDFText.line(on: page, under: points, pageSize: pageSize, slices: slices)
     }
 }
 

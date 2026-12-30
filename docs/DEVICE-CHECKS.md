@@ -369,6 +369,16 @@ It has only been tested with replies made up by the tests. It needs an OpenAI ke
 3. Change a mistake's kind, mark one as not a mistake, and add one to Wrong Questions: its picture shows the question with your answer.
 4. Open the course's page and Mistake Analysis: the bars add up to the mistakes that count, and Open Its Page goes to the right page.
 
+## Space to Answer
+
+It has only been tested with replies made up by the tests. It needs an OpenAI key with a low spending limit.
+
+1. Import a worksheet with questions close together, with Space to Answer turned on. Each question has room that suits it, and titles, diagrams, borders and page numbers look as they did.
+2. Do the same with one printed in two columns, one with a border or a tinted background, and a scanned one.
+3. In an open notebook, write on one PDF page, then choose Space to Answer in its title menu. That page is left alone, and one Undo puts the others back.
+4. On a page that was spread out, select text, highlight a line, search for a word and open a link. All of them are where the print is.
+5. Turn on Airplane Mode and import with it on: the PDF comes in as it is, and the slip says why.
+
 ## Handwriting to Text
 
 So far it has only read a test's block letters. Turn on tray › Customise Tools › Shortcuts in the Tray › Handwriting to Text, and tap the shortcut.

@@ -158,10 +158,10 @@ final class LibraryStore {
     /// gives and kept without its lock.
     @discardableResult
     func importPDF(from url: URL, folder: FolderRecord?, folderID: UUID? = nil, id: UUID = UUID(), title: String? = nil, password: PDFImport.Password? = nil,
-                   progress: PDFImport.Progress? = nil) async throws -> UUID {
+                   progress: PDFImport.Progress? = nil, spread: PDFImport.Spread? = nil) async throws -> UUID {
         try await importPages(id: id, folder: folder, folderID: folderID) { package in
             let file = try await package.importAsset(from: url, ext: "pdf")
-            let pages = try await PDFImport.pages(in: package, file: file, password: password, progress: progress)
+            let pages = try await PDFImport.pages(in: package, file: file, password: password, progress: progress, spread: spread)
             return (title ?? url.deletingPathExtension().lastPathComponent, pages)
         }
     }
@@ -199,14 +199,15 @@ final class LibraryStore {
 
     /// Adds a PDF's pages after the last page of a notebook in the library, through its document when it is open, and returns them.
     @discardableResult
-    func addPDF(from url: URL, to id: UUID, password: PDFImport.Password? = nil, progress: PDFImport.Progress? = nil) async throws -> [UUID] {
+    func addPDF(from url: URL, to id: UUID, password: PDFImport.Password? = nil, progress: PDFImport.Progress? = nil,
+                spread: PDFImport.Spread? = nil) async throws -> [UUID] {
         try checkTakesPages(id)
         // Read and unlocked beside the library first, so a PDF that fails or is skipped never touches the notebook.
         let staging = StorageRoot(url: root.staging(id))
         defer { try? FileManager.default.removeItem(at: staging.url) }
         let arrived = NotebookPackage(root: staging, id: id)
         let file = try await arrived.importAsset(from: url, ext: "pdf")
-        let pages = try await PDFImport.pages(in: arrived, file: file, password: password, progress: progress)
+        let pages = try await PDFImport.pages(in: arrived, file: file, password: password, progress: progress, spread: spread)
         let document = try await append(pages, standingOn: arrived.assetURL(file), to: id)
         if let document {
             // A save that fails is the document's to retry, and the record follows it then.
@@ -1168,6 +1169,8 @@ enum PDFImport {
     typealias Password = @MainActor (_ wrong: Bool) async -> String?
     /// How far through one PDF, from 0 to 1.
     typealias Progress = @Sendable (Double) -> Void
+    /// Makes other pages of a PDF's own, which stands in the folder given, before they go anywhere. It can't fail: it gives back what it was given.
+    typealias Spread = @MainActor ([NotebookPage], URL, Progress?) async -> [NotebookPage]
 
     /// One page per PDF page, sized to its displayed crop box, with the PDF's links on it. Refuses locked and empty PDFs.
     static func pages(at url: URL, file: String, progress: Progress? = nil) throws -> [NotebookPage] {
@@ -1184,11 +1187,15 @@ enum PDFImport {
 
     /// The pages of the PDF kept as `file`. A locked one is asked for its password until it opens, then kept without
     /// its lock; skipped, or with no one to ask, it is refused.
-    static func pages(in package: NotebookPackage, file: String, password: Password?, progress: Progress?) async throws -> [NotebookPage] {
+    static func pages(in package: NotebookPackage, file: String, password: Password?, progress: Progress?, spread: Spread? = nil) async throws -> [NotebookPage] {
+        // Most of the time goes into what `spread` does.
+        let whole = progress, progress = part(of: whole, from: 0, to: spread == nil ? 1 : 0.1)
         let url = package.assetURL(file), opening = part(of: progress, from: 0, to: 0.5)
         let unlocked = try await self.password(for: url, asking: password) { try unlock(url, with: $0, progress: opening) } != nil
         let reading = part(of: progress, from: unlocked ? 0.5 : 0, to: 1)
-        return try await Task.detached(priority: .userInitiated) { try pages(at: url, file: file, progress: reading) }.value
+        let pages = try await Task.detached(priority: .userInitiated) { try pages(at: url, file: file, progress: reading) }.value
+        guard let spread else { return pages }
+        return await spread(pages, package.assetsDirectory, part(of: whole, from: 0.1, to: 1))
     }
 
     /// The password `opens` takes for a locked PDF, asked for until one works; nil for a PDF that isn't locked.

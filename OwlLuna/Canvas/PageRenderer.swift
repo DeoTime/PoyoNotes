@@ -85,7 +85,18 @@ enum PageRenderer {
         case .pdf(let file, let index):
             let url = assets.appending(path: file)
             guard let pdf = pdf(at: url), let pdfPage = pdf.document.page(at: index + 1) else { return }
-            drawPDFPage(pdfPage, in: ctx, size: size, marks: PDFMarks.has(pdfPage) ? .file(url, index: index) : nil)
+            let marks: PDFMarks.Source? = PDFMarks.has(pdfPage) ? .file(url, index: index) : nil, slices = page.pdfSlices
+            // A page doesn't keep its document, and with slices it is drawn from more than once.
+            withExtendedLifetime(pdf) {
+                if slices.isEmpty {
+                    drawPDFPage(pdfPage, in: ctx, size: size, marks: marks)
+                } else {
+                    ctx.saveGState()
+                    ctx.scaleBy(x: size.width / max(page.size.width, 1), y: size.height / max(page.size.height, 1))
+                    drawSlices(slices, of: pdfPage, in: ctx, marks: marks)
+                    ctx.restoreGState()
+                }
+            }
         case .image(let file):
             let url = assets.appending(path: file)
             guard let image = images.value(url.path(percentEncoded: false), create: {
@@ -125,6 +136,31 @@ enum PageRenderer {
         let box = page.getBoxRect(.cropBox)
         let rotation = ((page.rotationAngle % 360) + 360) % 360
         return rotation == 90 || rotation == 270 ? CGSize(width: box.height, height: box.width) : box.size
+    }
+
+    /// Only parts of a PDF page, each where it goes, in a context in page points that runs down the page.
+    static func drawSlices(_ slices: [PDFSlice], of page: CGPDFPage, in ctx: CGContext, marks: PDFMarks.Source?) {
+        let display = displaySize(of: page)
+        let paper = ctx.convertToDeviceSpace(CGRect(origin: .zero, size: display)).standardized
+        // On whole pixels, or two parts that meet inside one would both leave some of the paper showing in it. The page's own edges stay as they are.
+        func onPixel(_ at: CGFloat, _ first: CGFloat, _ last: CGFloat) -> CGFloat {
+            at - first < 0.5 ? first : last - at < 0.5 ? last : (at + 0.01).rounded()
+        }
+        for slice in slices {
+            ctx.saveGState()
+            let edge = ctx.convertToDeviceSpace(slice.target).standardized
+            var left = onPixel(edge.minX, paper.minX, paper.maxX), right = onPixel(edge.maxX, paper.minX, paper.maxX)
+            // A strip may be as thin as the border it carries on.
+            if slice.isStrip { (left, right) = (max((edge.minX + 0.01).rounded(.down), paper.minX), min((edge.maxX - 0.01).rounded(.up), paper.maxX)) }
+            let low = onPixel(edge.minY, paper.minY, paper.maxY), high = onPixel(edge.maxY, paper.minY, paper.maxY)
+            ctx.clip(to: ctx.convertToUserSpace(CGRect(x: left, y: low, width: right - left, height: high - low)))
+            // A tile draws only the parts that reach it.
+            if !ctx.boundingBoxOfClipPath.isEmpty {
+                ctx.concatenate(slice.toPage)
+                drawPDFPage(page, in: ctx, size: display, marks: marks)
+            }
+            ctx.restoreGState()
+        }
     }
 
     /// With `marks`, what another app left on the page is drawn over it: highlights, comments, filled-in forms.

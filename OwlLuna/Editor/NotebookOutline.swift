@@ -52,33 +52,37 @@ struct OutlineEntry: Identifiable, Hashable, Sendable {
 enum PDFOutlineReader {
     static func entries(pages: [NotebookPage], assets: URL) -> [OutlineEntry] {
         var pageIDs: [String: [Int: UUID]] = [:]
+        // The pages that one PDF page was spread over, in their order.
+        var spread: [String: [Int: [NotebookPage]]] = [:]
         var files: [String] = []
         for page in pages {
             guard case .pdf(let file, let index) = page.background else { continue }
             if pageIDs[file] == nil { files.append(file) }
             pageIDs[file, default: [:]][index] = page.id
+            if !page.pdfSlices.isEmpty { spread[file, default: [:]][index, default: []].append(page) }
         }
         var entries: [OutlineEntry] = []
         for file in files {
             guard let pdf = PDFDocument(url: assets.appending(path: file)), let root = pdf.outlineRoot, let ids = pageIDs[file] else { continue }
-            collect(root, depth: 0, under: nil, in: pdf, ids: ids, into: &entries)
+            collect(root, depth: 0, under: nil, in: pdf, ids: ids, spread: spread[file] ?? [:], into: &entries)
         }
         return entries
     }
 
     /// An entry whose own page is gone is left out, and what was under it moves up to the nearest entry still listed.
     private static func collect(_ node: PDFOutline, depth: Int, under parent: OutlineEntry?, in pdf: PDFDocument, ids: [Int: UUID],
-                                into entries: inout [OutlineEntry]) {
+                                spread: [Int: [NotebookPage]], into entries: inout [OutlineEntry]) {
         for index in 0..<node.numberOfChildren {
             guard let child = node.child(at: index), entries.count < 2000 else { continue }
             let title = child.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             var listed = parent
-            if !title.isEmpty, let page = child.destination?.page, let pageID = ids[pdf.index(for: page)] {
+            if !title.isEmpty, let goes = child.destination, let page = goes.page, case let number = pdf.index(for: page),
+               let pageID = spread[number]?.showing(goes, on: page) ?? ids[number] {
                 let entry = OutlineEntry(id: entries.count, title: title, level: min(parent.map { $0.level + 1 } ?? 0, 4), pageID: pageID, parent: parent?.id)
                 entries.append(entry)
                 listed = entry
             }
-            if depth < 6 { collect(child, depth: depth + 1, under: listed, in: pdf, ids: ids, into: &entries) }
+            if depth < 6 { collect(child, depth: depth + 1, under: listed, in: pdf, ids: ids, spread: spread, into: &entries) }
         }
     }
 }

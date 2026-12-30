@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Space to Answer. A PDF of questions with no room to write under them can be spread out as it comes in: turn it on when you import, or choose Space to Answer in an open notebook’s title menu. OpenAI says how much room each question needs, and the questions move apart, over more pages where it takes them. Nothing else on the pages changes, pages you have written on are left alone, and one Undo puts them back.
 - An Import PDF button on every course’s page, with that course already chosen.
 - Installed by itself, signed by your notes server, the app says when there is a new version. Connect it in Settings › Server first. Install has iPadOS put the new version in its place, and the notebooks stay. Later asks again a day on.
 - A new app icon, Bookworm. The blue owl is still there, as Cobalt in Settings › App Icon.

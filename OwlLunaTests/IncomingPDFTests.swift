@@ -48,6 +48,81 @@ final class IncomingPDFTests: XCTestCase {
         XCTAssertEqual(notebook.folder?.id, course)
     }
 
+    /// A sheet of two questions with next to no room between them.
+    private func questions() throws -> URL {
+        let url = try pdf("Worksheet", pages: 1)
+        try UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: PageSize.letter.points)).writePDF(to: url) { context in
+            context.beginPage()
+            for (index, y) in [100, 130].enumerated() {
+                ("\(index + 1). Solve this" as NSString).draw(at: CGPoint(x: 72, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: 12)])
+            }
+        }
+        return url
+    }
+
+    private func client(status: Int, _ places: String = "[]") -> SolveClient {
+        SolveClient(key: "sk-test-0000000000000000") { request in
+            let content = [["type": "output_text", "text": "{\"columns\":false,\"places\":\(places)}"]]
+            let reply: [String: Any] = ["status": "completed", "output": [["type": "message", "content": content] as [String: Any]]]
+            return (try JSONSerialization.data(withJSONObject: reply), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+    }
+
+    func testAPDFComesInAsItIsWhenRoomForAnswersCantBeMadeAndTheSlipSaysSo() async throws {
+        for answering in [nil, client(status: 502)] {
+            let store = try makeStore(), desk = IncomingPDFDesk()
+            desk.client = { answering }
+            desk.receive([try questions()], on: nil)
+            desk.ask()
+            desk.makeNotebooks(on: nil, title: "", spaced: true, store: store)
+            desk.sheetGone()
+            await waitUntil { desk.added != nil }
+            let added = try XCTUnwrap(desk.added)
+            XCTAssertEqual(store.record(try XCTUnwrap(added.notebook))?.pageCount, 1)
+            XCTAssertNotNil(added.detail)
+            XCTAssertTrue(added.stays)
+            XCTAssertEqual(desk.run?.hasNews, false, "the PDF itself did come in")
+        }
+    }
+
+    func testRoomForAnswersIsMadeOnlyWhenAskedFor() async throws {
+        let store = try makeStore(), desk = IncomingPDFDesk(), answering = client(status: 200, #"[{"line":2,"rows":28}]"#)
+        for spaced in [false, true] {
+            desk.client = { spaced ? answering : nil }
+            desk.added = nil
+            desk.receive([try questions()], on: nil)
+            desk.ask()
+            desk.makeNotebooks(on: nil, title: "", spaced: spaced, store: store)
+            desk.sheetGone()
+            await waitUntil { desk.added != nil }
+            XCTAssertNil(desk.added?.detail)
+            let id = try XCTUnwrap(desk.added?.notebook), manifest = try await NotebookPackage(root: store.root, id: id).readManifest().manifest
+            XCTAssertEqual(manifest.pages.contains { !$0.pdfSlices.isEmpty }, spaced)
+        }
+    }
+
+    /// Gives one after the other.
+    private final class Turns {
+        private var clients: [SolveClient]
+        init(_ clients: [SolveClient]) { self.clients = clients }
+        func next() -> SolveClient? { clients.isEmpty ? nil : clients.removeFirst() }
+    }
+
+    func testTheSlipSaysThereWasNothingToDoOnlyWhenThatHoldsForAllOfThem() async throws {
+        let answers = ["[]", #"[{"line":2,"rows":28}]"#]
+        for (places, isQuiet) in [([answers[0], answers[0]], false), ([answers[1], answers[0]], true), ([answers[0], answers[1]], true)] {
+            let store = try makeStore(), desk = IncomingPDFDesk()
+            let turns = Turns(places.map { client(status: 200, $0) })
+            desk.client = { turns.next() }
+            desk.receive([try questions(), try questions()], on: nil)
+            desk.ask()
+            desk.makeNotebooks(on: nil, title: "", spaced: true, store: store)
+            desk.sheetGone()
+            await waitUntil { desk.added != nil }
+            XCTAssertEqual(try XCTUnwrap(desk.added).detail == nil, isQuiet)
+        }
+    }
+
     func testTheSystemsInboxCopyGoesAfterImportAndAChosenFileStays() async throws {
         let store = try makeStore()
         let root = temporaryRoot(self).url

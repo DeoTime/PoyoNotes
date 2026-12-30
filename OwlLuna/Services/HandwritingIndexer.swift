@@ -83,7 +83,7 @@ actor HandwritingIndexer {
     private nonisolated func picture(of page: NotebookPage, in package: NotebookPackage, pdf: OpenPDF) async -> UIImage? {
         if page.hasPDFText, case .pdf(let file, let index) = page.background, let sheet = pdf.page(index, of: package.assetURL(file)),
            PDFText.isPicture(withText: sheet.string) {
-            return PDFText.picture(of: sheet)
+            return PDFText.picture(of: sheet, slices: page.pdfSlices)
         }
         guard page.hasPicture, case .image(let file) = page.background else { return nil }
         return UIImage(contentsOfFile: package.assetURL(file).path(percentEncoded: false))
@@ -104,8 +104,10 @@ actor HandwritingIndexer {
     /// Typed text joins the stamp only on pages that have some, so pages read before text boxes existed stay current.
     /// A scan or photo page is marked too, so one stamped before its picture was read is read again. So is a PDF page, for
     /// those that are pictures of pages. Pictures placed on a page join it by their files and crops, only on pages that have some.
+    /// So does the part of its PDF page that a page shows, once it was given room for answers.
     nonisolated static func header(for page: NotebookPage) -> String {
-        stamp(for: page, mark: page.hasPicture ? "+img" : page.hasPDFText ? "+pdf" : "")
+        let cut = page.pdfSlices.key
+        return stamp(for: page, mark: page.hasPicture ? "+img" : page.hasPDFText ? "+pdf" + (cut.isEmpty ? "" : "+cut" + hash(cut)) : "")
     }
 
     private nonisolated static func stamp(for page: NotebookPage, mark: String) -> String {
@@ -131,14 +133,14 @@ actor HandwritingIndexer {
         defer { signposter.endInterval("OCR page", interval) }
         var chunks: [String] = []
         if page.hasPDFText, case .pdf(let file, let index) = page.background, let sheet = pdf.page(index, of: package.assetURL(file)) {
-            let text = sheet.string
-            if PDFText.isPicture(withText: text), let picture = PDFText.picture(of: sheet) {
+            let text = sheet.string, slices = page.pdfSlices
+            if PDFText.isPicture(withText: text), let picture = PDFText.picture(of: sheet, slices: slices) {
                 guard !Task.isCancelled, let lines = await Self.recognizeTextInBackground(in: picture) else { return }
                 chunks += lines
-            } else if let text {
+            } else if let text = slices.isEmpty ? text : PDFText.string(on: sheet, pageSize: page.size, slices: slices) {
                 // Stamped before PDF pages were marked: that reading still holds, since the page has text of its own.
                 let earlier = Self.stamp(for: page, mark: "")
-                if let read = await package.readText(page.id), read.hasPrefix(earlier) {
+                if slices.isEmpty, let read = await package.readText(page.id), read.hasPrefix(earlier) {
                     guard !Task.isCancelled else { return }
                     try? await package.writeText(Self.header(for: page) + read.dropFirst(earlier.count), pageID: page.id)
                     return

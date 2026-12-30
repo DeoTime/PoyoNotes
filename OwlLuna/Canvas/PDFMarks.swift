@@ -97,6 +97,11 @@ extension PDFImport {
     /// or to anything but a web address, is left out. They go behind what is on the page already.
     static func addLinks(to pages: inout [NotebookPage], from url: URL, file: String, progress: Progress? = nil) {
         var shown: [Int: UUID] = [:]
+        // The pages that one PDF page was spread over, in their order.
+        var spread: [Int: [NotebookPage]] = [:]
+        for page in pages where !page.pdfSlices.isEmpty {
+            if case .pdf(file, let index) = page.background { spread[index, default: []].append(page) }
+        }
         for page in pages.reversed() where page.paperID == nil {
             if case .pdf(file, let index) = page.background { shown[index] = page.id }
         }
@@ -116,9 +121,11 @@ extension PDFImport {
             guard display.width > 0, display.height > 0 else { continue }
             let toPage = page.transform(for: .cropBox)
                 .concatenating(CGAffineTransform(a: size.width / display.width, b: 0, c: 0, d: -size.height / display.height, tx: 0, ty: size.height))
+            let slices = pages[position].pdfSlices
             let links = page.annotations.compactMap { annotation -> PageItem? in
-                guard annotation.type == "Link", annotation.shouldDisplay, let destination = destination(of: annotation, in: kit, shown: shown) else { return nil }
-                let area = annotation.bounds.applying(toPage).intersection(CGRect(origin: .zero, size: size))
+                guard annotation.type == "Link", annotation.shouldDisplay, let destination = destination(of: annotation, in: kit, shown: shown, spread: spread),
+                      let placed = slices.onPage(annotation.bounds.applying(toPage)) else { return nil }
+                let area = placed.intersection(CGRect(origin: .zero, size: size))
                 guard !area.isNull, area.width >= 1, area.height >= 1 else { return nil }
                 var item = PageItem(content: .link(PageLink(destination)), center: CGPoint(x: area.midX, y: area.midY), size: area.size)
                 item.isPDFLink = true
@@ -129,10 +136,12 @@ extension PDFImport {
         }
     }
 
-    private static func destination(of link: PDFAnnotation, in document: PDFDocument, shown: [Int: UUID]) -> PageLink.Destination? {
+    private static func destination(of link: PDFAnnotation, in document: PDFDocument, shown: [Int: UUID],
+                                    spread: [Int: [NotebookPage]]) -> PageLink.Destination? {
         if let url = (link.action as? PDFActionURL)?.url { return WebAddress.url(from: url.absoluteString).map { .web($0) } }
-        guard let page = (link.destination ?? (link.action as? PDFActionGoTo)?.destination)?.page, page.document === document else { return nil }
-        return shown[document.index(for: page)].map { .page($0) }
+        guard let goes = link.destination ?? (link.action as? PDFActionGoTo)?.destination, let page = goes.page, page.document === document else { return nil }
+        let index = document.index(for: page)
+        return (spread[index]?.showing(goes, on: page) ?? shown[index]).map { .page($0) }
     }
 
     /// The pages of a notebook opened from before links were read on import, with them read now. Only once: each page

@@ -69,7 +69,7 @@ enum CardArea {
         // A stroke far taller than a line is a bracket or a frame, not writing.
         var marks = ink.strokes.map(\.renderBounds).filter { $0.intersects(limit) && $0.height <= breadth * 3 }.map { Mark.stroke($0, breadth: breadth) }
         if case .pdf(let file, let index) = page.background {
-            marks += textLines(file: assets.appending(path: file), index: index, size: page.size).filter { $0.intersects(limit) }.map(Mark.line)
+            marks += textLines(file: assets.appending(path: file), index: index, size: page.size, slices: page.pdfSlices).filter { $0.intersects(limit) }.map(Mark.line)
         }
         let held = page.hasItems ? page.items.filter { $0.id != tape.id && $0.tape == nil && $0.content != .unknown }.map(\.boundingBox).filter { $0.intersects(box) } : []
         return (marks, held)
@@ -78,11 +78,11 @@ enum CardArea {
     private static let lines = LRUCache<[CGRect]>(capacity: 8)
 
     /// The lines of a PDF page's own text, in the page's points. Each page is read once, so a deck's cards are made quickly.
-    static func textLines(file: URL, index: Int, size: CGSize) -> [CGRect] {
-        let key = "\(file.path(percentEncoded: false))#\(index)|\(size.width)x\(size.height)"
+    static func textLines(file: URL, index: Int, size: CGSize, slices: [PDFSlice] = []) -> [CGRect] {
+        let key = "\(file.path(percentEncoded: false))#\(index)|\(size.width)x\(size.height)\(slices.key)"
         return lines.value(key) {
             guard let page = PDFDocument(url: file)?.page(at: index) else { return [] }
-            return PDFText.lines(on: page, pageSize: size)
+            return PDFText.lines(on: page, pageSize: size, slices: slices)
         } ?? []
     }
 

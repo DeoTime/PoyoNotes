@@ -15,6 +15,9 @@ struct ImportPDFSheet: View {
     @State private var course: UUID?
     @State private var notebook: UUID?
     @State private var search = ""
+    /// Room for answers. It isn't remembered, as each time costs something.
+    @State private var spaced = false
+    @State private var key = SolveKey.shared
     @State private var folderDesk = FolderDesk()
     @FocusState private var searching: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -43,6 +46,7 @@ struct ImportPDFSheet: View {
                         if !offered.isEmpty { choice }
                     }
                 }
+                space
                 if adds { notebookRows(shown, tree: tree) } else { newNotebookRows(tree) }
             }
             .safeAreaInset(edge: .top, spacing: 0) { head(choosing: !offered.isEmpty, searching: adds) }
@@ -56,9 +60,9 @@ struct ImportPDFSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(adds ? "Add" : "Import") {
                         if let target {
-                            desk.add(to: target.id, title: target.title, store: store)
+                            desk.add(to: target.id, title: target.title, spaced: spaced, store: store)
                         } else {
-                            desk.makeNotebooks(on: chosenCourse?.id, title: title, store: store)
+                            desk.makeNotebooks(on: chosenCourse?.id, title: title, spaced: spaced, store: store)
                         }
                     }
                     .buttonStyle(.owlLuna(.primary, inBar: true))
@@ -115,6 +119,25 @@ struct ImportPDFSheet: View {
         OwlLunaSegmentedPicker("Where it goes", selection: $place, options: [.newNotebook, .notebook],
                                identifier: { $0 == .notebook ? "importPDF.existing" : "importPDF.new" }) {
             Text($0 == .notebook ? "Add to a Notebook" : "New Notebook")
+        }
+    }
+
+    private var space: some View {
+        Section {
+            VStack(alignment: .leading, spacing: Space.x3) {
+                Toggle(isOn: $spaced) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Space to Answer").font(.callout).foregroundStyle(Color.ink)
+                        Text("Moves the questions apart to leave room to write under each. Nothing else on the pages changes. They are sent to OpenAI with your own key, and each page costs a little.")
+                            .font(.footnote).foregroundStyle(Color.textSecondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .toggleStyle(.owlLuna)
+                .accessibilityIdentifier("importPDF.space")
+                // Without one the PDF still comes in, and the slip says what is missing.
+                if spaced, key.value == nil { SolveKeyField() }
+            }
         }
     }
 

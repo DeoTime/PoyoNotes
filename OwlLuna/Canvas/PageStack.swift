@@ -697,6 +697,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let paperColorRaw: String
         let size: CGSize
         let day: String?
+        let slices: JSONValue?
 
         init(_ page: NotebookPage) {
             id = page.id
@@ -704,6 +705,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             paperColorRaw = page.paperColorRaw
             size = page.size
             day = page.day
+            slices = page.extra[NotebookPage.slicesKey]
         }
     }
 
@@ -1475,10 +1477,10 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
               let drawn = addedStroke(on: canvas, since: before) else { return false }
         let points = PencilGestures.points(of: drawn)
         guard PDFText.runsAlongALine(points) else { return false }
-        let url = document.package.assetURL(file), size = pages[index].size
+        let url = document.package.assetURL(file), size = pages[index].size, slices = pages[index].pdfSlices
         Task { [weak self, weak canvas] in
             guard let self else { return }
-            let line = await pdfText.line(under: points, file: url, index: pdfIndex, pageSize: size)
+            let line = await pdfText.line(under: points, file: url, index: pdfIndex, pageSize: size, slices: slices)
             guard let canvas, let line else { return otherwise() }
             replaceLastStroke(drawn, with: TextHighlight.stroke(over: line, ink: drawn.ink, replacing: drawn), on: canvas, pageID: pageID,
                               actionName: String(localized: "Snap Highlighter"), announcement: String(localized: "Highlight laid over the text"))
@@ -3679,8 +3681,8 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
             textOverlay = overlay
             let index = pendingPage ?? currentPage
             if pages.indices.contains(index), case .pdf(let file, let pdfIndex) = pages[index].background {
-                let url = document.package.assetURL(file)
-                Task { [pdfText] in await pdfText.prepare(file: url, index: pdfIndex) }
+                let url = document.package.assetURL(file), slices = pages[index].pdfSlices
+                Task { [pdfText] in await pdfText.prepare(file: url, index: pdfIndex, slices: slices) }
             }
         } else {
             textOverlay?.removeFromSuperview()
@@ -3745,7 +3747,7 @@ final class PageStackController: UIViewController, UIScrollViewDelegate, PKCanva
         let token = textRequest, page = pages[index], url = document.package.assetURL(file)
         Task { [weak self] in
             guard let self else { return }
-            let found = await pdfText.select(request, file: url, index: pdfIndex, pageSize: page.size)
+            let found = await pdfText.select(request, file: url, index: pdfIndex, pageSize: page.size, slices: page.pdfSlices)
             guard token == textRequest, textOverlay != nil else { return }
             setTextSelection(found.map { (page.id, $0) })
             guard announces else { return }
