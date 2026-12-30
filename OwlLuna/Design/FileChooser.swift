@@ -29,15 +29,17 @@ struct FileChooser: ViewModifier {
     let identity: SignedIdentity?
     let onCompletion: (Result<[URL], any Error>) -> Void
 
-    @State private var choice = FileChoice()
+    @State private var last = LastChoice()
 
     func body(content: Content) -> some View {
         if let identity {
             // On a view of its own: two sheets on one view don't both open.
             content.background {
-                Color.clear.sheet(isPresented: $isPresented) { choice.closed() } content: {
-                    CopyChooser(types: types, several: several, identity: identity, choice: choice) {
-                        choice.begin(close: { isPresented = false }) { onCompletion(.success($0)) }
+                Color.clear.sheet(isPresented: $isPresented) { last.choice?.closed() } content: {
+                    CopyChooser(types: types, several: several, identity: identity) {
+                        let choice = FileChoice(close: { isPresented = false }) { onCompletion(.success($0)) }
+                        last.choice = choice
+                        return choice
                     }
                     .ignoresSafeArea()
                     .presentationCornerRadius(Radius.sheet)
@@ -49,24 +51,32 @@ struct FileChooser: ViewModifier {
     }
 }
 
-/// What was chosen, handed over once the chooser is out of the way, so that what comes next can show itself. Either can happen first.
+/// The choice made in the chooser that was opened last.
+@MainActor
+private final class LastChoice {
+    var choice: FileChoice?
+}
+
+/// What was chosen in one opening of the chooser, handed over once that is out of the way, so that what comes next can show
+/// itself. Either can happen first: a file still on its way from iCloud can arrive when the next chooser is already open.
 @MainActor
 final class FileChoice: NSObject, UIDocumentPickerDelegate {
-    private var close: (() -> Void)?
+    private let close: () -> Void
     private var deliver: (([URL]) -> Void)?
     private var files: [URL]?
     private var isClosed = false
-    /// Which opening of the chooser this is.
-    private var round = 0
     /// How long the chooser has to close itself, as it does after a file or Cancel.
     var patience: Duration = .seconds(1)
 
-    func begin(close: @escaping () -> Void, deliver: @escaping ([URL]) -> Void) {
+    init(close: @escaping () -> Void, deliver: @escaping ([URL]) -> Void) {
         self.close = close
         self.deliver = deliver
-        files = nil
-        isClosed = false
-        round += 1
+    }
+
+    /// Has `chooser` tell this about what is chosen, and keep it for as long as it can: a delegate alone isn't kept.
+    func follow(_ chooser: UIDocumentPickerViewController) {
+        chooser.delegate = self
+        objc_setAssociatedObject(chooser, Unmanaged.passUnretained(self).toOpaque(), self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     func closed() {
@@ -87,13 +97,12 @@ final class FileChoice: NSObject, UIDocumentPickerDelegate {
     /// The chooser closes itself, and the sheet with it. Asking for that as well could close what is under the sheet, Settings
     /// or the open notebook, so it is asked only of a chooser that is still there after a while.
     private func seeOut(_ chooser: UIViewController) {
-        let round = round
         Task {
             try? await Task.sleep(for: patience)
-            guard round == self.round, !isClosed else { return }
+            guard !isClosed else { return }
             var sheet = chooser
             while let parent = sheet.parent { sheet = parent }
-            if sheet.presentingViewController == nil { closed() } else if !sheet.isBeingDismissed { close?() }
+            if sheet.presentingViewController == nil { closed() } else if !sheet.isBeingDismissed { close() }
         }
     }
 
@@ -122,19 +131,13 @@ private struct CopyChooser: UIViewControllerRepresentable {
     let types: [UTType]
     let several: Bool
     let identity: SignedIdentity
-    let choice: FileChoice
-    let begin: () -> Void
+    let begin: () -> FileChoice
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        begin()
-        return Self.make(types: types, several: several, identity: identity, delegate: choice)
-    }
-
-    static func make(types: [UTType], several: Bool, identity: SignedIdentity, delegate: any UIDocumentPickerDelegate) -> UIDocumentPickerViewController {
         ChooserIdentity.use(identity)
         let chooser = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
         chooser.allowsMultipleSelection = several
-        chooser.delegate = delegate
+        begin().follow(chooser)
         return chooser
     }
 

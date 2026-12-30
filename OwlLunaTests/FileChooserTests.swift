@@ -3,6 +3,28 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import OwlLuna
 
+@MainActor
+@Observable
+private final class Shown {
+    var outer = true
+    var chooser = true
+    @ObservationIgnored var arrived: [[URL]] = []
+}
+
+/// The chooser over a sheet, as in Settings.
+private struct Host: View {
+    @Bindable var shown: Shown
+    let identity: SignedIdentity
+
+    var body: some View {
+        Color.clear.sheet(isPresented: $shown.outer) {
+            Color.clear.modifier(FileChooser(isPresented: $shown.chooser, types: [.pdf], several: true, identity: identity) { result in
+                if case .success(let files) = result { shown.arrived.append(files) }
+            })
+        }
+    }
+}
+
 /// Choosing files in an app whose signature has another ID than the app, as the notes server signs it.
 @MainActor
 final class FileChooserTests: XCTestCase {
@@ -47,26 +69,6 @@ final class FileChooserTests: XCTestCase {
         ChooserIdentity.use(nil)
         settings.setValue(identity.bundle, forKey: "hostIdentifier")
         XCTAssertEqual(settings.value(forKey: "hostIdentifier") as? String, identity.bundle)
-    }
-
-    @MainActor @Observable
-    private final class Shown {
-        var outer = true, chooser = true
-        @ObservationIgnored var arrived: [[URL]] = []
-    }
-
-    /// The chooser over a sheet, as in Settings.
-    private struct Host: View {
-        @Bindable var shown: Shown
-        let identity: SignedIdentity
-
-        var body: some View {
-            Color.clear.sheet(isPresented: $shown.outer) {
-                Color.clear.modifier(FileChooser(isPresented: $shown.chooser, types: [.pdf], several: true, identity: identity) { result in
-                    if case .success(let files) = result { shown.arrived.append(files) }
-                })
-            }
-        }
     }
 
     private func chooser(in controller: UIViewController?) -> UIDocumentPickerViewController? {
@@ -130,9 +132,9 @@ final class FileChooserTests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let file = folder.appending(path: "Notes.pdf")
             try Data([1, 2, 3]).write(to: file)
-            let choice = FileChoice(), picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: true)
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: true)
             var arrived: [[URL]] = []
-            choice.begin(close: {}) { arrived.append($0) }
+            let choice = FileChoice(close: {}) { arrived.append($0) }
             if closesFirst { choice.closed() }
             choice.documentPicker(picker, didPickDocumentsAt: [file])
             if !closesFirst {
@@ -152,20 +154,42 @@ final class FileChooserTests: XCTestCase {
     }
 
     func testFilesArriveEvenIfNothingSaysTheChooserHasGone() async throws {
-        let choice = FileChoice(), picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: true)
-        choice.patience = .milliseconds(50)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: true)
         let missing = temporaryRoot(self).url.appending(path: "Notes.pdf")
         var arrived: [[URL]] = [], closes = 0
-        choice.begin(close: { closes += 1 }) { arrived.append($0) }
+        let choice = FileChoice(close: { closes += 1 }) { arrived.append($0) }
+        choice.patience = .milliseconds(50)
         choice.documentPicker(picker, didPickDocumentsAt: [missing])
         await waitUntil(10) { !arrived.isEmpty }
         XCTAssertEqual(arrived, [[missing]], "one that can't be moved is handed over where it is")
         XCTAssertEqual(closes, 0, "there was nothing left to close")
 
-        choice.begin(close: { closes += 1 }) { arrived.append($0) }
-        choice.documentPickerWasCancelled(picker)
-        choice.closed()
+        let cancelled = FileChoice(close: { closes += 1 }) { arrived.append($0) }
+        cancelled.documentPickerWasCancelled(picker)
+        cancelled.closed()
         XCTAssertEqual(arrived.count, 1, "Cancel hands over nothing")
+    }
+
+    func testAFileThatComesLateIsNotTakenForTheNextChoosers() {
+        let folder = temporaryRoot(self).url, late = folder.appending(path: "Late.pdf"), next = folder.appending(path: "Next.pdf")
+        var arrived: [String] = []
+        let pickers = (0..<2).map { _ in UIDocumentPickerViewController(forOpeningContentTypes: [.pdf], asCopy: true) }
+        weak var kept: FileChoice?
+        autoreleasepool {
+            let first = FileChoice(close: {}) { arrived += $0.map { "first \($0.lastPathComponent)" } }
+            first.follow(pickers[0])
+            first.closed()
+            kept = first
+        }
+        XCTAssertNotNil(kept, "it stays for as long as its chooser can tell it something")
+        let second = FileChoice(close: {}) { arrived += $0.map { "second \($0.lastPathComponent)" } }
+        second.follow(pickers[1])
+        pickers[0].delegate?.documentPicker?(pickers[0], didPickDocumentsAt: [late])
+        XCTAssertEqual(arrived, ["first Late.pdf"])
+        pickers[1].delegate?.documentPicker?(pickers[1], didPickDocumentsAt: [next])
+        XCTAssertEqual(arrived, ["first Late.pdf"], "the second chooser is still there")
+        second.closed()
+        XCTAssertEqual(arrived, ["first Late.pdf", "second Next.pdf"])
     }
 
     func testOnlyAChoosersCopiesAreDiscarded() throws {
