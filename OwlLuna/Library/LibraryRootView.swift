@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftData
-import StoreKit
 
 struct OpenNotebook: Identifiable, Hashable {
     let id: UUID
@@ -50,7 +49,6 @@ struct LibraryRootView: View {
     @Namespace private var zoom
     @State private var sidebar = SidebarControl()
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.requestReview) private var requestReview
     @State private var rootWidth: CGFloat = 0
     @State private var detailWidth: CGFloat = 0
     @State private var verticalBar: VerticalBar?
@@ -273,12 +271,7 @@ struct LibraryRootView: View {
                 window.beside = nil
                 window.active = nil
                 libraryWaits = false
-                if $0 != nil {
-                    askForRating()
-                    UpdateCenter.shared.offerSoon()
-                }
-            } else {
-                window.closedSaved = false
+                if $0 != nil { UpdateCenter.shared.offerSoon() }
             }
             rememberWindow()
         }
@@ -528,25 +521,6 @@ struct LibraryRootView: View {
     /// Library shortcuts only act when nothing else is in front of the library.
     private var libraryInFront: Bool {
         open == nil && !creating && !showingSettings && !creatingQuickNote && app.phase == .ready
-    }
-
-    private func askForRating() {
-        // Not after a close that went wrong, nor when the notebook only made way for another.
-        guard window.takeClosedSaved(), !performingAction, RatingAsk.isAllowed, RatingAsk.notebookClosed() else { return }
-        Task {
-            // Once the editor has gone back into its cover, and only if nothing else came in front.
-            try? await Task.sleep(for: .seconds(1))
-            guard libraryInFront, syncQuestion == nil, !performingAction, !NotebookLock.shared.isAsking, windowIsClear else { return }
-            RatingAsk.asked()
-            requestReview()
-        }
-    }
-
-    /// This window is being worked in and shows nothing over the library. Left due otherwise, to ask another time.
-    private var windowIsClear: Bool {
-        guard let scene = UIApplication.shared.connectedScenes.first(where: { $0.session.persistentIdentifier == sceneID }) as? UIWindowScene,
-              scene.activationState == .foregroundActive else { return false }
-        return !scene.windows.contains { $0.rootViewController?.presentedViewController != nil }
     }
 
     private func quickNote() { createAndOpen { try await store.createQuickNote(folder: folder) } }
