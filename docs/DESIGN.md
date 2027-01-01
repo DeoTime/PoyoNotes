@@ -143,15 +143,11 @@ At night the cover boards dim about 10% and labels stay light; paper and ink nev
 
 ## App icon
 
-The primary icon, Checklist, is a picture: a pink writer with a pencil beside a page of ticked boxes, with a white edge, on sky blue. It is only a file, `AppIcon.appiconset`, which nothing redraws. Dark and tinted have it cut out. The others are the owl.
+A picture: a pink writer with a pencil beside a page of ticked boxes, with a white edge, on sky blue. It is only a file, `AppIcon.appiconset`, which nothing redraws. Light has the sky and no alpha. Dark and tinted have the drawing cut out on transparent, tinted in grey.
 
-A brown owl in round black glasses on a red pencil, in front of a full moon. Flat shapes, no outlines, glow or shadow: the system adds its own light. `Shared/OwlLunaArt.swift` draws it without UIKit or AppKit, so the icons, the Settings previews and the About mark share one source.
-
-- Six skies in Settings › App Icon: Cobalt (`#2747B8`), Tomato, Moss, Oxblood, Mustard and Print. Each has its own moon and pencil; the owl never changes. The alternates are in `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`, checked by `AppIconTests`. The picker uses `IconPreview-*` tiles.
-- Light has the sky and no alpha. Dark is the same art on transparent with a paler lead. Tinted is grey, each grey picked by hand, because the system tints by brightness and a true grey loses the pencil.
-- The sets are PNGs, not Icon Composer files. Those look the same on the Home Screen and would add about 30 MB to the app, because Xcode also stores every look of each icon as a full-size picture.
-- To redraw: `swiftc -O Scripts/AppIcon/*.swift Shared/OwlLunaArt.swift -o .build/make-icon && .build/make-icon OwlLuna/Assets.xcassets .build`. It rewrites every owl icon set and the previews, which are committed and come out the same each time, and puts a sheet of every icon in `.build/icon-sheet.png`.
-- `OwlLunaMark` (`Design/OwlLunaMark.swift`) is the icon as a SwiftUI tile for Settings › About, drawn by `OwlLunaArt`. Cobalt by day, midnight blue `#1A2F7A` at night.
+- There is one icon and nothing to choose. `AppIcon-Checklist` is the same picture as an alternate, checked by `AppIconTests`: without an alternate the system doesn't change icons, and `HomeIcon` has to take an iPad off an owl chosen in an earlier version.
+- The sets are PNGs, not Icon Composer files. Those look the same on the Home Screen and would make the app larger, because Xcode also stores every look of the icon as a full-size picture.
+- `AppMark` (`Design/AppMark.swift`) is the icon as a tile for Settings › About, by day and at night. The notes server's web page has it as `icon-192.png` and `icon-512.png`.
 
 ## Launch
 

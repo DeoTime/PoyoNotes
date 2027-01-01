@@ -68,9 +68,6 @@ struct OwlLunaSettingsView: View {
                 if !Device.isMac { fingerSection }
                 penTraySection
                 paperSection
-                if UIApplication.shared.supportsAlternateIcons {
-                    SettingsSection("App Icon") { AppIconPicker().settingsRow() }
-                }
                 recordingsSection
                 journalSection
                 historySection
@@ -498,7 +495,7 @@ private struct Colophon: View {
 
     var body: some View {
         VStack(spacing: Space.x3) {
-            OwlLunaMark()
+            AppMark()
                 .frame(width: 72, height: 72)
                 .accessibilityLabel("PoyoNotes")
                 .accessibilityAddTraits(.isImage)

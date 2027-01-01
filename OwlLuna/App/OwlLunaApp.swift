@@ -63,6 +63,7 @@ struct OwlLunaRoot: View {
                 UpdateCenter.shared.start()
                 app.takeControlAction()
                 await WidgetBridge.update(app)
+                await HomeIcon().settle()
             }
             .onContinueUserActivity(CSSearchableItemActionType) { activity in
                 if let action = AppAction(spotlight: activity) { app.pendingAction = action }
@@ -77,6 +78,7 @@ struct OwlLunaRoot: View {
                     if app.phase == .ready { app.inbox.start() }
                     app.takeControlAction()
                     Task { await app.sync.catchUp(open: .shared) }
+                    if app.phase == .ready { Task { await HomeIcon().settle() } }
                 }
                 if phase != .active {
                     app.flushOpenDocuments()

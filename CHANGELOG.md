@@ -11,7 +11,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Space to Answer. A PDF of questions with no room to write under them can be spread out as it comes in: turn it on when you import, or choose Space to Answer in an open notebook’s title menu. OpenAI says how much room each question needs, and the questions move apart, over more pages where it takes them. Nothing else on the pages changes, pages you have written on are left alone, and one Undo puts them back.
 - An Import PDF button on every course’s page, with that course already chosen.
 - Installed by itself, signed by your notes server, the app says when there is a new version. Connect it in Settings › Server first. Install has iPadOS put the new version in its place, and the notebooks stay. Later asks again a day on.
-- A new app icon, Bookworm. The blue owl is still there, as Cobalt in Settings › App Icon.
 - Add › Science has a periodic table. Tap an element for its mass, group, electronegativity and electrons, and tap several to build a formula with its molar mass and how much of it each element is.
 - Check Reaction. Circle a reaction with the lasso, or type one under Add › Science, to see whether its atoms and charges balance. The right numbers show when you ask for them.
 - Add › Science › Triangle or Vectors finds the missing sides and angles of a triangle, both triangles when two fit, and adds vectors up. The drawing and the working can go on the page.
@@ -44,7 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
-- A new app icon, Checklist, in place of Bookworm. The owls are still in Settings › App Icon.
+- A new app icon: a pink writer with a pencil beside a checklist. It is the only one: the owls are gone, with App Icon in Settings, and an iPad that had one goes to the new icon when the app is opened. Settings › About and the notes server’s web page show it too.
 - Settings › About no longer links to OwlLuna’s website, App Store page, source code and issues, which are about OwlLuna and not PoyoNotes. Its MIT License is still there.
 - The app no longer asks for a rating on the App Store, where PoyoNotes isn’t.
 - Import PDF asks where the PDF goes, the same way for one you choose and one from another app: a new notebook, with its name and its course, or a notebook you already have. It starts with the course on show, and a course can be made on the spot. Afterwards a slip opens the notebook.
@@ -54,7 +53,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The app opens straight to the library, or to the notebook that was left open. The opening animation is gone.
 - Scribble to Erase is on unless you turn it off in Settings › Apple Pencil.
 - The sidebar's Shelves are now Courses: a folder at the top level is a course and one inside it is a unit. New Course is also in the New menu and on an empty library.
-- A new logo: an owl in round glasses on a red pencil, in front of a full moon. The app icon has it in all six colours, each with its own pencil, and Settings › About shows it too.
 
 ### Fixed
 
