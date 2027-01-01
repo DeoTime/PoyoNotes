@@ -46,6 +46,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- Settings › About no longer links to OwlLuna’s website, whose privacy policy and support pages are about OwlLuna and not PoyoNotes.
 - Import PDF asks where the PDF goes, the same way for one you choose and one from another app: a new notebook, with its name and its course, or a notebook you already have. It starts with the course on show, and a course can be made on the spot. Afterwards a slip opens the notebook.
 - The app is called PoyoNotes. It was OwlLuna, which it is built on. Notebooks, settings, backups and exported files carry over, and it updates in place.
 - Versions have numbers such as 1.1.0: the middle one goes up for something new, the last for a fix. The update popup and Settings › Updates show them in place of build numbers.

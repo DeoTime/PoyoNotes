@@ -57,7 +57,6 @@ struct OwlLunaSettingsView: View {
 
     private let repository = URL(string: "https://github.com/owaisazmal/OwlLuna")!
     private let author = URL(string: "https://github.com/owaisazmal")!
-    private let website = URL(string: "https://owaisazmal.github.io/OwlLuna")!
 
     var body: some View {
         NavigationStack {
@@ -393,12 +392,6 @@ struct OwlLunaSettingsView: View {
     private var aboutSection: some View {
         SettingsSection("About") {
             Colophon(author: author)
-            SettingsLinkRow(title: "Privacy Policy", systemImage: "hand.raised",
-                            destination: website.appending(path: "privacy", directoryHint: .isDirectory))
-                .accessibilityIdentifier("settings.about.privacy")
-            SettingsLinkRow(title: "Support", systemImage: "lifepreserver",
-                            destination: website.appending(path: "support", directoryHint: .isDirectory))
-                .accessibilityIdentifier("settings.about.support")
             SettingsLinkRow(title: "Rate on the App Store", systemImage: "star", destination: RatingAsk.writeReviewURL)
                 .accessibilityIdentifier("settings.about.rate")
             SettingsLinkRow(title: "Source Code on GitHub", systemImage: "chevron.left.forwardslash.chevron.right", destination: repository)

@@ -8,7 +8,6 @@ on:
     paths-ignore:
       - '**.md'
       - 'docs/**'
-      - 'website/**'
   workflow_dispatch:
 
 concurrency:
@@ -231,7 +230,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && [ -n "$last" ] \
             && git fetch -q --depth=1 origin "refs/tags/$last:refs/tags/$last" \
             && git diff --quiet "$last" HEAD -- .github/workflows/ipad.yml \
-            && git diff --quiet "$last" HEAD -- . ':!*.md' ':!docs' ':!website' ':!math' ':!server' ':!OwlLunaTests' ':!OwlLunaUITests' ':!Scripts' ':!.github'; then
+            && git diff --quiet "$last" HEAD -- . ':!*.md' ':!docs' ':!math' ':!server' ':!OwlLunaTests' ':!OwlLunaUITests' ':!Scripts' ':!.github'; then
             echo "The app is as it was in $last." | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
