@@ -30,7 +30,7 @@ final class AppIconTests: XCTestCase {
     /// The owls are files made from the drawing, so a change to the drawing has to be followed by Scripts/AppIcon.
     func testEveryPreviewIsTheDrawingAsItIsNow() throws {
         let light = UITraitCollection(userInterfaceStyle: .light)
-        for choice in AppIconChoice.allCases where choice != .bookworm {
+        for choice in AppIconChoice.allCases where choice != .checklist {
             let preview = try XCTUnwrap(UIImage(named: choice.previewName, in: .main, compatibleWith: light)?.cgImage)
             let theme = try XCTUnwrap(OwlLunaTheme(rawValue: choice.rawValue))
             XCTAssertLessThan(try furthestPixel(of: preview, from: .icon(theme, .light)), 40, "\(choice.previewName) is not today's drawing")
@@ -63,10 +63,10 @@ final class AppIconTests: XCTestCase {
     }
 
     func testChoiceFollowsTheAlternateIconName() {
-        XCTAssertEqual(AppIconChoice(iconName: nil), .bookworm)
+        XCTAssertEqual(AppIconChoice(iconName: nil), .checklist)
         XCTAssertEqual(AppIconChoice(iconName: "AppIcon-Cobalt"), .cobalt)
         XCTAssertEqual(AppIconChoice(iconName: "AppIcon-Moss"), .moss)
-        XCTAssertEqual(AppIconChoice(iconName: "AppIcon-Unknown"), .bookworm)
+        XCTAssertEqual(AppIconChoice(iconName: "AppIcon-Unknown"), .checklist)
         for choice in AppIconChoice.allCases {
             XCTAssertEqual(AppIconChoice(iconName: choice.iconName), choice)
         }

@@ -143,7 +143,7 @@ At night the cover boards dim about 10% and labels stay light; paper and ink nev
 
 ## App icon
 
-The primary icon, Bookworm, is a picture: a pink reader in tears over a book, on light grey. It is only a file, `AppIcon.appiconset`, which nothing redraws. Dark and tinted have it cut out. The others are the owl.
+The primary icon, Checklist, is a picture: a pink writer with a pencil beside a page of ticked boxes, with a white edge, on sky blue. It is only a file, `AppIcon.appiconset`, which nothing redraws. Dark and tinted have it cut out. The others are the owl.
 
 A brown owl in round black glasses on a red pencil, in front of a full moon. Flat shapes, no outlines, glow or shadow: the system adds its own light. `Shared/OwlLunaArt.swift` draws it without UIKit or AppKit, so the icons, the Settings previews and the About mark share one source.
 

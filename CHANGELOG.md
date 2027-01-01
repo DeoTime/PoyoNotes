@@ -44,6 +44,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- A new app icon, Checklist, in place of Bookworm. The owls are still in Settings › App Icon.
 - Settings › About no longer links to OwlLuna’s website, App Store page, source code and issues, which are about OwlLuna and not PoyoNotes. Its MIT License is still there.
 - The app no longer asks for a rating on the App Store, where PoyoNotes isn’t.
 - Import PDF asks where the PDF goes, the same way for one you choose and one from another app: a new notebook, with its name and its course, or a notebook you already have. It starts with the course on show, and a course can be made on the spot. Afterwards a slip opens the notebook.

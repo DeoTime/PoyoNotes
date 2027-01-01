@@ -1,18 +1,18 @@
 import SwiftUI
 
-/// The Home Screen icons. Bookworm, a picture, is the primary icon; the rest are alternates, drawn by Scripts/AppIcon.
+/// The Home Screen icons. Checklist, a picture, is the primary icon; the rest are alternates, drawn by Scripts/AppIcon.
 enum AppIconChoice: String, CaseIterable, Identifiable {
-    case bookworm, cobalt, tomato, moss, oxblood, mustard, print
+    case checklist, cobalt, tomato, moss, oxblood, mustard, print
 
     var id: String { rawValue }
 
-    var iconName: String? { self == .bookworm ? nil : "AppIcon-\(rawValue.capitalized)" }
+    var iconName: String? { self == .checklist ? nil : "AppIcon-\(rawValue.capitalized)" }
 
     var previewName: String { "IconPreview-\(rawValue.capitalized)" }
 
     var displayName: String {
         switch self {
-        case .bookworm: String(localized: "Bookworm")
+        case .checklist: String(localized: "Checklist")
         case .cobalt: String(localized: "Cobalt")
         case .tomato: String(localized: "Tomato")
         case .moss: String(localized: "Moss")
@@ -24,14 +24,14 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
 
     var accessibilityName: String {
         switch self {
-        case .bookworm: String(localized: "Bookworm icon")
+        case .checklist: String(localized: "Checklist icon")
         case .print: String(localized: "Print icon")
         default: String(localized: "\(displayName) sky icon")
         }
     }
 
     init(iconName: String?) {
-        self = Self.allCases.first { $0.iconName == iconName } ?? .bookworm
+        self = Self.allCases.first { $0.iconName == iconName } ?? .checklist
     }
 }
 

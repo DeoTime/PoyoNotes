@@ -1,7 +1,7 @@
 {
   "images" : [
     {
-      "filename" : "IconPreview-Bookworm.png",
+      "filename" : "IconPreview-Checklist.png",
       "idiom" : "universal"
     },
     {
@@ -11,7 +11,7 @@
           "value" : "dark"
         }
       ],
-      "filename" : "IconPreview-Bookworm-Dark.png",
+      "filename" : "IconPreview-Checklist-Dark.png",
       "idiom" : "universal"
     }
   ],
