@@ -55,7 +55,8 @@ struct OwlLunaSettingsView: View {
         let url: URL
     }
 
-    private let repository = URL(string: "https://github.com/owaisazmal/OwlLuna")!
+    /// OwlLuna's, which has to stay with the app that is built on it.
+    private let license = URL(string: "https://github.com/owaisazmal/OwlLuna/blob/main/LICENSE")!
     private let author = URL(string: "https://github.com/owaisazmal")!
 
     var body: some View {
@@ -392,12 +393,7 @@ struct OwlLunaSettingsView: View {
     private var aboutSection: some View {
         SettingsSection("About") {
             Colophon(author: author)
-            SettingsLinkRow(title: "Rate on the App Store", systemImage: "star", destination: RatingAsk.writeReviewURL)
-                .accessibilityIdentifier("settings.about.rate")
-            SettingsLinkRow(title: "Source Code on GitHub", systemImage: "chevron.left.forwardslash.chevron.right", destination: repository)
-            SettingsLinkRow(title: "Report a Problem or Request a Feature", systemImage: "exclamationmark.bubble",
-                            destination: repository.appendingPathComponent("issues"))
-            SettingsLinkRow(title: "MIT License", systemImage: "doc.text", destination: repository.appendingPathComponent("blob/main/LICENSE"))
+            SettingsLinkRow(title: "MIT License", systemImage: "doc.text", destination: license)
             NavigationLink {
                 AcknowledgementsView()
             } label: {
