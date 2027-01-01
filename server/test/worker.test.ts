@@ -38,7 +38,7 @@ class Caller extends IPad {
 
 async function serve(t: TestContext) {
   const data = mkdtempSync(join(tmpdir(), 'notes-'))
-  const { server, store, stop } = start({ host: '127.0.0.1', port: 0, data, name: 'Test', limit: 1e9, reserve: 0, behindWorker: true, install: '', asked: '' })
+  const { server, store, stop } = start({ host: '127.0.0.1', port: 0, data, name: 'Test', limit: 1e9, reserve: 0, behindWorker: true, install: '', asked: '', mail: '' })
   await new Promise(resolve => server.once('listening', resolve))
   t.after(async () => { await stop(); rmSync(data, { recursive: true, force: true, maxRetries: 5 }) })
   const seen: string[] = []

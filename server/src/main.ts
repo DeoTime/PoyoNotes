@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http'
 import { makeHandler, type Log } from './api.ts'
 import { readConfig, type Config } from './config.ts'
+import { watchMail } from './mail.ts'
 import { Store } from './store.ts'
 
 const HOUR = 3_600_000
@@ -21,15 +22,18 @@ export function start(config: Config, log: Log = () => {}): { server: Server; st
   tidy()
   const timer = setInterval(tidy, HOUR)
   timer.unref()
+  const stopMail = watchMail(store, config.mail, log)
   const stop = async () => {
     clearInterval(timer)
     const closed = new Promise<void>(resolve => server.close(() => resolve()))
     store.isStopping = true
     store.wake()
+    const quiet = stopMail()
     server.closeIdleConnections()
     const last = setTimeout(() => server.closeAllConnections(), 5000)
     await closed
     clearTimeout(last)
+    await quiet
     store.close()
   }
   server.listen(config.port, config.host)

@@ -14,11 +14,14 @@ services:
       BEHIND_WORKER: ${BEHIND_WORKER:-}
       INSTALL_DIR: /install
       ASKED_DIR: ${ASKED_FROM:+/asked}
+      MAIL_DIR: ${MAIL_FROM:+/mail}
     volumes:
       - notes:/data
       # What signer/ signed, when it is used.
       - ${INSTALL_FROM:-install}:/install:ro
       - ${ASKED_FROM:-asked}:/asked
+      # What mail/ took out of a mailbox, when it is used.
+      - ${MAIL_FROM:-mail}:/mail
     read_only: true
     tmpfs:
       - /tmp:size=64m,noexec,nosuid,nodev
@@ -38,3 +41,4 @@ volumes:
   notes:
   install:
   asked:
+  mail:

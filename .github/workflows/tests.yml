@@ -33,6 +33,9 @@ jobs:
       - name: Test the signer
         run: python3 -m unittest discover -s server/signer -p 'test_*.py'
 
+      - name: Test the mailbox reader
+        run: python3 -m unittest discover -s server/mail -p 'test_*.py'
+
   build:
     name: Build the tests
     runs-on: xcode-27

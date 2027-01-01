@@ -18,7 +18,7 @@ async function serve(t: TestContext, options: Partial<Config> = {}) {
   const data = options.data ?? mkdtempSync(join(tmpdir(), 'notes-'))
   folders.push(data)
   const lines: string[] = []
-  const running = start({ host: '127.0.0.1', port: 0, data, name: 'Test', limit: 1e9, reserve: 0, behindWorker: false, install: '', asked: '', ...options }, line => lines.push(line))
+  const running = start({ host: '127.0.0.1', port: 0, data, name: 'Test', limit: 1e9, reserve: 0, behindWorker: false, install: '', asked: '', mail: '', ...options }, line => lines.push(line))
   await new Promise(resolve => running.server.once('listening', resolve))
   let stopped: Promise<void> | undefined
   const stop = () => stopped ??= running.stop()

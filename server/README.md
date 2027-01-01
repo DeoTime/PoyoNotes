@@ -122,6 +122,25 @@ docker compose exec notes node src/admin.ts renew
 
 **Logs.** `docker compose logs notes` shows a line for each request: the time, the kind of request, the status. Never an address, a name, a search, a token or a code.
 
+## Send PDFs by email
+
+`mail/` reads a Gmail mailbox and sends the PDFs in it to the iPad. A mail to `name+chem@gmail.com` goes to the course whose name is or starts with “chem”; with any other word after the +, such as `name+notes@gmail.com`, the subject can name the course. A PDF whose course isn’t clear comes in without one.
+
+The mailbox is only opened to read, so nothing in it is marked, moved or deleted, and mail from before the first start is never looked at. Of other mail with a PDF, it reads the headers and nothing else. It only takes mail from you and from the senders you name, and only when Gmail itself vouches for the sender. The reader runs by itself: it can’t see the notes, and the notes server never has the mailbox’s password.
+
+1. Turn on 2-Step Verification in the Google account and make an [app password](https://myaccount.google.com/apppasswords). It opens the whole mailbox to whoever has it, so a Gmail account only for this is safer than your own.
+2. Put the address in `mail/mail.env`, with any other senders after it:
+
+   ```sh
+   ADDRESS=name@gmail.com
+   SENDERS=me@school.example,friend@example.com
+   ```
+
+3. Run `sh mail/run.sh`, then `sh mail/password.sh`, which asks for the app password, tries it and keeps it on this machine.
+4. Add `MAIL_FROM=./mail/drop` to `.env` and run `docker compose up -d`.
+
+`docker logs notes-mail` says what was taken in and why a mail was left, without names. `sh mail/password.sh --off` stops it. Gmail takes mail of up to 25 MB, which leaves about 18 MB for a PDF, and a mail it puts in Spam isn’t seen.
+
 ## Sign the app with your own certificate
 
 `signer/` signs each new release with an Apple certificate of your own, so an iPad can install the app without LiveContainer. It looks at GitHub every five minutes, and right away when a finished build asks for it. GitHub never gets the certificate, and nothing outside has to reach the signer.

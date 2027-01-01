@@ -15,6 +15,8 @@ export type Config = {
   install: string
   /** The folder that tells the signer to look for a new release right away. Empty when there is none. */
   asked: string
+  /** The folder the mailbox reader leaves PDFs in. Empty when there is none. */
+  mail: string
 }
 
 export const CHUNK = 4 * 1024 * 1024
@@ -39,5 +41,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     behindWorker: env.BEHIND_WORKER === '1',
     install: env.INSTALL_DIR ? resolve(env.INSTALL_DIR) : '',
     asked: env.ASKED_DIR ? resolve(env.ASKED_DIR) : '',
+    mail: env.MAIL_DIR ? resolve(env.MAIL_DIR) : '',
   }
 }
