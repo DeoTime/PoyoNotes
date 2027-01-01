@@ -1,6 +1,6 @@
 # Benchmarks
 
-How OwlLuna is measured, and every run's results. The website's [Benchmarks page](https://owaisazmal.github.io/OwlLuna/benchmarks/) shows the newest figures from here.
+How OwlLuna is measured, and every run's results.
 
 Every run is listed in [runs/README.md](runs/README.md), newest first.
 
@@ -59,7 +59,7 @@ To add a benchmark, write a `final class <Name>Bench` in one of the two Bench fo
 
 ## Layout
 
-- `areas.json`: the eleven areas, their questions and procedures. `method` is `automated` (the bench tests measure it) or `manual` (measured by hand), with a `pendingReason` for the manual ones. `featured` picks the results the website shows for an area, each with a short `label`, the first one large, and `setup` says in a sentence what the bench tests did.
+- `areas.json`: the eleven areas, their questions and procedures. `method` is `automated` (the bench tests measure it) or `manual` (measured by hand), with a `pendingReason` for the manual ones. `featured` picks the main results of an area, each with a short `label`, the first one large, and `setup` says in a sentence what the bench tests did.
 - `procedures/<area>.md`: how to run each area.
 - `runs/<run id>/results.json`: one run's figures, with `report.md` beside it made by `Scripts/benchmarks/render.py`.
 
@@ -92,7 +92,7 @@ A result has `area`, `id` (stable within the area), `name`, `kind` and `conditio
 }
 ```
 
-`kind` is `automated` (made by `run.py` from the bench tests), `manual` (made by `manual_run.py` from figures taken by hand) or `historical` (figures copied from older documents). `device` and `host` record where a run was made so later runs can be compared; reports and the website don't show them. `host.loadAverage` is the higher of the start and end figures. `app.dirty` is true when the tree had changes outside `docs/benchmarks/runs`.
+`kind` is `automated` (made by `run.py` from the bench tests), `manual` (made by `manual_run.py` from figures taken by hand) or `historical` (figures copied from older documents). `device` and `host` record where a run was made so later runs can be compared; reports don't show them. `host.loadAverage` is the higher of the start and end figures. `app.dirty` is true when the tree had changes outside `docs/benchmarks/runs`.
 
 `status` is `measured`, `partial` (with a `reason` for what is missing) or `pending` (with a `reason`).
 
