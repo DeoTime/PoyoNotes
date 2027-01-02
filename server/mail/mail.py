@@ -1,7 +1,8 @@
 """Takes PDFs out of emails to a Gmail address's + addresses, such as name+chem@gmail.com, and leaves them for the notes server.
 
 The mailbox is only ever opened to read: nothing in it is marked, moved or deleted. Of other mail that has a PDF, it reads the
-headers and nothing else. Only approved senders count, and only when Gmail itself says that the mail is really from them.
+headers and nothing else. Only approved senders count, and only when Gmail itself says that the mail is really from them. Some of
+them can be let in at the plain address too.
 """
 import email
 import email.errors
@@ -28,6 +29,7 @@ MOST_WAITING = 50
 PATIENCE = 86400
 NAMES = uuid.UUID('0b9c1c52-6d0e-4b6e-9f0b-5f4f1f6f6a11')
 GOOGLE = {'gmail.com', 'googlemail.com'}
+OTHER = 'not for the notes'
 
 
 def say(line):
@@ -52,15 +54,18 @@ def same(one, other):
 
 
 def tag_of(headers, own):
-    """The part after the + in our own address, or None for mail to the plain one."""
+    """The part after the + in our own address, '' for mail to the plain one, or None when it isn't to us."""
+    found = None
     for name in ('To', 'Cc', 'Bcc', 'Delivered-To'):
         for value in headers.get_all(name, []):
             # Each by itself and leniently: someone else's odd address mustn't hide ours. Who it is from is read strictly.
             for _, address in getaddresses([str(value)], strict=False):
                 to = split(address)
-                if same(to, own) and to[1]:
-                    return to[1]
-    return None
+                if same(to, own):
+                    if to[1]:
+                        return to[1]
+                    found = ''
+    return found
 
 
 CLAUSES = {
@@ -118,12 +123,14 @@ def vouched(headers, domain):
                for method, result, whom in found if method != 'dmarc')
 
 
-def judge(headers, is_sent, own, senders):
-    """(tag, None) for mail to take in, or (None, why not)."""
+def judge(headers, is_sent, own, senders, plain=()):
+    """(tag, None) for mail to take in, or (None, why not). Senders in `plain` need no + in the address."""
     tag = tag_of(headers, own)
     if tag is None:
-        return None, 'not for the notes'
+        return None, OTHER
     froms = [split(address) for _, address in getaddresses([str(value) for value in headers.get_all('From', [])])]
+    if not tag and not (len(froms) == 1 and any(same(froms[0], sender) for sender in plain)):
+        return None, OTHER
     if len(froms) != 1 or not any(same(froms[0], sender) for sender in senders):
         return None, 'the sender isn’t approved'
     # Mail to oneself never travels, so Gmail has nothing to say about it. Only the account's owner puts mail in Sent.
@@ -294,7 +301,7 @@ def leave(drop, mail, hints, name, data):
     put(drop / f'{parcel}.json', json.dumps({'name': name, 'sha256': digest, 'size': len(data), **hints}).encode(), 0o644)
 
 
-def round_of(box, state, drop, own, senders):
+def round_of(box, state, drop, own, senders, plain=()):
     """Takes in what is new. Returns how many PDFs that was."""
     state.meet(*box.look())
     taken = 0
@@ -309,7 +316,7 @@ def round_of(box, state, drop, own, senders):
         if is_full:
             break
         try:
-            taken += take_in(box, state, uid, drop, own, senders)
+            taken += take_in(box, state, uid, drop, own, senders, plain)
         except (OSError, imaplib.IMAP4.abort):
             # The network, the disk or Gmail as a whole. That says nothing about this message.
             raise
@@ -325,7 +332,7 @@ def round_of(box, state, drop, own, senders):
     return taken
 
 
-def take_in(box, state, uid, drop, own, senders):
+def take_in(box, state, uid, drop, own, senders, plain):
     found = box.fetch(uid, 'HEADER')
     if not found:
         state.finish(uid)
@@ -334,11 +341,11 @@ def take_in(box, state, uid, drop, own, senders):
     if about['draft']:
         # It may still be sent.
         return 0
-    tag, problem = judge(headers, about['sent'], own, senders)
+    tag, problem = judge(headers, about['sent'], own, senders, plain)
     if not problem and about['size'] > LARGEST:
         problem = 'it is too large'
     if problem:
-        if tag_of(headers, own):
+        if problem != OTHER:
             say(f'left an email: {problem}')
         state.finish(uid)
         return 0
@@ -378,9 +385,11 @@ def check(address, path):
 def main():
     address = os.environ['ADDRESS'].strip()
     own = split(address)
-    senders = [split(sender) for sender in os.environ.get('SENDERS', '').split(',') if sender.strip()] + [own]
-    if None in senders or own[2] != 'gmail.com':
-        sys.exit('ADDRESS has to be a Gmail address, and SENDERS addresses with commas between them.')
+    listed = lambda name: [split(sender) for sender in os.environ.get(name, '').split(',') if sender.strip()]
+    plain = listed('PLAIN')
+    senders = [*listed('SENDERS'), *plain, own]
+    if None in senders or own is None or own[2] != 'gmail.com':
+        sys.exit('ADDRESS has to be a Gmail address, and SENDERS and PLAIN addresses with commas between them.')
     secret = '/secret/password'
     if sys.argv[1:2] == ['check']:
         sys.exit(check(address, sys.argv[2]))
@@ -403,7 +412,7 @@ def main():
             # A fresh connection now and then, and one as soon as the password is another.
             until = time.monotonic() + 3600
             while time.monotonic() < until and read_password(secret) == password:
-                taken = round_of(box, state, drop, own, senders)
+                taken = round_of(box, state, drop, own, senders, plain)
                 if taken:
                     say(f'took in {taken} PDF{"" if taken == 1 else "s"}')
                 wait = EVERY

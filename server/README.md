@@ -136,6 +136,8 @@ The mailbox is only opened to read, so nothing in it is marked, moved or deleted
    SENDERS=me@school.example,friend@example.com
    ```
 
+   Mail from an address under `PLAIN=`, written the same way, needs no + at all: every PDF it sends to `name@gmail.com` is taken in, and the subject names the course.
+
 3. Run `sh mail/run.sh`, then `sh mail/password.sh`, which asks for the app password, tries it and keeps it on this machine.
 4. Add `MAIL_FROM=./mail/drop` to `.env` and run `docker compose up -d`.
 

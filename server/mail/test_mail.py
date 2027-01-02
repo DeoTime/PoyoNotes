@@ -47,6 +47,20 @@ class Judging(unittest.TestCase):
         self.assertIn('approved', self.judge(letter(sender='"sam@school.example" <eve@evil.example>'))[1])
         self.assertIn('approved', self.judge(letter(sender='sam@school.example, eve@evil.example'))[1])
 
+    def test_some_senders_need_no_tag(self):
+        plain = SENDERS[:1]
+        judge = lambda message, is_sent=False: mail.judge(message, is_sent, OWN, SENDERS, plain)
+        self.assertEqual(judge(letter(to='sam.student@gmail.com')), ('', None))
+        self.assertEqual(judge(letter()), ('chem', None), 'a tag still counts')
+        both = letter(to='sam.student@gmail.com, sam.student+chem@gmail.com')
+        self.assertEqual(judge(both), ('chem', None))
+        self.assertEqual(judge(letter(to='someone@b.example')), (None, mail.OTHER), 'mail to others')
+        self.assertEqual(judge(letter(to='sam.student@gmail.com', sender='eve@evil.example')), (None, mail.OTHER))
+        self.assertEqual(judge(letter(to='sam.student@gmail.com', sender='sam@school.example, eve@evil.example')), (None, mail.OTHER))
+        self.assertEqual(judge(letter(to='sam.student@gmail.com', sender='sam.student@gmail.com', results=()), True), (None, mail.OTHER), 'only those that are named')
+        forged = letter(to='sam.student@gmail.com', results=('mx.google.com; dmarc=fail header.from=school.example',))
+        self.assertIn('can’t tell', judge(forged)[1])
+
     def test_mail_to_oneself_needs_no_result(self):
         mine = letter(sender='sam.student@gmail.com', results=())
         self.assertEqual(self.judge(mine, is_sent=True), ('chem', None))
@@ -170,6 +184,12 @@ class Rounds(unittest.TestCase):
         self.assertEqual(box.asked, [(1, 'HEADER'), (2, 'HEADER')])
         self.assertEqual(len(self.said), 1, 'what isn’t for the notes isn’t mentioned')
         self.assertNotIn('@', ''.join(self.said))
+
+    def test_one_without_a_tag_goes_by_its_subject(self):
+        box = FakeBox({1: letter(to='sam.student@gmail.com', subject='Fwd: Chemistry worksheet 4')})
+        self.assertEqual(mail.round_of(box, mail.State(self.path), self.drop, OWN, SENDERS, SENDERS[:1]), 1)
+        note, = self.notes()
+        self.assertEqual((note['tag'], note['subject']), ('', 'Chemistry worksheet 4'))
 
     def test_a_draft_waits_until_it_is_sent(self):
         mine = letter(sender='sam.student@gmail.com', results=())
